@@ -46,6 +46,7 @@ contract TomanMarketRegistry is AccessControl {
     mapping(address token => QuoteAssetKind kind) private _quoteKindByToken;
     mapping(address token => bool known) public isKnownQuoteAsset;
     mapping(uint24 fee => bool enabled) public feeTierEnabled;
+    mapping(uint24 fee => int24 spacing) public factoryFeeTickSpacing;
 
     error WrongChain(uint256 actualChainId);
     error ZeroAddress();
@@ -136,8 +137,9 @@ contract TomanMarketRegistry is AccessControl {
     function _cacheFactoryFeeTier(uint24 fee) private {
         int24 spacing = v3Factory.feeAmountTickSpacing(fee);
         if (spacing > 0) {
-            feeTierEnabled[fee] = true;
-            emit FeeTierStatusChanged(fee, spacing, true);
+            factoryFeeTickSpacing[fee] = spacing;
+            // A Factory fee tier being available does not auto-enable it for TOMAN markets.
+            emit FeeTierStatusChanged(fee, spacing, false);
         }
     }
 
@@ -200,7 +202,7 @@ contract TomanMarketRegistry is AccessControl {
     /// @notice Enable or disable a fee tier only when the official factory exposes a non-zero tick spacing.
     function setFeeTierEnabled(uint24 fee, bool enabled) external onlyRole(DEFAULT_ADMIN_ROLE) {
         int24 spacing = v3Factory.feeAmountTickSpacing(fee);
-        if (spacing <= 0) revert InvalidFeeTier(fee);
+        if (spacing <= 0 || spacing != factoryFeeTickSpacing[fee]) revert InvalidFeeTier(fee);
         feeTierEnabled[fee] = enabled;
         emit FeeTierStatusChanged(fee, spacing, enabled);
     }
@@ -291,7 +293,8 @@ contract TomanMarketRegistry is AccessControl {
     }
 
     function tickSpacing(uint24 fee) external view returns (int24) {
-        if (!feeTierEnabled[fee]) revert FeeTierNotEnabled(fee);
-        return v3Factory.feeAmountTickSpacing(fee);
+        int24 spacing = factoryFeeTickSpacing[fee];
+        if (spacing <= 0) revert FeeTierNotEnabled(fee);
+        return spacing;
     }
 }
