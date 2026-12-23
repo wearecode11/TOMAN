@@ -59,13 +59,17 @@
   </section>
   <section class="card">
     <h2>2. Separate operational wallets</h2>
-    <p>Use six controlled addresses. This deployer UI requires all six role addresses to be non-zero, different from the deployer, and different from one another. Role wallets do not need DOTO merely to receive their roles.</p>
+    <p>Use ten controlled addresses. All must be non-zero, different from the deployer, and different from one another. Redemption uses a 3-of-5 threshold: the existing REDEMPTION_OPERATOR field is signer 1, plus four independent settlement signers. Signers approve request processing and attest the exact payout; no single operator can complete a redemption. Wallets do not need DOTO merely to receive their roles.</p>
     <div class="grid">
       <div><label for="pauser">PAUSER</label><input id="pauser" placeholder="0x..."></div>
       <div><label for="unpauser">UNPAUSER</label><input id="unpauser" placeholder="0x..."></div>
       <div><label for="reserveAttestor">RESERVE_ATTESTOR</label><input id="reserveAttestor" placeholder="0x..."></div>
       <div><label for="issuerOperator">ISSUER_OPERATOR</label><input id="issuerOperator" placeholder="0x..."></div>
-      <div><label for="redemptionOperator">REDEMPTION_OPERATOR</label><input id="redemptionOperator" placeholder="0x..."></div>
+      <div><label for="redemptionOperator">REDEMPTION_SIGNER_1 (existing REDEMPTION_OPERATOR)</label><input id="redemptionOperator" placeholder="0x..."></div>
+      <div><label for="redemptionSigner2">REDEMPTION_SIGNER_2</label><input id="redemptionSigner2" placeholder="0x..."></div>
+      <div><label for="redemptionSigner3">REDEMPTION_SIGNER_3</label><input id="redemptionSigner3" placeholder="0x..."></div>
+      <div><label for="redemptionSigner4">REDEMPTION_SIGNER_4</label><input id="redemptionSigner4" placeholder="0x..."></div>
+      <div><label for="redemptionSigner5">REDEMPTION_SIGNER_5</label><input id="redemptionSigner5" placeholder="0x..."></div>
       <div><label for="identityAttestor">IDENTITY_ATTESTOR</label><input id="identityAttestor" placeholder="0x..."></div>
     </div>
   </section>
@@ -81,7 +85,7 @@
   </section>
   <section class="card">
     <h2>4. Wire contracts and transfer administration</h2>
-    <p>This stage sets the token minter, redemption-controller permission and HolderAssembly; grants Governor proposer/canceller permissions; grants Timelock the admin role for the core contracts; then removes the deployer admin role. It skips already-completed actions when resuming.</p>
+    <p>This stage sets the token minter, redemption-controller reserve permission and HolderAssembly; verifies the deployed 3-of-5 settlement signer set; grants Governor proposer/canceller permissions; grants Timelock the admin role for the core contracts; then removes the deployer admin role. The signer set and threshold are controlled by the Timelock after deployment. It skips already-completed actions when resuming.</p>
     <button id="configureBtn" disabled>Configure roles and transfer admin</button>
     <button id="verifyBtn" class="secondary" disabled>Verify on-chain configuration</button>
   </section>
