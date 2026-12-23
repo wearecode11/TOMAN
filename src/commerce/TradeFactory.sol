@@ -19,12 +19,13 @@ contract TradeFactory is AccessControl, EIP712, Pausable {
     uint64 public constant MIN_TRADE_WINDOW = 24 hours;
 
     bytes32 public constant TRADE_AGREEMENT_TYPEHASH = keccak256(
-        "TradeAgreement(uint256 tradeId,address buyer,address seller,address arbitrator,uint128 totalAmount,uint64 fundingDeadline,uint64 refundAfter,bytes32 agreementHash,bytes32 milestoneAmountsHash,uint64 signatureDeadline)"
+        "TradeAgreement(uint256 tradeId,address buyer,address seller,address arbitrator,address deliveryAttestor,uint128 totalAmount,uint64 fundingDeadline,uint64 refundAfter,bytes32 agreementHash,bytes32 milestoneAmountsHash,uint64 signatureDeadline)"
     );
 
     struct TradeTerms {
         address seller;
         address arbitrator;
+        address deliveryAttestor;
         uint128 totalAmount;
         uint64 fundingDeadline;
         uint64 refundAfter;
@@ -51,6 +52,7 @@ contract TradeFactory is AccessControl, EIP712, Pausable {
         address indexed buyer,
         address seller,
         address arbitrator,
+        address deliveryAttestor,
         uint128 totalAmount,
         uint64 fundingDeadline,
         uint64 refundAfter,
@@ -105,9 +107,13 @@ contract TradeFactory is AccessControl, EIP712, Pausable {
             buyer == address(0) ||
             terms.seller == address(0) ||
             terms.arbitrator == address(0) ||
+            terms.deliveryAttestor == address(0) ||
             terms.seller == buyer ||
             terms.arbitrator == buyer ||
             terms.arbitrator == terms.seller ||
+            terms.deliveryAttestor == buyer ||
+            terms.deliveryAttestor == terms.seller ||
+            terms.deliveryAttestor == terms.arbitrator ||
             terms.totalAmount == 0 ||
             terms.agreementHash == bytes32(0) ||
             terms.fundingDeadline < block.timestamp + MIN_TRADE_WINDOW ||
@@ -149,6 +155,7 @@ contract TradeFactory is AccessControl, EIP712, Pausable {
             buyer,
             terms.seller,
             terms.arbitrator,
+            terms.deliveryAttestor,
             terms.totalAmount,
             terms.fundingDeadline,
             terms.refundAfter,
@@ -162,6 +169,7 @@ contract TradeFactory is AccessControl, EIP712, Pausable {
             buyer,
             terms.seller,
             terms.arbitrator,
+            terms.deliveryAttestor,
             terms.totalAmount,
             terms.fundingDeadline,
             terms.refundAfter,
@@ -186,6 +194,7 @@ contract TradeFactory is AccessControl, EIP712, Pausable {
                 buyer,
                 terms.seller,
                 terms.arbitrator,
+                terms.deliveryAttestor,
                 terms.totalAmount,
                 terms.fundingDeadline,
                 terms.refundAfter,
