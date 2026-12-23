@@ -1,206 +1,128 @@
 import { createHash } from "node:crypto";
-import {
-  GatewayError,
-  type AttestationEncoder,
-  type AttestationPayload,
-  type AuditSink,
-  type ConsentService,
-  type EncryptedEvidenceStore,
-  type EvidenceCipher,
-  type IdempotencyStore,
-  type OracleRequest,
-  type OracleSigner,
-  type PolicyRegistry,
-  type ProviderAdapter,
-  type RateLimiter,
-  type SignedAttestation,
-} from "./types.js";
+import { GatewayError, type AttestationEncoder, type AttestationPayload, type AuditSink, type ConsentService, type EncryptedEvidenceStore, type EvidenceCipher, type IdempotencyStore, type OracleRequest, type OracleSigner, type PolicyRegistry, type ProviderAdapter, type RateLimiter, type SignedAttestation } from "./types.js";
 
-const sha256 = (value: Uint8Array | string): `0x${string}` =>
-  `0x${createHash("sha256").update(value).digest("hex")}`;
-
+const sha256 = (value: Uint8Array): `0x${string}` => `0x${createHash("sha256").update(value).digest("hex")}`;
 const stableJson = (value: unknown): string => {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
   if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
   const record = value as Record<string, unknown>;
   return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`).join(",")}}`;
 };
-
 export interface GatewayDependencies {
-  policies: PolicyRegistry;
-  consent: ConsentService;
-  providers: readonly ProviderAdapter[];
-  cipher: EvidenceCipher;
-  evidence: EncryptedEvidenceStore;
-  encoder: AttestationEncoder;
-  signers: readonly OracleSigner[];
-  rateLimiter: RateLimiter;
-  idempotency: IdempotencyStore;
-  audit: AuditSink;
-  now?: () => number;
+  policies: PolicyRegistry; consent: ConsentService; providers: readonly ProviderAdapter[];
+  cipher: EvidenceCipher; evidence: EncryptedEvidenceStore; encoder: AttestationEncoder;
+  signers: readonly OracleSigner[]; rateLimiter: RateLimiter; idempotency: IdempotencyStore;
+  audit: AuditSink; now?: () => number;
 }
-
 export class OracleGateway {
   private readonly now: () => number;
   private readonly providers: Map<string, ProviderAdapter>;
-
   constructor(private readonly deps: GatewayDependencies) {
     this.now = deps.now ?? (() => Math.floor(Date.now() / 1000));
-    this.providers = new Map(deps.providers.map((provider) => [provider.providerId, provider]));
-    if (this.providers.size !== deps.providers.length) {
-      throw new GatewayError("DUPLICATE_PROVIDER", "Provider IDs must be unique");
-    }
-    const signerAddresses = deps.signers.map((signer) => signer.address.toLowerCase());
-    if (new Set(signerAddresses).size !== signerAddresses.length) {
-      throw new GatewayError("DUPLICATE_SIGNER", "Signer addresses must be unique");
-    }
+    this.providers = new Map(deps.providers.map((p) => [p.providerId, p]));
+    if (this.providers.size !== deps.providers.length) throw new GatewayError("DUPLICATE_PROVIDER", "Provider IDs must be unique");
+    const addresses = deps.signers.map((s) => s.address.toLowerCase());
+    if (new Set(addresses).size !== addresses.length) throw new GatewayError("DUPLICATE_SIGNER", "Signer addresses must be unique");
   }
-
   async issue(request: OracleRequest): Promise<SignedAttestation> {
     this.validateRequest(request);
     return this.deps.idempotency.run(request.requestId, async () => {
       const now = this.now();
-      const auditBase = {
-        requestId: request.requestId,
-        subjectCommitment: request.subjectCommitment,
-        claimType: request.claimType,
-        at: now,
-      };
-
+      const auditBase = { requestId: request.requestId, subjectCommitment: request.subjectCommitment, claimType: request.claimType, at: now };
       try {
-        if (!(await this.deps.rateLimiter.consume(request.requester))) {
-          throw new GatewayError("RATE_LIMITED", "Request rate limit exceeded");
-        }
-
+        if (!(await this.deps.rateLimiter.consume(request.requester))) throw new GatewayError("RATE_LIMITED", "Request rate limit exceeded");
         const policy = await this.deps.policies.get(request.claimType);
-        if (!policy?.enabled || policy.maxLifetimeSeconds <= 0 ||
-            !Number.isSafeInteger(policy.maxLifetimeSeconds) || policy.quorum < 1 ||
-            policy.requiredProviders.length < policy.quorum) {
-          throw new GatewayError("CLAIM_POLICY_UNAVAILABLE", "Claim policy is disabled or invalid");
+        if (!policy?.enabled || !Number.isSafeInteger(policy.maxLifetimeSeconds) || policy.maxLifetimeSeconds <= 0 ||
+            !Number.isSafeInteger(policy.quorum) || policy.quorum < 1 || policy.requiredProviders.length < policy.quorum ||
+            this.deps.signers.length < policy.quorum) {
+          throw new GatewayError("CLAIM_POLICY_UNAVAILABLE", "Claim policy or signer quorum is disabled or invalid");
         }
-
         if (policy.consentRequired) {
           if (!request.consentId) throw new GatewayError("CONSENT_REQUIRED", "Explicit consent is required");
-          await this.deps.consent.consume({
-            consentId: request.consentId,
-            subjectCommitment: request.subjectCommitment,
-            requester: request.requester,
-            purposeHash: request.purposeHash,
-            scopes: request.scopes,
-            now,
-          });
+          await this.deps.consent.consume({ consentId: request.consentId, subjectCommitment: request.subjectCommitment,
+            requester: request.requester, purposeHash: request.purposeHash, scopes: request.scopes, now });
+        } else if (request.consentId) {
+          throw new GatewayError("UNEXPECTED_CONSENT", "Consent ID supplied for a claim that does not use consent");
         }
-
         const providerIds = [...new Set(policy.requiredProviders)];
-        if (providerIds.length !== policy.requiredProviders.length) {
-          throw new GatewayError("INVALID_PROVIDER_POLICY", "Provider IDs must be unique");
-        }
+        if (providerIds.length !== policy.requiredProviders.length) throw new GatewayError("INVALID_PROVIDER_POLICY", "Provider IDs must be unique");
         const adapters = providerIds.map((id) => {
           const adapter = this.providers.get(id);
           if (!adapter) throw new GatewayError("PROVIDER_UNAVAILABLE", "A required provider is not configured");
           return adapter;
         });
-
         const results = await Promise.all(adapters.map((adapter) => adapter.fetch(request)));
-        for (const result of results) {
-          if (result.providerId !== adapters.find((a) => a.providerId === result.providerId)?.providerId ||
+        for (let i = 0; i < results.length; i++) {
+          const result = results[i]!;
+          if (result.providerId !== adapters[i]!.providerId || !result.issuerId ||
               !Number.isSafeInteger(result.schemaVersion) || result.schemaVersion < 1 ||
               !Number.isSafeInteger(result.issuedAt) || !Number.isSafeInteger(result.expiresAt) ||
-              result.issuedAt > now || result.expiresAt <= now ||
-              result.expiresAt - result.issuedAt > policy.maxLifetimeSeconds ||
-              result.evidence.length === 0) {
+              result.issuedAt > now || result.expiresAt <= now || result.expiresAt <= result.issuedAt ||
+              result.expiresAt - result.issuedAt > policy.maxLifetimeSeconds || result.evidence.length === 0) {
             throw new GatewayError("INVALID_PROVIDER_RESPONSE", "Provider response failed validation");
           }
         }
-
-        const valueHashes = new Set(results.map((result) => sha256(stableJson(result.claimValue))));
-        if (valueHashes.size !== 1) {
-          throw new GatewayError("SOURCE_CONFLICT", "Independent providers returned conflicting claim values");
-        }
-        const issuerIds = [...new Set(results.map((result) => result.issuerId))];
+        const valueHashes = await Promise.all(results.map((r) => this.deps.encoder.hashClaimValue(r.claimValue)));
+        if (new Set(valueHashes).size !== 1) throw new GatewayError("SOURCE_CONFLICT", "Independent providers returned conflicting claim values");
+        const issuerIds = [...new Set(results.map((r) => r.issuerId))];
         if (issuerIds.length < policy.quorum || issuerIds.length !== results.length) {
           throw new GatewayError("INSUFFICIENT_INDEPENDENT_SOURCES", "Required independent issuer quorum was not met");
         }
-
-        const issuedAt = Math.max(...results.map((result) => result.issuedAt));
-        const expiresAt = Math.min(
-          ...results.map((result) => result.expiresAt),
-          issuedAt + policy.maxLifetimeSeconds,
-        );
-        if (expiresAt <= now || expiresAt <= issuedAt) {
-          throw new GatewayError("ATTESTATION_EXPIRED", "No valid common freshness window remains");
-        }
-
-        const evidenceHashes: string[] = [];
+        const issuedAt = Math.max(...results.map((r) => r.issuedAt));
+        const expiresAt = Math.min(...results.map((r) => r.expiresAt), issuedAt + policy.maxLifetimeSeconds);
+        if (expiresAt <= now || expiresAt <= issuedAt) throw new GatewayError("ATTESTATION_EXPIRED", "No valid common freshness window remains");
+        const evidenceDigests: `0x${string}`[] = [];
         for (const result of results) {
           const ciphertext = await this.deps.cipher.encrypt(result.evidence, {
-            requestId: request.requestId,
-            subjectCommitment: request.subjectCommitment,
-            providerId: result.providerId,
+            requestId: request.requestId, subjectCommitment: request.subjectCommitment, providerId: result.providerId,
           });
           const evidenceHash = sha256(ciphertext);
-          await this.deps.evidence.put({
-            requestId: request.requestId,
-            providerId: result.providerId,
-            ciphertext,
-            sha256: evidenceHash,
-            expiresAt,
-          });
-          evidenceHashes.push(evidenceHash);
+          await this.deps.evidence.put({ requestId: request.requestId, providerId: result.providerId, ciphertext, sha256: evidenceHash, expiresAt });
+          evidenceDigests.push(evidenceHash);
         }
-
         const payload: AttestationPayload = {
-          requestId: request.requestId,
+          attestationId: await this.deps.encoder.createAttestationId(),
           subjectCommitment: request.subjectCommitment,
-          requester: request.requester,
-          purposeHash: request.purposeHash,
           claimType: request.claimType,
-          claimValueHash: [...valueHashes][0] as `0x${string}`,
-          issuerSetHash: sha256([...issuerIds].sort().join("|")),
-          evidenceHash: sha256([...evidenceHashes].sort().join("|")),
-          issuedAt,
-          expiresAt,
-          schemaVersion: Math.min(...results.map((result) => result.schemaVersion)),
+          claimValueHash: valueHashes[0]!,
+          purposeHash: request.purposeHash,
+          scopesHash: await this.deps.encoder.hashScopes(request.scopes),
+          consentId: request.consentId ?? `0x${"0".repeat(64)}`,
+          issuedAt, expiresAt,
+          nonce: await this.deps.encoder.nextNonce(request.subjectCommitment, request.claimType),
+          evidenceHash: await this.deps.encoder.hashEvidenceDigests(evidenceDigests),
+          schemaVersion: Math.min(...results.map((r) => r.schemaVersion)),
         };
-
-        const digest = await this.deps.encoder.digest(payload);
-        const signatures = await Promise.all(this.deps.signers.map(async (signer) => ({
-          signer: signer.address,
-          signature: await signer.signDigest(digest),
-        })));
-        if (signatures.length < policy.quorum) {
-          throw new GatewayError("SIGNER_QUORUM_UNAVAILABLE", "Oracle signing quorum is unavailable");
+        if (!/^0x[0-9a-fA-F]{64}$/.test(payload.attestationId) || !/^0x[0-9a-fA-F]{64}$/.test(payload.scopesHash) ||
+            !Number.isSafeInteger(payload.nonce) || payload.nonce < 0 || payload.nonce > 18_446_744_073_709_551_615 ||
+            !Number.isSafeInteger(payload.schemaVersion) || payload.schemaVersion > 4_294_967_295) {
+          throw new GatewayError("INVALID_ATTESTATION_ENCODING", "Encoder returned invalid EVM field values");
         }
-
-        await this.deps.audit.append({
-          ...auditBase,
-          event: "attestation.issued",
-          providerIds,
-          outcome: "accepted",
-        });
+        const digest = await this.deps.encoder.digest(payload);
+        const orderedSigners = [...this.deps.signers].sort((a, b) => a.address.toLowerCase().localeCompare(b.address.toLowerCase()));
+        const signatures = await Promise.all(orderedSigners.map(async (signer) => ({
+          signer: signer.address, signature: await signer.signDigest(digest),
+        })));
+        await this.deps.audit.append({ ...auditBase, event: "attestation.issued", providerIds, outcome: "accepted" });
         return { payload, digest, signatures };
       } catch (error) {
         const code = error instanceof GatewayError ? error.code : "UPSTREAM_FAILURE";
-        await this.deps.audit.append({
-          ...auditBase,
-          event: "attestation.rejected",
-          outcome: "rejected",
-          reasonCode: code,
-        });
+        await this.deps.audit.append({ ...auditBase, event: "attestation.rejected", outcome: "rejected", reasonCode: code });
         if (error instanceof GatewayError) throw error;
         throw new GatewayError("UPSTREAM_FAILURE", "Oracle request could not be completed");
       }
     });
   }
-
   private validateRequest(request: OracleRequest): void {
     if (!/^[a-zA-Z0-9._:-]{8,128}$/.test(request.requestId) ||
         !/^0x[0-9a-fA-F]{64}$/.test(request.subjectCommitment) ||
         !/^0x[0-9a-fA-F]{64}$/.test(request.purposeHash) ||
         !/^0x[0-9a-fA-F]{64}$/.test(request.claimType) ||
-        !request.requester || request.requester.length > 128 ||
+        !/^0x[0-9a-fA-F]{40}$/.test(request.requester) ||
         request.scopes.length === 0 || request.scopes.length > 32 ||
-        request.scopes.some((scope) => !/^[a-zA-Z0-9:_-]{1,64}$/.test(scope))) {
+        new Set(request.scopes).size !== request.scopes.length ||
+        request.scopes.some((scope) => !/^[a-zA-Z0-9:_-]{1,64}$/.test(scope)) ||
+        (request.consentId !== undefined && !/^0x[0-9a-fA-F]{64}$/.test(request.consentId))) {
       throw new GatewayError("INVALID_REQUEST", "Oracle request is malformed");
     }
   }
