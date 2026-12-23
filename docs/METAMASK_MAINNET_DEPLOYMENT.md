@@ -54,7 +54,7 @@ Before deploying, prepare **thirteen** separate, non-zero EVM addresses, all dis
 
 `PAUSER_ROLE`, `UNPAUSER_ROLE` and `ACCOUNT_FREEZER_ROLE` are not assigned to a single person's wallet. They are assigned to the TomanEmergencyCouncil contract, which requires three of the five emergency signers. TomanTimelock also receives only pause/unpause as a delayed governance recovery path. It does not receive the temporary account-freezer role.
 
-The five emergency signers must be independent from the five redemption signers. Prefer independent keys, hardware wallets or separately governed multisigs; accounts derived from the same MetaMask recovery phrase are not independent security domains. These wallets do not need DOTO simply to hold a role, but they will need gas later if they submit actions or participate in governance. Do not use the deployer address for any of the thirteen addresses.
+The five emergency signers must be independent from the five redemption signers. The current 3-of-5 contracts use ECDSA recovery, so all ten threshold signers must be EOA addresses with separate private signing keys; hardware wallets can protect those EOA keys. Safe/ERC-1271 contract-wallet addresses are not supported by this version. Accounts derived from one recovery phrase or controlled by one person are not independent security domains. These wallets do not need DOTO merely to hold a role, but they will need gas if they submit transactions. Do not use the deployer address for any of the thirteen addresses.
 
 ## Execution phases
 
