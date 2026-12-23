@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.27;
+
+import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
+import {EIP712} from "@openzeppelin/contracts/utils/cryptography/EIP712.sol";
+import {SignatureChecker} from "@openzeppelin/contracts/utils/cryptography/SignatureChecker.sol";
+import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
+import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {TradeEscrow} from "./TradeEscrow.sol";
+
+/// @title TOMAN TradeFactory
+/// @notice Creates immutable-version, isolated TOMAN-only escrow clones for public commerce.
+contract TradeFactory is AccessControl, EIP712, Pausable {
+    bytes32 public constant PAUSER_ROLE = keccak256("PAUSER_ROLE");
+    bytes32 public constant UNPAUSER_ROLE = keccak256("UNPAUSER_ROLE");
+
+    uint256 public constant MAX_MILESTONES = 32;
+    uint64 public constant MIN_TRADE_WINDOW = 24 hours;
+
+    bytes32 public constant TRADE_AGREEMENT_TYPEHASH = keccak256(
+        "TradeAgreement(uint256 tradeId,address buyer,address seller,address arbitrator,uint128 totalAmount,uint64 refundAfter,bytes32 agreementHash,bytes32 milestoneAmountsHash,uint64 signatureDeadline)"
+    );
+
+    struct TradeTerms {
+        address seller;
+        address arbitrator;
+        uint128 totalAmount;
+        uint64 refundAfter;
+        bytes32 agreementHash;
+        uint128[] milestoneAmounts;
+        uint64 signatureDeadline;
+    }
+
+    IERC20 public immutable tomanToken;
+    address public immutable escrowImplementation;
+    uint256 public nextTradeId = 1;
+    mapping(uint256 tradeId => address escrow) public tradeEscrow;
+
+    error ZeroAddress();
+    error InvalidTradeTerms();
+    error InvalidMilestoneAmounts();
+    error InvalidSellerSignature();
+    error SellerSignatureExpired(uint64 deadline);
+    error TradeAlreadyCreated(uint256 tradeId);
+
+    event TradeCreated(
+        uint256 indexed tradeId,
+        address indexed escrow,
+        address indexed buyer,
+        address seller,
+        address arbitrator,
+        uint128 totalAmount,
+        bytes32 agreementHash,
+        bytes32 agreementDigest
+    );
+    event TradeCreationPaused(address indexed authority);
+    event TradeCreationUnpaused(address indexed authority);
+
+    constructor(address admin, address token)
+        EIP712("TOMAN Trade Factory", "1")
+    {
+        if (admin == address(0) || token == address(0)) revert ZeroAddress();
+        if (token.code.length == 0) revert InvalidTradeTerms();
+
+        tomanToken = IERC20(token);
+        _grantRole(DEFAULT_ADMIN_ROLE, admin);
+        _grantRole(PAUSER_ROLE, admin);
+        _grantRole(UNPAUSER_ROLE, admin);
+
+        // The implementation pins its initializer to this factory using an immutable address.
+        // Each trade is a minimal proxy with independent storage and the same reviewed code version.
+        escrowImplementation = address(new TradeEscrow());
+    }
+
+    function pauseCreation() external onlyRole(PAUSER_ROLE) {
+        _pause();
+        emit TradeCreationPaused(msg.sender);
+    }
+
+    function unpauseCreation() external onlyRole(UNPAUSER_ROLE) {
+        _unpause();
+        emit TradeCreationUnpaused(msg.sender);
+    }
+
+    /// @notice Returns the EIP-712 digest the seller must sign for a specific buyer and trade ID.
+    function tradeAgreementDigest(
+        uint256 tradeId,
+        address buyer,
+        TradeTerms calldata terms
+    ) external view returns (bytes32) {
+        return _tradeAgreementDigest(tradeId, buyer, terms);
+    }
+
+    /// @notice Buyer creates a trade; seller's EIP-712/ERC-1271 signature accepts the exact terms.
+    function createTrade(
+        TradeTerms calldata terms,
+        bytes calldata sellerSignature
+    ) external whenNotPaused returns (uint256 tradeId, address escrowAddress) {
+        address buyer = msg.sender;
+        if (
+            buyer == address(0) ||
+            terms.seller == address(0) ||
+            terms.arbitrator == address(0) ||
+            terms.seller == buyer ||
+            terms.arbitrator == buyer ||
+            terms.arbitrator == terms.seller ||
+            terms.totalAmount == 0 ||
+            terms.agreementHash == bytes32(0) ||
+            terms.refundAfter < block.timestamp + MIN_TRADE_WINDOW
+        ) revert InvalidTradeTerms();
+
+        if (terms.signatureDeadline < block.timestamp) {
+            revert SellerSignatureExpired(terms.signatureDeadline);
+        }
+
+        uint256 milestoneLength = terms.milestoneAmounts.length;
+        if (milestoneLength == 0 || milestoneLength > MAX_MILESTONES) {
+            revert InvalidMilestoneAmounts();
+        }
+
+        uint256 milestoneTotal;
+        for (uint256 i; i < milestoneLength; ++i) {
+            uint128 amount = terms.milestoneAmounts[i];
+            if (amount == 0) revert InvalidMilestoneAmounts();
+            milestoneTotal += amount;
+        }
+        if (milestoneTotal != terms.totalAmount) revert InvalidMilestoneAmounts();
+
+        tradeId = nextTradeId;
+        if (tradeEscrow[tradeId] != address(0)) revert TradeAlreadyCreated(tradeId);
+
+        bytes32 agreementDigest = _tradeAgreementDigest(tradeId, buyer, terms);
+        if (!SignatureChecker.isValidSignatureNow(terms.seller, agreementDigest, sellerSignature)) {
+            revert InvalidSellerSignature();
+        }
+
+        nextTradeId = tradeId + 1;
+        escrowAddress = Clones.clone(escrowImplementation);
+        TradeEscrow(escrowAddress).initialize(
+            address(tomanToken),
+            tradeId,
+            buyer,
+            terms.seller,
+            terms.arbitrator,
+            terms.totalAmount,
+            terms.refundAfter,
+            terms.agreementHash,
+            agreementDigest,
+            terms.milestoneAmounts
+        );
+
+        tradeEscrow[tradeId] = escrowAddress;
+        emit TradeCreated(
+            tradeId,
+            escrowAddress,
+            buyer,
+            terms.seller,
+            terms.arbitrator,
+            terms.totalAmount,
+            terms.agreementHash,
+            agreementDigest
+        );
+    }
+
+    function _tradeAgreementDigest(
+        uint256 tradeId,
+        address buyer,
+        TradeTerms calldata terms
+    ) private view returns (bytes32) {
+        bytes32 milestoneAmountsHash = keccak256(abi.encode(terms.milestoneAmounts));
+        bytes32 structHash = keccak256(
+            abi.encode(
+                TRADE_AGREEMENT_TYPEHASH,
+                tradeId,
+                buyer,
+                terms.seller,
+                terms.arbitrator,
+                terms.totalAmount,
+                terms.refundAfter,
+                terms.agreementHash,
+                milestoneAmountsHash,
+                terms.signatureDeadline
+            )
+        );
+        return _hashTypedDataV4(structHash);
+    }
+}
