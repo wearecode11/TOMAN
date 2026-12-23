@@ -26,6 +26,13 @@ function asyncRoute(handler: (req: AuthenticatedRequest, res: Response) => Promi
   };
 }
 
+function routeParam(req: Request, name: string): string {
+  const value = req.params[name];
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) return typeof value[0] === "string" ? value[0] : "";
+  return "";
+}
+
 function addSecurityHeaders(res: Response): void {
   res.setHeader("x-content-type-options", "nosniff");
   res.setHeader("referrer-policy", "no-referrer");
@@ -133,7 +140,11 @@ export async function createAgentPlatform(env: NodeJS.ProcessEnv = process.env):
   });
   app.post("/v1/agent/chat", authenticated, asyncRoute(async (req, res) => {
     requireScopes(req, ["agent:chat"]);
-    const input = chatSchema.parse(req.body);
+    const parsed = chatSchema.parse(req.body);
+    const input = {
+      message: parsed.message,
+      ...(parsed.conversationId ? { conversationId: parsed.conversationId } : {})
+    };
     const result = await orchestrator.chat(req.principal!, input);
     res.status(200).json(result);
   }));
@@ -141,7 +152,7 @@ export async function createAgentPlatform(env: NodeJS.ProcessEnv = process.env):
   app.get("/v1/conversations/:id", authenticated, asyncRoute(async (req, res) => {
     requireScopes(req, ["agent:read"]);
     const actor = req.principal!;
-    const record = await store.get<ConversationRecord>(actor.tenantId, actor.subject, "conversation", req.params.id ?? "");
+    const record = await store.get<ConversationRecord>(actor.tenantId, actor.subject, "conversation", routeParam(req, "id"));
     if (!record) { res.status(404).json({ error: "CONVERSATION_NOT_FOUND" }); return; }
     res.json(record);
   }));
@@ -157,7 +168,7 @@ export async function createAgentPlatform(env: NodeJS.ProcessEnv = process.env):
   app.post("/v1/approvals/:id/approve", authenticated, asyncRoute(async (req, res) => {
     requireScopes(req, ["approval:decide"]);
     const actor = req.principal!;
-    const id = req.params.id ?? "";
+    const id = routeParam(req, "id");
     const approval = await store.get<PendingApproval>(actor.tenantId, actor.subject, "approval", id);
     if (!approval) { res.status(404).json({ error: "APPROVAL_NOT_FOUND" }); return; }
     if (approval.status !== "pending" || Date.parse(approval.expiresAt) <= Date.now()) {
@@ -181,7 +192,7 @@ export async function createAgentPlatform(env: NodeJS.ProcessEnv = process.env):
   app.post("/v1/approvals/:id/reject", authenticated, asyncRoute(async (req, res) => {
     requireScopes(req, ["approval:decide"]);
     const actor = req.principal!;
-    const id = req.params.id ?? "";
+    const id = routeParam(req, "id");
     const body = approvalDecision.parse(req.body ?? {});
     const approval = await store.get<PendingApproval>(actor.tenantId, actor.subject, "approval", id);
     if (!approval) { res.status(404).json({ error: "APPROVAL_NOT_FOUND" }); return; }
