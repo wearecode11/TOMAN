@@ -75,6 +75,12 @@ button:disabled, textarea:disabled { cursor: not-allowed; opacity: .6; }
 .approval-actions button { padding: 8px 14px; border-radius: 9px; font-size: 11px; }
 .approval-approve { border: 1px solid #2e946d; color: #fff; background: #2e946d; }
 .approval-reject { border: 1px solid #e0e4eb; color: #647083; background: white; }
+.artifact-card { width: min(100%,740px); margin-right: 47px; display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 15px 17px; background: #fff; border: 1px solid #e3e7ed; border-radius: 14px; box-shadow: 0 5px 18px rgba(32,44,65,.035); }
+.artifact-info { min-width: 0; display: grid; gap: 5px; }
+.artifact-info strong { color: #344158; font-size: 12px; line-height: 1.8; }
+.artifact-meta { color: #929bab; font-size: 9px; }
+.artifact-download { flex: 0 0 auto; border: 1px solid #d8c49f; color: #8d6a37; background: #fbf6ed; border-radius: 9px; padding: 8px 12px; font-size: 10px; }
+.artifact-download:hover:not(:disabled) { background: #f4ead8; }
 .approval-result,.approval-error { margin-top: 12px; font-size: 11px; color: #2b8a69; }
 .approval-error { color: #bb4f4f; }
 .assistant-thinking { margin-right: 47px; display: flex; gap: 12px; align-items: center; color: #929cac; font-size: 11px; }
@@ -104,7 +110,7 @@ button:disabled, textarea:disabled { cursor: not-allowed; opacity: .6; }
   .suggestion-grid { margin-top: 29px; gap: 9px; }
   .suggestion-card { min-height: 88px; padding: 13px; }
   .composer-area { padding: 10px 12px 17px; }
-  .approval-card,.assistant-thinking { margin-right: 0; }
+  .approval-card,.assistant-thinking,.artifact-card { margin-right: 0; }
 }
 @media (max-width: 440px) {
   .suggestion-grid { grid-template-columns: 1fr; }
