@@ -45,9 +45,9 @@ contract MultiAssetReserveRegistryTest is Test {
         reserves = new ReserveRegistry(address(this), address(token), address(this));
         reserves.setPriceOracle(address(oracle));
         reserves.setAggregateReserveCap(100_000_000 ether);
-        oracle.setPrice(reserves.IRR_PER_USDT(), 1_000_000 ether, uint64(block.timestamp));
-        oracle.setPrice(reserves.IRR_PER_DAI(), 1_000_000 ether, uint64(block.timestamp));
-        oracle.setPrice(reserves.USDT_PER_DOTO(), 0.02 ether, uint64(block.timestamp));
+        oracle.setPrice(IRR_PER_USDT_ID, 1_000_000 ether, uint64(block.timestamp));
+        oracle.setPrice(IRR_PER_DAI_ID, 1_000_000 ether, uint64(block.timestamp));
+        oracle.setPrice(USDT_PER_DOTO_ID, 0.02 ether, uint64(block.timestamp));
     }
 
     function _config(
@@ -77,7 +77,7 @@ contract MultiAssetReserveRegistryTest is Test {
 
     function _configureIrr(uint16 concentrationBps, uint256 maxEligibleValue) internal {
         reserves.configureAsset(
-            reserves.IRR(),
+            IRR_ID,
             _config(
                 ReserveRegistry.AssetKind.Offchain,
                 address(0),
@@ -94,7 +94,7 @@ contract MultiAssetReserveRegistryTest is Test {
 
     function _configureUsdt(uint16 concentrationBps, uint16 haircutBps, uint256 maxEligibleValue) internal {
         reserves.configureAsset(
-            reserves.USDT(),
+            USDT_ID,
             _config(
                 ReserveRegistry.AssetKind.ERC20,
                 address(0x1001),
@@ -104,7 +104,7 @@ contract MultiAssetReserveRegistryTest is Test {
                 300,
                 1_000_000_000e6,
                 maxEligibleValue,
-                reserves.IRR_PER_USDT()
+                IRR_PER_USDT_ID
             )
         );
     }
@@ -113,8 +113,8 @@ contract MultiAssetReserveRegistryTest is Test {
         _configureIrr(10_000, type(uint256).max);
         _configureUsdt(10_000, 100, type(uint256).max);
 
-        reserves.recordAssetIncrease(keccak256("irr-report"), reserves.IRR(), 2_000, keccak256("irr-evidence"));
-        reserves.recordAssetIncrease(keccak256("usdt-report"), reserves.USDT(), 1e6, keccak256("usdt-evidence"));
+        reserves.recordAssetIncrease(keccak256("irr-report"), IRR_ID, 2_000, keccak256("irr-evidence"));
+        reserves.recordAssetIncrease(keccak256("usdt-report"), USDT_ID, 1e6, keccak256("usdt-evidence"));
 
         assertEq(reserves.aggregateEligibleBackingIrrWad(), 992_000 ether);
         assertEq(reserves.verifiedBacking(), 99_200 ether);
@@ -123,7 +123,7 @@ contract MultiAssetReserveRegistryTest is Test {
 
     function testDaiUsesItsIndependentIRRPerDAIPair() public {
         reserves.configureAsset(
-            reserves.DAI(),
+            DAI_ID,
             _config(
                 ReserveRegistry.AssetKind.ERC20,
                 address(0x2002),
@@ -133,11 +133,11 @@ contract MultiAssetReserveRegistryTest is Test {
                 300,
                 1_000_000 ether,
                 type(uint256).max,
-                reserves.IRR_PER_DAI()
+                IRR_PER_DAI_ID
             )
         );
-        oracle.setPrice(reserves.IRR_PER_DAI(), 1_020_000 ether, uint64(block.timestamp));
-        reserves.recordAssetIncrease(keccak256("dai-report"), reserves.DAI(), 1 ether, keccak256("dai-evidence"));
+        oracle.setPrice(IRR_PER_DAI_ID, 1_020_000 ether, uint64(block.timestamp));
+        reserves.recordAssetIncrease(keccak256("dai-report"), DAI_ID, 1 ether, keccak256("dai-evidence"));
 
         assertEq(reserves.aggregateEligibleBackingIrrWad(), 999_600 ether);
         assertEq(reserves.verifiedBacking(), 99_960 ether);
@@ -145,7 +145,7 @@ contract MultiAssetReserveRegistryTest is Test {
 
     function testDotoValueComposesUSDTPerDOTOAndIRRPerUSDT() public {
         reserves.configureAsset(
-            reserves.DOTO(),
+            DOTO_ID,
             _config(
                 ReserveRegistry.AssetKind.Native,
                 address(0),
@@ -155,13 +155,13 @@ contract MultiAssetReserveRegistryTest is Test {
                 300,
                 100_000 ether,
                 type(uint256).max,
-                reserves.USDT_PER_DOTO()
+                USDT_PER_DOTO_ID
             )
         );
-        reserves.recordAssetIncrease(keccak256("doto-report"), reserves.DOTO(), 1 ether, keccak256("doto-evidence"));
+        reserves.recordAssetIncrease(keccak256("doto-report"), DOTO_ID, 1 ether, keccak256("doto-evidence"));
 
         (uint256 price, uint256 gross, uint256 eligible, uint64 observedAt) =
-            reserves.assetValuation(reserves.DOTO());
+            reserves.assetValuation(DOTO_ID);
         assertEq(price, 20_000 ether);
         assertEq(gross, 20_000 ether);
         assertEq(eligible, 10_000 ether);
@@ -171,9 +171,9 @@ contract MultiAssetReserveRegistryTest is Test {
 
     function testPerAssetValueCapLimitsEligibleBacking() public {
         _configureIrr(10_000, 800 ether);
-        reserves.recordAssetIncrease(keccak256("irr-cap-report"), reserves.IRR(), 1_000, keccak256("irr-cap-evidence"));
+        reserves.recordAssetIncrease(keccak256("irr-cap-report"), IRR_ID, 1_000, keccak256("irr-cap-evidence"));
 
-        (,, uint256 eligible,) = reserves.assetValuation(reserves.IRR());
+        (,, uint256 eligible,) = reserves.assetValuation(IRR_ID);
         assertEq(eligible, 800 ether);
         assertEq(reserves.verifiedBacking(), 80 ether);
     }
@@ -181,7 +181,7 @@ contract MultiAssetReserveRegistryTest is Test {
     function testAggregateReserveCapLimitsIssuanceCapacity() public {
         _configureIrr(10_000, type(uint256).max);
         reserves.setAggregateReserveCap(500 ether);
-        reserves.recordAssetIncrease(keccak256("irr-aggregate-report"), reserves.IRR(), 1_000, keccak256("evidence"));
+        reserves.recordAssetIncrease(keccak256("irr-aggregate-report"), IRR_ID, 1_000, keccak256("evidence"));
 
         assertEq(reserves.aggregateEligibleBackingIrrWad(), 1_000 ether);
         assertEq(reserves.eligibleBackingIrrWad(), 500 ether);
@@ -191,31 +191,31 @@ contract MultiAssetReserveRegistryTest is Test {
     function testConcentrationLimitRejectsExcessiveSingleAssetExposure() public {
         _configureIrr(6_000, type(uint256).max);
         _configureUsdt(6_000, 0, type(uint256).max);
-        reserves.recordAssetIncrease(keccak256("irr-concentration"), reserves.IRR(), 500, keccak256("irr-evidence"));
+        reserves.recordAssetIncrease(keccak256("irr-concentration"), IRR_ID, 500, keccak256("irr-evidence"));
 
         vm.expectRevert(
             abi.encodeWithSelector(
                 ReserveRegistry.ConcentrationLimitExceeded.selector,
-                reserves.USDT(),
+                USDT_ID,
                 1_500 ether,
                 1_200 ether
             )
         );
-        reserves.recordAssetIncrease(keccak256("usdt-concentration"), reserves.USDT(), 1_500e6, keccak256("usdt-evidence"));
+        reserves.recordAssetIncrease(keccak256("usdt-concentration"), USDT_ID, 1_500e6, keccak256("usdt-evidence"));
     }
 
     function testStalePricePreventsAssetValuationAndIssuanceCapacity() public {
         _configureUsdt(10_000, 0, type(uint256).max);
-        oracle.setPrice(reserves.IRR_PER_USDT(), 1_000_000 ether, uint64(block.timestamp - 301));
+        oracle.setPrice(IRR_PER_USDT_ID, 1_000_000 ether, uint64(block.timestamp - 301));
 
         vm.expectRevert(
             abi.encodeWithSelector(
                 ReserveRegistry.StalePrice.selector,
-                reserves.IRR_PER_USDT(),
+                IRR_PER_USDT_ID,
                 uint64(block.timestamp - 301)
             )
         );
-        reserves.recordAssetIncrease(keccak256("stale-usdt"), reserves.USDT(), 1e6, keccak256("evidence"));
+        reserves.recordAssetIncrease(keccak256("stale-usdt"), USDT_ID, 1e6, keccak256("evidence"));
     }
 
     function testUSDTAssetRequiresConfiguredPriceOracle() public {
@@ -232,7 +232,7 @@ contract MultiAssetReserveRegistryTest is Test {
                 300,
                 1_000_000e6,
                 type(uint256).max,
-                withoutOracle.IRR_PER_USDT()
+                IRR_PER_USDT_ID
             )
         );
         vm.expectRevert(ReserveRegistry.PriceOracleNotConfigured.selector);
@@ -241,7 +241,7 @@ contract MultiAssetReserveRegistryTest is Test {
 
     function testReserveDecreaseCannotUndercollateralizeOutstandingSupply() public {
         _configureIrr(10_000, type(uint256).max);
-        reserves.recordAssetIncrease(keccak256("irr-backing"), reserves.IRR(), 1_000, keccak256("evidence"));
+        reserves.recordAssetIncrease(keccak256("irr-backing"), IRR_ID, 1_000, keccak256("evidence"));
         token.setSupply(90 ether);
 
         vm.expectRevert(
@@ -251,16 +251,16 @@ contract MultiAssetReserveRegistryTest is Test {
                 90 ether
             )
         );
-        reserves.recordAssetDecrease(keccak256("irr-reduction"), reserves.IRR(), 10, keccak256("reduction-evidence"));
+        reserves.recordAssetDecrease(keccak256("irr-reduction"), IRR_ID, 10, keccak256("reduction-evidence"));
     }
 
     function testAssetIdentityCannotBeChangedWhileQuantityIsRecorded() public {
         _configureUsdt(10_000, 0, type(uint256).max);
-        reserves.recordAssetIncrease(keccak256("usdt-identity"), reserves.USDT(), 1e6, keccak256("evidence"));
+        reserves.recordAssetIncrease(keccak256("usdt-identity"), USDT_ID, 1e6, keccak256("evidence"));
 
         vm.expectRevert(ReserveRegistry.AssetIdentityImmutable.selector);
         reserves.configureAsset(
-            reserves.USDT(),
+            USDT_ID,
             _config(
                 ReserveRegistry.AssetKind.ERC20,
                 address(0x9999),
@@ -270,7 +270,7 @@ contract MultiAssetReserveRegistryTest is Test {
                 300,
                 1_000_000_000e6,
                 type(uint256).max,
-                reserves.IRR_PER_USDT()
+                IRR_PER_USDT_ID
             )
         );
     }
@@ -278,25 +278,25 @@ contract MultiAssetReserveRegistryTest is Test {
     function testDuplicateReserveReportIsRejectedAcrossAssets() public {
         _configureIrr(10_000, type(uint256).max);
         bytes32 reportId = keccak256("duplicate");
-        reserves.recordAssetIncrease(reportId, reserves.IRR(), 100, keccak256("evidence"));
+        reserves.recordAssetIncrease(reportId, IRR_ID, 100, keccak256("evidence"));
 
         vm.expectRevert(abi.encodeWithSelector(ReserveRegistry.DuplicateReport.selector, reportId));
-        reserves.recordAssetIncrease(reportId, reserves.IRR(), 100, keccak256("second-evidence"));
+        reserves.recordAssetIncrease(reportId, IRR_ID, 100, keccak256("second-evidence"));
     }
 
     function testAssetQuantityCannotBeReducedBelowRecordedBalance() public {
         _configureIrr(10_000, type(uint256).max);
-        reserves.recordAssetIncrease(keccak256("irr-qty"), reserves.IRR(), 100, keccak256("evidence"));
+        reserves.recordAssetIncrease(keccak256("irr-qty"), IRR_ID, 100, keccak256("evidence"));
 
         vm.expectRevert(
             abi.encodeWithSelector(
                 ReserveRegistry.InsufficientAssetQuantity.selector,
-                reserves.IRR(),
+                IRR_ID,
                 101,
                 100
             )
         );
-        reserves.recordAssetDecrease(keccak256("irr-qty-down"), reserves.IRR(), 101, keccak256("down"));
+        reserves.recordAssetDecrease(keccak256("irr-qty-down"), IRR_ID, 101, keccak256("down"));
     }
 
     function testDisabledAssetsCannotReceiveNewReserveReports() public {
@@ -312,9 +312,9 @@ contract MultiAssetReserveRegistryTest is Test {
             bytes32(0)
         );
         config.enabled = false;
-        reserves.configureAsset(reserves.IRR(), config);
+        reserves.configureAsset(IRR_ID, config);
 
-        vm.expectRevert(abi.encodeWithSelector(ReserveRegistry.AssetDisabled.selector, reserves.IRR()));
-        reserves.recordAssetIncrease(keccak256("disabled"), reserves.IRR(), 10, keccak256("evidence"));
+        vm.expectRevert(abi.encodeWithSelector(ReserveRegistry.AssetDisabled.selector, IRR_ID));
+        reserves.recordAssetIncrease(keccak256("disabled"), IRR_ID, 10, keccak256("evidence"));
     }
 }
