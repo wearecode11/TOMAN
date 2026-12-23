@@ -97,6 +97,16 @@ button:disabled, textarea:disabled { cursor: not-allowed; opacity: .6; }
 .composer-area { width: min(100%,950px); padding: 12px 40px 23px; margin: auto; }
 .composer { border: 1px solid #e0e5ed; background: #fff; border-radius: 20px; padding: 15px 17px 11px; box-shadow: 0 10px 35px rgba(32,44,65,.07); transition: .2s; }
 .composer:focus-within { border-color: #c6a36f; box-shadow: 0 10px 38px rgba(32,44,65,.09); }
+.composer-actions { display: flex; align-items: center; gap: 12px; }
+.attachment-button { border: 1px solid #e3e7ed; background: #f7f8fb; color: #647083; border-radius: 9px; padding: 7px 10px; font-size: 10px; }
+.attachment-button:hover:not(:disabled) { background: #edf1f7; border-color: #cbd3df; }
+.attachment-panel { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 0 12px; }
+.attachment-chip { display: flex; align-items: center; gap: 8px; max-width: 100%; padding: 7px 9px; border: 1px solid #e6eaf0; background: #fbfcfe; border-radius: 10px; }
+.attachment-chip-title { color: #49566b; font-size: 10px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attachment-chip-status { color: #2b8a69; font-size: 9px; }
+.attachment-chip-status.warning { color: #a8752e; }
+.attachment-remove { border: 0; background: transparent; color: #9aa3b0; font-size: 16px; padding: 0 2px; }
+.attachment-remove:hover { color: #bf5656; }
 .composer-input { width: 100%; min-height: 55px; max-height: 190px; resize: vertical; outline: none; border: 0; background: transparent; color: #29364b; font-size: 13px; line-height: 2; }
 .composer-input::placeholder { color: #a1a9b5; }
 .composer-bottom { display: flex; align-items: center; justify-content: space-between; padding-top: 8px; border-top: 1px solid #f0f2f5; }
@@ -118,6 +128,8 @@ button:disabled, textarea:disabled { cursor: not-allowed; opacity: .6; }
   .suggestion-grid { margin-top: 29px; gap: 9px; }
   .suggestion-card { min-height: 88px; padding: 13px; }
   .composer-area { padding: 10px 12px 17px; }
+  .attachment-chip { gap: 5px; }
+  .attachment-chip-title { max-width: 115px; }
   .approval-card,.assistant-thinking,.artifact-card,.specialist-panel { margin-right: 0; }
 }
 @media (max-width: 440px) {
