@@ -640,6 +640,8 @@ async function verifySystem() {
   const timelock = await contractAt("TomanTimelock", a.TomanTimelock, provider);
   const identities = await contractAt("IdentityRegistry", a.IdentityRegistry, provider);
   const governor = await contractAt("DualChamberGovernor", a.DualChamberGovernor, provider);
+  const oracleRegistry = await contractAt("OracleRegistry", a.OracleRegistry, provider);
+  const priceOracle = await contractAt("TomanPriceOracle", a.TomanPriceOracle, provider);
   const marketRegistry = await contractAt("TomanMarketRegistry", a.TomanMarketRegistry, provider);
   const liquidityVault = await contractAt("TomanGovernedLiquidityVault", a.TomanGovernedLiquidityVault, provider);
 
