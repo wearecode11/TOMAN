@@ -49,7 +49,7 @@ For each asset, calculate conservative eligible value in IRR:
 
 `eligibleValueIRR = quantity × priceIRRPerAsset × (10,000 - haircutBps) / 10,000`
 
-The Solidity helper `TomanPricing.eligibleReserveValueIrrWad` implements fixed-point arithmetic for asset decimals from 0 through 36, rejects haircuts above 100%, and rounds down. It does not establish custody, eligibility, price freshness, concentration caps, or attestation quorum; those belong to later reserve/oracle contracts.
+The Solidity helper `TomanPricing.eligibleReserveValueIrrWad` implements full-precision base-unit normalization for asset decimals from 0 through 36, rejects haircuts above 100%, and rounds down. `ReserveRegistry` now calls this helper for its multi-asset ledger and applies configured asset and aggregate caps, concentration limits, and price-age checks. It does not establish custody, bank settlement, or the truth of an off-chain attestation.
 
 The implementation must use full-precision arithmetic, explicit asset decimals, checked bounds, and a documented rounding direction that never overstates backing. The current arithmetic library is a calculation primitive only; the current ReserveRegistry does not yet call it or maintain per-asset balances.
 
@@ -100,7 +100,7 @@ The selected payout asset must be available and legally/operationally payable. B
 
 The source-aware signed price aggregation core is documented in [PRICE_ORACLE.md](PRICE_ORACLE.md). It is separate from the claims/identity attestation subsystem.
 
-Spot valuation may begin with the user-selected BitBank/Bit3 source only after its official API, symbols, units, availability, and access terms are verified. The adapter must reject stale or malformed data, enforce bounds, record timestamps and source identity, and halt issuance on uncertainty. A single source is not sufficient for leveraged-trading liquidations; that module requires independent corroborating sources and fail-closed behavior.
+Temporary source adapters for Nobitex USDT/IRR and Wallex USDT/common-toman exist for `IRR_PER_USDT`; DotOne Swap's public DOTO endpoint is isolated to `USDT_PER_DOTO`. The DotOne DOTO pair must be corroborated/verified on-chain, and DAI needs its own `IRR_PER_DAI` feed. These adapters are not connected to a live polling/signing/submission service. Bit3 remains the target provider after its official API contract is supplied and verified. A single source is not sufficient for leveraged-trading liquidations; that module requires independent corroborating sources and fail-closed behavior.
 
 ## 8. Security, privacy, and governance
 
@@ -112,7 +112,7 @@ Spot valuation may begin with the user-selected BitBank/Bit3 source only after i
 
 ## 9. Implementation boundary
 
-The current single-value `ReserveRegistry.verifiedBacking` and the current issuance controller do not yet implement this multi-asset accounting model. The current redemption controller's single-operator payout-reference flow does not satisfy the threshold settlement rules above. This document specifies the target; subsequent phases must implement and test it. No bank, oracle, bridge, DEX, or custodian integration is represented as live by this specification.
+The current `ReserveRegistry` now maintains independent IRR/USDT/DAI/DOTO quantities, uses `TomanPricing` and `TomanPriceOracle` reads for eligible valuation, applies configurable per-asset haircuts/caps/concentration limits and a global aggregate cap, and converts IRR backing to TOMAN base units by dividing by 10. `IssuanceController` consumes this computed `availableBacking`. External price pairs still need live oracle configuration and feeds; reserve quantities still depend on off-chain attestations and custody evidence. The old redemption callback without a payout-asset identifier is deliberately rejected; Stage 4 must implement asset-specific, request-bound redemption settlement. No bank, oracle feed, bridge, DEX, or custodian integration is represented as live.
 
 ## 10. Required consistency rule
 
