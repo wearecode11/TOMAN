@@ -80,6 +80,7 @@ contract ReserveRegistry is AccessControl {
     mapping(bytes32 reportId => ReserveReport report) public reports;
 
     error ZeroAddress();
+    error InvalidOracle();
     error ZeroAmount();
     error InvalidAsset(bytes32 assetId);
     error InvalidAssetConfig();
@@ -91,6 +92,7 @@ contract ReserveRegistry is AccessControl {
     error StalePrice(bytes32 pairId, uint64 observedAt);
     error AssetDisabled(bytes32 assetId);
     error AssetQuantityCapExceeded(bytes32 assetId, uint256 proposed, uint256 maximum);
+    error InsufficientAssetQuantity(bytes32 assetId, uint256 requested, uint256 available);
     error ConcentrationLimitExceeded(bytes32 assetId, uint256 eligibleValueIrrWad, uint256 maximumValueIrrWad);
     error AggregateCapNotConfigured();
     error InsufficientBackingAfterReduction(uint256 proposedBackingToman, uint256 outstandingSupply);
@@ -99,7 +101,7 @@ contract ReserveRegistry is AccessControl {
 
     event PriceOracleChanged(address indexed previousOracle, address indexed newOracle);
     event AggregateReserveCapChanged(uint256 previousCapIrrWad, uint256 newCapIrrWad);
-    event AssetConfigured(bytes32 indexed assetId, AssetConfig config);
+    event AssetConfigured(bytes32 indexed assetId, bytes32 configHash);
     event AssetBalanceChanged(
         bytes32 indexed reportId,
         bytes32 indexed assetId,
@@ -121,7 +123,8 @@ contract ReserveRegistry is AccessControl {
 
     /// @notice Set or rotate the source-aware price oracle. In production this role belongs to the timelock.
     function setPriceOracle(address oracle) external onlyRole(DEFAULT_ADMIN_ROLE) {
-        if (oracle == address(0) || oracle.code.length == 0) revert ZeroAddress();
+        if (oracle == address(0)) revert ZeroAddress();
+        if (oracle.code.length == 0) revert InvalidOracle();
         address previous = address(priceOracle);
         priceOracle = IReservePriceOracle(oracle);
         emit PriceOracleChanged(previous, oracle);
@@ -160,7 +163,7 @@ contract ReserveRegistry is AccessControl {
             _assetIds.push(assetId);
         }
         assetConfig[assetId] = config;
-        emit AssetConfigured(assetId, config);
+        emit AssetConfigured(assetId, keccak256(abi.encode(config)));
         _assertSolvent();
     }
 
@@ -207,7 +210,7 @@ contract ReserveRegistry is AccessControl {
 
         AssetBalance storage balance = assetBalances[assetId];
         if (amount > balance.quantity) {
-            revert AssetQuantityCapExceeded(assetId, amount, balance.quantity);
+            revert InsufficientAssetQuantity(assetId, amount, balance.quantity);
         }
 
         uint256 proposed = balance.quantity - amount;
