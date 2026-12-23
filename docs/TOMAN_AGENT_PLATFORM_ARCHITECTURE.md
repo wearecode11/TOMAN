@@ -220,7 +220,35 @@ Stage 8 remains the approved next stage. Its scope is expanded to include the Ag
 
 Stage 8 should first build the secure platform primitives and one end-to-end workflow (for example: request → legal/source research → contract draft → counterparty negotiation draft → human approval/signature → TOMAN trade creation → monitoring). Additional specialist skills and live provider integrations can then be added incrementally without redesigning the Agent workspace.
 
-## 13. External standards and reference specifications
+## 13. Initial implementation status — repository baseline
+
+The first executable Stage 8 foundation is now present in the repository:
+
+- `agent-platform/`: Node 22 + TypeScript backend with OIDC/JWKS bearer validation, tenant-scoped REST endpoints, OpenAI-compatible provider adapter, allowlisted typed tools, approval records, encrypted PostgreSQL record storage and audit events.
+- Specialist workers: keyword/scope-based selection currently supports legal research, contract drafting, tax/accounting preparation, commerce/logistics, dispute support and administrative workflows. Up to three selected workers run independent, no-tool model calls in parallel. Their bounded reports are audit-logged and passed to the coordinator as untrusted analytical context. This is an initial orchestrator, not yet a durable general-purpose workflow engine.
+- Legal source registry: metadata and source content with publication/effective dates, status, HTTPS reference and digest. Only tenant-curated sources explicitly activated by an authorized verifier are searchable. No official law crawler, amendment monitor or preloaded comprehensive Iranian legal corpus is included.
+- Draft artifacts: contract and general-document draft tools produce private Markdown artifacts with SHA-256 digest and owner/tenant binding; the API exposes scoped retrieval and the UI has a download card. No artifact signing, formal electronic issuance or government filing is performed.
+- `agent-ui/`: separate Persian ChatGPT-style Vite workspace with conversation ID, specialist reports, source citations, approvals and draft downloads. Host SSO token provider and API URL must be injected. File uploads, SSE/token streaming and full rich editor/version comparison remain outstanding.
+- `agent-sdk/`: typed REST SDK for chat, legal search, approvals, artifacts, MCP and A2A integrations.
+- MCP: authenticated inbound Streamable HTTP server with legal search and draft tools; outbound MCP registry and read-only-only tool calling. Write/destructive remote MCP operations are rejected in this release.
+- A2A: authenticated inbound A2A v1.0 Agent Card/JSON-RPC/HTTP+JSON endpoints; outbound A2A task submission to an administrator-registered agent requires explicit per-request consent. Inbound tasks use the tenant/user-scoped AgentStore adapter, which is durable in PostgreSQL mode.
+- Tests and CI: the latest Agent Platform CI run passed 31 backend tests, backend typecheck, SDK typecheck, UI typecheck and Vite production build. [Run 109](https://github.com/wearecode11/TOMAN/actions/runs/51449826595).
+
+The initial release is not a production-ready public agent network. The model endpoint, identity provider, MCP/A2A counterparties and PostgreSQL instance must be configured by the operator. There are no live bank, tax, government, carrier, inspector or arbitration-provider integrations. External actions are not executed by the approval endpoint. No independent audit or legal opinion has been completed.
+
+### Remaining Stage 8 implementation work
+
+1. Multi-provider model registry, routing/fallback policy, usage budgets and per-classification data controls.
+2. Official legal-source connectors/crawler, amendment/version monitoring, source review queue and citation evaluation dataset.
+3. Rich document editor, upload/malware scanning, OCR/extraction where needed, file artifact versioning and streaming responses.
+4. Durable resumable workflow/job engine, delegated task callbacks, cancellation, retry/compensation and notifications.
+5. Formal OAuth/OIDC tenant onboarding, org-level RBAC/ABAC, admin UI for tools, models, MCP/A2A integrations and secrets manager/KMS.
+6. Read/write MCP tools with per-action approval and executor model; outbound A2A task lifecycle/polling and agent trust/mandate exchange.
+7. Structured contract schema, negotiation/redline history, approval envelope and integration with authorized signature provider/wallet.
+8. Real domain services for tax, government, bank, commerce and logistics; each connector gated on official API access, legal basis, consent and contracts.
+9. Security hardening: Redis/shared rate limits, egress allowlists/private-IP protections, KMS key rotation, immutable audit export, tenant isolation penetration tests, prompt injection/evaluation suite and independent audit.
+
+## 14. External standards and reference specifications
 
 - [Model Context Protocol specification](https://modelcontextprotocol.io/specification/2026-07-28) — tools, resources, prompts and protocol versioning.
 - [MCP HTTP authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization) — scoped HTTP authorization and resource-server requirements.
