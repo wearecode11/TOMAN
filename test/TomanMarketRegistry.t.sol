@@ -324,7 +324,8 @@ contract TomanMarketRegistryTest is Test {
     function testMarketMustBeTomanAndEnabledQuoteAssetAndFee() public view {
         assertTrue(registry.isSupportedMarket(address(toman), address(usdt), 500));
         assertTrue(registry.isSupportedMarket(address(usdt), address(toman), 500));
-        assertFalse(registry.isSupportedMarket(address(toman), address(usdt), 3_000));
+        assertTrue(registry.isSupportedMarket(address(toman), address(usdt), 3_000));
+        assertFalse(registry.isSupportedMarket(address(toman), address(usdt), 2_500));
         assertFalse(registry.isSupportedMarket(address(usdt), address(0xBEEF), 500));
     }
 
