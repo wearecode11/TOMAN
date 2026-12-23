@@ -40,6 +40,7 @@ contract TomanMarketRegistry is AccessControl {
     IDotOneV3Factory public immutable v3Factory;
     IDotOneV3PositionManager public immutable positionManager;
     IDotOneV3SwapRouter public immutable swapRouter;
+    address public immutable wrappedNativeToken;
 
     mapping(QuoteAssetKind kind => QuoteAssetConfig config) private _quoteAssets;
     mapping(QuoteAssetKind kind => PriceConfig config) private _priceConfigs;
@@ -52,6 +53,7 @@ contract TomanMarketRegistry is AccessControl {
     error ZeroAddress();
     error ExternalContractHasNoCode(address target);
     error ExternalFactoryMismatch(address expected, address actual);
+    error ExternalWrappedNativeMismatch(address expected, address actual);
     error InvalidQuoteAsset(address token);
     error QuoteAssetAlreadyUsed(address token);
     error QuoteAssetNotConfigured(QuoteAssetKind kind);
@@ -106,10 +108,19 @@ contract TomanMarketRegistry is AccessControl {
         address routerFactory = IDotOneV3SwapRouter(swapRouter_).factory();
         if (routerFactory != factory_) revert ExternalFactoryMismatch(factory_, routerFactory);
 
+        address managerWrappedNative = IDotOneV3PositionManager(positionManager_).WETH9();
+        address routerWrappedNative = IDotOneV3SwapRouter(swapRouter_).WETH9();
+        if (
+            managerWrappedNative == address(0) ||
+            routerWrappedNative != managerWrappedNative
+        ) revert ExternalWrappedNativeMismatch(managerWrappedNative, routerWrappedNative);
+        _requireCode(managerWrappedNative);
+
         tomanToken = tomanToken_;
         v3Factory = IDotOneV3Factory(factory_);
         positionManager = IDotOneV3PositionManager(positionManager_);
         swapRouter = IDotOneV3SwapRouter(swapRouter_);
+        wrappedNativeToken = managerWrappedNative;
 
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
 
@@ -151,6 +162,10 @@ contract TomanMarketRegistry is AccessControl {
         bytes32 expectedRuntimeCodeHash
     ) external onlyRole(DEFAULT_ADMIN_ROLE) {
         if (token == address(0) || token == tomanToken) revert InvalidQuoteAsset(token);
+        if (
+            (kind == QuoteAssetKind.WDOTO && token != wrappedNativeToken) ||
+            (kind != QuoteAssetKind.WDOTO && token == wrappedNativeToken)
+        ) revert InvalidQuoteAsset(token);
         _requireCode(token);
         if (expectedRuntimeCodeHash == bytes32(0)) revert InvalidRuntimeCodeHash(expectedRuntimeCodeHash, token.codehash);
         if (token.codehash != expectedRuntimeCodeHash) {
