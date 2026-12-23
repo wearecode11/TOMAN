@@ -63,6 +63,7 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
     uint256 public totalAllocated;
     uint256 public totalClaimable;
     uint256 public totalClaimed;
+    uint64 public fundingDeadline;
     uint64 public refundAfter;
     bytes32 public agreementHash;
     bytes32 public agreementDigest;
@@ -105,7 +106,20 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
     error NothingToClaim();
     error IncorrectFundingAmount(uint256 expected, uint256 received);
     error AccountingInvariantBroken(uint256 expected, uint256 actual);
+    error FundingDeadlinePassed(uint64 deadline);
+    error TimestampOverflow();
 
+    event TradeInitialized(
+        uint256 indexed tradeId,
+        address indexed buyer,
+        address indexed seller,
+        address arbitrator,
+        uint256 totalAmount,
+        uint64 fundingDeadline,
+        uint64 refundAfter,
+        bytes32 agreementHash,
+        bytes32 agreementDigest
+    );
     event TradeFunded(uint256 indexed tradeId, address indexed buyer, uint256 amount);
     event TradeCancelled(uint256 indexed tradeId, address indexed by);
     event MilestoneReleaseRequested(
@@ -181,6 +195,7 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
         address seller_,
         address arbitrator_,
         uint128 totalAmount_,
+        uint64 fundingDeadline_,
         uint64 refundAfter_,
         bytes32 agreementHash_,
         bytes32 agreementDigest_,
@@ -198,14 +213,15 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
             buyer_ == arbitrator_ ||
             seller_ == arbitrator_ ||
             totalAmount_ == 0 ||
-            refundAfter_ < block.timestamp + RELEASE_DELAY ||
+            fundingDeadline_ < block.timestamp + RELEASE_DELAY ||
+            uint256(refundAfter_) < uint256(fundingDeadline_) + REFUND_DELAY ||
             agreementHash_ == bytes32(0) ||
             agreementDigest_ == bytes32(0) ||
             milestoneAmounts.length == 0 ||
             milestoneAmounts.length > MAX_MILESTONES
         ) revert InvalidInitialization();
 
-        uint256 totalMilestones;
+        uint256 totalMilestones = 0;
         for (uint256 i; i < milestoneAmounts.length; ++i) {
             if (milestoneAmounts[i] == 0) revert InvalidInitialization();
             totalMilestones += milestoneAmounts[i];
@@ -230,10 +246,14 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
         seller = seller_;
         arbitrator = arbitrator_;
         totalAmount = totalAmount_;
+        fundingDeadline = fundingDeadline_;
         refundAfter = refundAfter_;
         agreementHash = agreementHash_;
         agreementDigest = agreementDigest_;
         state = State.Created;
+        emit TradeInitialized(
+            tradeId_, buyer_, seller_, arbitrator_, totalAmount_, fundingDeadline_, refundAfter_, agreementHash_, agreementDigest_
+        );
     }
 
     function milestoneCount() external view returns (uint256) {
@@ -248,11 +268,12 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
         return _milestones[milestoneId - 1];
     }
 
-    function fund() external onlyBuyer nonReentrant {
+    function fund() external nonReentrant onlyBuyer {
         if (state != State.Created) revert InvalidState(state);
+        if (block.timestamp > fundingDeadline) revert FundingDeadlinePassed(fundingDeadline);
         state = State.Funded;
         uint256 beforeBalance = tomanToken.balanceOf(address(this));
-        tomanToken.safeTransferFrom(buyer, address(this), totalAmount);
+        tomanToken.safeTransferFrom(msg.sender, address(this), totalAmount);
         uint256 afterBalance = tomanToken.balanceOf(address(this));
         uint256 received = afterBalance - beforeBalance;
         if (received != totalAmount) revert IncorrectFundingAmount(totalAmount, received);
@@ -281,7 +302,7 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
         if (item.status != MilestoneStatus.Pending) revert InvalidMilestone(milestoneId);
 
         item.status = MilestoneStatus.ReleasePending;
-        item.releaseAt = uint64(block.timestamp + RELEASE_DELAY);
+        item.releaseAt = _toUint64(block.timestamp + RELEASE_DELAY);
         item.deliveryEvidenceHash = evidenceHash;
         state = State.InProgress;
 
@@ -343,7 +364,7 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
         if (_hasPendingRelease()) revert PendingMilestoneRelease();
 
         refundPending = true;
-        refundExecuteAt = uint64(block.timestamp + REFUND_DELAY);
+        refundExecuteAt = _toUint64(block.timestamp + REFUND_DELAY);
         refundEvidenceHash = evidenceHash;
         emit RefundRequested(tradeId, remainingBalance, refundExecuteAt, evidenceHash);
     }
@@ -495,7 +516,7 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
         resolutionSellerAward = sellerAward;
         resolutionBuyerRefund = buyerRefund;
         resolutionDecisionHash = decisionHash;
-        resolutionExecuteAt = uint64(block.timestamp + RESOLUTION_DELAY);
+        resolutionExecuteAt = _toUint64(block.timestamp + RESOLUTION_DELAY);
         emit DisputeResolutionProposed(
             tradeId,
             msg.sender,
@@ -505,6 +526,11 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
             decisionHash,
             mutualConsent
         );
+    }
+
+    function _toUint64(uint256 timestamp) private pure returns (uint64) {
+        if (timestamp > type(uint64).max) revert TimestampOverflow();
+        return uint64(timestamp);
     }
 
     function _mutualResolutionDigest(
