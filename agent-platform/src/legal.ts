@@ -50,7 +50,18 @@ export class LegalKnowledgeService {
       throw new Error("LEGAL_SOURCE_VERIFICATION_SCOPE_REQUIRED");
     }
     const record: LegalSourceRecord = {
-      ...value,
+      jurisdiction: value.jurisdiction,
+      issuingAuthority: value.issuingAuthority,
+      title: value.title,
+      documentType: value.documentType,
+      sourceUrl: value.sourceUrl,
+      publicationDate: value.publicationDate,
+      status: value.status,
+      language: value.language,
+      content: value.content,
+      ...(value.officialIdentifier ? { officialIdentifier: value.officialIdentifier } : {}),
+      ...(value.effectiveFrom ? { effectiveFrom: value.effectiveFrom } : {}),
+      ...(value.effectiveTo ? { effectiveTo: value.effectiveTo } : {}),
       id: randomUUID(),
       tenantId: actor.tenantId,
       sourceSha256: createHash("sha256").update(value.content, "utf8").digest("hex"),
