@@ -2,7 +2,7 @@
 
 ## Scope and mainnet safety
 
-The local deployment UI deploys the nine core TOMAN contracts through MetaMask. It does not request, import, store or transmit a private key or seed phrase. Every contract creation and configuration transaction is sent by the connected MetaMask account and must be approved individually.
+The local deployment UI deploys ten core TOMAN contracts through MetaMask. It does not request, import, store or transmit a private key or seed phrase. Every contract creation and configuration transaction is sent by the connected MetaMask account and must be approved individually.
 
 **Mainnet deployment is irreversible.** The repository currently states that the contracts are unaudited and that reserve custody, legal approvals, banking integrations and fiat redemption operations are incomplete. Deploying the contracts does not create verified reserves or make TOMAN redeemable. Do not issue or distribute TOMAN, accept fiat, or promise redemption until those controls exist and the code has received independent security and legal review.
 
@@ -28,18 +28,16 @@ From the repository root in PowerShell, run:
 .\script\prepare-metamask-deploy.ps1
 ~~~
 
-The script runs `forge build --sizes`, copies the nine ABI/bytecode artifacts into the local UI's public directory, installs UI dependencies on first use, and starts Vite on `127.0.0.1:5173`.
+The script runs `forge build --sizes`, copies the ten ABI/bytecode artifacts into the local UI's public directory, installs UI dependencies on first use, and starts Vite on `127.0.0.1:5173`.
 
 Open `http://127.0.0.1:5173` in the same browser profile that contains the TOMAN MetaMask account. Keep the local server running. Do not expose the dev server to a public network.
 
 ## Role addresses required
 
-Before deploying, prepare **ten** separate, non-zero EVM addresses, all distinct from the deployer and from one another. The six operational roles are unchanged; redemption now uses a five-address signer set, with the old REDEMPTION_OPERATOR address as signer 1 and four additional signer addresses:
+Before deploying, prepare **thirteen** separate, non-zero EVM addresses, all distinct from the deployer and from one another. The five Emergency Council signers must be independent from the five RedemptionController settlement signers:
 
 | Role | Contract permission |
 |---|---|
-| PAUSER | May pause TOMAN transfers |
-| UNPAUSER | May unpause TOMAN transfers |
 | RESERVE_ATTESTOR | May record reserve attestations |
 | ISSUER_OPERATOR | May issue TOMAN up to available attested backing |
 | REDEMPTION_OPERATOR (settlement signer 1) | One of five independent settlement signers; not sufficient to process or complete alone |
@@ -48,15 +46,22 @@ Before deploying, prepare **ten** separate, non-zero EVM addresses, all distinct
 | REDEMPTION_SIGNER_4 | Settlement signer 4 |
 | REDEMPTION_SIGNER_5 | Settlement signer 5; initial threshold is 3-of-5 |
 | IDENTITY_ATTESTOR | May register, revoke and recover verified identities |
+| EMERGENCY_SIGNER_1 | One of five emergency signers; cannot act alone |
+| EMERGENCY_SIGNER_2 | Emergency signer 2 |
+| EMERGENCY_SIGNER_3 | Emergency signer 3 |
+| EMERGENCY_SIGNER_4 | Emergency signer 4 |
+| EMERGENCY_SIGNER_5 | Emergency signer 5; fixed threshold is 3-of-5 |
 
-These operational role and settlement signer wallets do not need DOTO simply to hold a role. They will need DOTO later when they send transactions. Do not use the deployer address for any of the ten addresses. Prefer independent keys, hardware wallets or separately governed multisigs; accounts derived from the same MetaMask recovery phrase are not independent security domains.
+`PAUSER_ROLE`, `UNPAUSER_ROLE` and `ACCOUNT_FREEZER_ROLE` are not assigned to a single person's wallet. They are assigned to the TomanEmergencyCouncil contract, which requires three of the five emergency signers. TomanTimelock also receives only pause/unpause as a delayed governance recovery path. It does not receive the temporary account-freezer role.
+
+The five emergency signers must be independent from the five redemption signers. Prefer independent keys, hardware wallets or separately governed multisigs; accounts derived from the same MetaMask recovery phrase are not independent security domains. These wallets do not need DOTO simply to hold a role, but they will need gas later if they submit actions or participate in governance. Do not use the deployer address for any of the thirteen addresses.
 
 ## Execution phases
 
-1. **Connect and preflight:** connect MetaMask, switch/add DotOne, confirm the deployer address, enter ten unique addresses, acknowledge the mainnet warning, and run preflight. Preflight checks chain ID, connected account, all six operational roles, five redemption signers and all nine local artifacts. It reads the live DOTO balance; it does not claim that a fixed balance is sufficient.
-2. **Deploy core:** deploy TomanToken, ReserveRegistry, IssuanceController, RedemptionController, TomanTimelock, IdentityRegistry, HolderAssembly, CoalitionManager and DualChamberGovernor. Each creation is a separate MetaMask confirmation. Each mined address and transaction receipt is saved in browser local storage so the sequence can resume after interruption.
-3. **Configure:** set the one-time token issuance controller; grant RedemptionController its reserve-consumption role; verify the five unique settlement signers and initial 3-of-5 threshold; set HolderAssembly; grant Governor proposer/canceller permissions; grant Timelock the default-admin role on the core contracts; then remove the deployer's default-admin privileges.
-4. **Verify:** read contract code, contract links, operational role holders, 3-of-5 redemption signer configuration, admin role holders, Timelock self-admin, Governor proposer/canceller permissions, open executor role and the 72-hour minimum delay.
+1. **Connect and preflight:** connect MetaMask, switch/add DotOne, confirm the deployer address, enter thirteen unique addresses, acknowledge the mainnet warning, and run preflight. Preflight checks chain ID, connected account, five operational/attestor roles, five redemption signers, five emergency signers and all ten local artifacts. It reads the live DOTO balance; it does not claim that a fixed balance is sufficient.
+2. **Deploy core:** deploy TomanToken, TomanEmergencyCouncil, ReserveRegistry, IssuanceController, RedemptionController, TomanTimelock, IdentityRegistry, HolderAssembly, CoalitionManager and DualChamberGovernor. Each creation is a separate MetaMask confirmation. Each mined address and transaction receipt is saved in browser local storage so the sequence can resume after interruption.
+3. **Configure:** set the one-time token issuance controller; grant RedemptionController its reserve-consumption role; grant EmergencyCouncil the pause, unpause and temporary-freeze roles; give Timelock the pause/unpause recovery roles; configure HolderAssembly and Governor permissions; transfer core-contract and council administration to Timelock; then remove the deployer's bootstrap privileges.
+4. **Verify:** read contract code, contract links, both independent 3-of-5 signer configurations, temporary-freeze/appeal role holders, Timelock recovery roles, admin role holders, Governor proposer/canceller permissions, open executor role and the 72-hour minimum delay.
 5. **Export:** export the public deployment manifest with contract addresses and transaction hashes, then independently verify each address and transaction in DotScan.
 
 The UI records each submitted transaction hash in browser storage before waiting for its receipt. On reload, it reconciles the saved hashes with DotOne, requires two confirmations, records a successfully deployed contract address from the receipt, and refuses to retry while the original transaction is still pending or cannot be found by the RPC. This avoids blindly deploying a duplicate contract after an interrupted browser session.\n\nIf a MetaMask transaction is rejected or fails, stop and inspect the log and current on-chain state. Re-open the local app and use the resume buttons; already recorded contract deployments and completed role operations are skipped after on-chain checks. Never clear browser storage or reset the local deployment state while a deployment is in progress.
@@ -67,7 +72,7 @@ OpenZeppelin TimelockController grants the Timelock contract itself the `DEFAULT
 
 The verifier blocks completion unless it confirms these role assignments and the 72-hour minimum delay on-chain.
 
-The initial five redemption signer addresses and threshold are constructor parameters. After deployment, signer addition/removal and threshold changes are controlled by RedemptionController's admin, which the deployment flow transfers to the TomanTimelock. Subsequent signer changes therefore require the two-chamber governance/timelock path.
+The initial five redemption signer addresses and threshold are constructor parameters. The Emergency Council also receives five independent signer addresses and has a fixed 3-of-5 threshold. Redemption signer membership/threshold changes and emergency signer rotations are controlled by their respective contract admins, which the deployment flow transfers to TomanTimelock. Subsequent changes therefore require the two-chamber governance/timelock path. Emergency freezes expire automatically within 72 hours; longer-term account restrictions require a two-chamber governance proposal and the same timelock delay. See [EMERGENCY_COUNCIL.md](EMERGENCY_COUNCIL.md).
 
 ## Contracts not included in this core deployment
 
