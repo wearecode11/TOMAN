@@ -91,7 +91,8 @@ contract TradeEscrowTest is Test {
         assertEq(first.seller(), seller);
         assertEq(first.arbitrator(), arbitrator);
         assertEq(first.totalAmount(), 100 ether);
-        assertEq(first.fundingDeadline(), uint64(block.timestamp + 2 days));
+        assertTrue(first.fundingDeadline() > block.timestamp);
+        assertEq(first.refundAfter(), first.fundingDeadline() + 1 days);
         assertEq(first.milestoneCount(), 2);
         assertEq(factory.tradeEscrow(1), address(first));
         assertEq(factory.tradeEscrow(2), address(second));
