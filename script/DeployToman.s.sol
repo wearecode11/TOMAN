@@ -6,29 +6,43 @@ import {TomanToken} from "../src/TomanToken.sol";
 import {ReserveRegistry} from "../src/ReserveRegistry.sol";
 import {IssuanceController} from "../src/IssuanceController.sol";
 import {RedemptionController} from "../src/RedemptionController.sol";
+import {IdentityRegistry} from "../src/IdentityRegistry.sol";
+import {HolderAssembly} from "../src/HolderAssembly.sol";
+import {CoalitionManager} from "../src/CoalitionManager.sol";
+import {TomanTimelock} from "../src/TomanTimelock.sol";
+import {DualChamberGovernor} from "../src/DualChamberGovernor.sol";
 
-/// @notice Deployment bootstrap. The broadcaster is temporary admin and hands control to GOVERNANCE_ADMIN.
+/// @notice Full-system deployment bootstrap. Admin control ends at the governance timelock.
 contract DeployToman is Script {
+    event TomanSystemDeployed(
+        address token,
+        address reserveRegistry,
+        address issuanceController,
+        address redemptionController,
+        address identityRegistry,
+        address holderAssembly,
+        address coalitionManager,
+        address governor,
+        address timelock
+    );
+
     function run() external {
         uint256 privateKey = vm.envUint("PRIVATE_KEY");
         address deployer = vm.addr(privateKey);
         uint256 expectedChainId = vm.envUint("EXPECTED_CHAIN_ID");
-
         require(block.chainid == expectedChainId, "UNEXPECTED_CHAIN_ID");
 
         address pauser = vm.envAddress("PAUSER");
         address unpauser = vm.envAddress("UNPAUSER");
-        address attestor = vm.envAddress("RESERVE_ATTESTOR");
+        address reserveAttestor = vm.envAddress("RESERVE_ATTESTOR");
         address issuer = vm.envAddress("ISSUER_OPERATOR");
         address redemptionOperator = vm.envAddress("REDEMPTION_OPERATOR");
-        address governanceAdmin = vm.envAddress("GOVERNANCE_ADMIN");
-
-        require(governanceAdmin != address(0) && governanceAdmin != deployer, "INVALID_GOVERNANCE_ADMIN");
+        address identityAttestor = vm.envAddress("IDENTITY_ATTESTOR");
 
         vm.startBroadcast(privateKey);
 
         TomanToken token = new TomanToken(deployer, pauser, unpauser);
-        ReserveRegistry reserves = new ReserveRegistry(deployer, address(token), attestor);
+        ReserveRegistry reserves = new ReserveRegistry(deployer, address(token), reserveAttestor);
         IssuanceController issuance =
             new IssuanceController(deployer, address(token), address(reserves), issuer);
         RedemptionController redemption =
@@ -37,19 +51,48 @@ contract DeployToman is Script {
         token.setIssuanceController(address(issuance));
         reserves.grantRole(reserves.REDEMPTION_CONTROLLER_ROLE(), address(redemption));
 
-        bytes32 adminRole = token.DEFAULT_ADMIN_ROLE();
-        token.grantRole(adminRole, governanceAdmin);
-        token.renounceRole(adminRole, deployer);
+        TomanTimelock timelock = new TomanTimelock(deployer);
+        IdentityRegistry identities = new IdentityRegistry(address(timelock), identityAttestor);
+        HolderAssembly holderAssembly = new HolderAssembly(address(identities));
+        identities.setHolderAssembly(address(holderAssembly));
+        CoalitionManager coalitions = new CoalitionManager(address(identities));
+        DualChamberGovernor governor = new DualChamberGovernor(
+            address(token),
+            address(identities),
+            address(holderAssembly),
+            address(timelock)
+        );
 
-        reserves.grantRole(reserves.DEFAULT_ADMIN_ROLE(), governanceAdmin);
+        timelock.grantRole(timelock.PROPOSER_ROLE(), address(governor));
+        timelock.grantRole(timelock.CANCELLER_ROLE(), address(governor));
+
+        // Transfer contract administration to the timelock, then remove the deployer.
+        token.grantRole(token.DEFAULT_ADMIN_ROLE(), address(timelock));
+        token.renounceRole(token.DEFAULT_ADMIN_ROLE(), deployer);
+
+        reserves.grantRole(reserves.DEFAULT_ADMIN_ROLE(), address(timelock));
         reserves.renounceRole(reserves.DEFAULT_ADMIN_ROLE(), deployer);
 
-        issuance.grantRole(issuance.DEFAULT_ADMIN_ROLE(), governanceAdmin);
+        issuance.grantRole(issuance.DEFAULT_ADMIN_ROLE(), address(timelock));
         issuance.renounceRole(issuance.DEFAULT_ADMIN_ROLE(), deployer);
 
-        redemption.grantRole(redemption.DEFAULT_ADMIN_ROLE(), governanceAdmin);
+        redemption.grantRole(redemption.DEFAULT_ADMIN_ROLE(), address(timelock));
         redemption.renounceRole(redemption.DEFAULT_ADMIN_ROLE(), deployer);
 
+        timelock.renounceRole(timelock.DEFAULT_ADMIN_ROLE(), deployer);
+
         vm.stopBroadcast();
+
+        emit TomanSystemDeployed(
+            address(token),
+            address(reserves),
+            address(issuance),
+            address(redemption),
+            address(identities),
+            address(holderAssembly),
+            address(coalitions),
+            address(governor),
+            address(timelock)
+        );
     }
 }

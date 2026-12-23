@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.27;
+
+import {Test} from "forge-std/Test.sol";
+import {TomanToken} from "../src/TomanToken.sol";
+import {IdentityRegistry} from "../src/IdentityRegistry.sol";
+import {HolderAssembly} from "../src/HolderAssembly.sol";
+import {CoalitionManager} from "../src/CoalitionManager.sol";
+import {TomanTimelock} from "../src/TomanTimelock.sol";
+import {DualChamberGovernor} from "../src/DualChamberGovernor.sol";
+
+contract GovernanceTarget {
+    uint256 public value;
+
+    function setValue(uint256 newValue) external {
+        value = newValue;
+    }
+}
+
+contract GovernanceTest is Test {
+    TomanToken internal token;
+    IdentityRegistry internal identities;
+    HolderAssembly internal assembly;
+    CoalitionManager internal coalitions;
+    TomanTimelock internal timelock;
+    DualChamberGovernor internal governor;
+    GovernanceTarget internal target;
+
+    address internal alice;
+    address internal bob;
+    address internal carol;
+    address internal outsider;
+
+    function setUp() public {
+        alice = makeAddr("alice");
+        bob = makeAddr("bob");
+        carol = makeAddr("carol");
+        outsider = makeAddr("outsider");
+
+        token = new TomanToken(address(this), address(this), address(this));
+        token.setIssuanceController(address(this));
+        token.mint(alice, 600 ether);
+        token.mint(bob, 400 ether);
+        vm.prank(alice);
+        token.delegate(alice);
+        vm.prank(bob);
+        token.delegate(bob);
+
+        identities = new IdentityRegistry(address(this), address(this));
+        assembly = new HolderAssembly(address(identities));
+        identities.setHolderAssembly(address(assembly));
+
+        identities.registerIdentity(alice, keccak256("identity-alice-secret-commitment"));
+        identities.registerIdentity(bob, keccak256("identity-bob-secret-commitment"));
+        identities.registerIdentity(carol, keccak256("identity-carol-secret-commitment"));
+
+        coalitions = new CoalitionManager(address(identities));
+        timelock = new TomanTimelock(address(this));
+        governor = new DualChamberGovernor(
+            address(token),
+            address(identities),
+            address(assembly),
+            address(timelock)
+        );
+
+        timelock.grantRole(timelock.PROPOSER_ROLE(), address(governor));
+        timelock.grantRole(timelock.CANCELLER_ROLE(), address(governor));
+        timelock.renounceRole(timelock.DEFAULT_ADMIN_ROLE(), address(this));
+
+        target = new GovernanceTarget();
+
+        // Move all setup checkpoints into a block strictly before proposal snapshots.
+        vm.roll(block.number + 1);
+    }
+
+    function _createProposal() internal returns (bytes32 proposalId) {
+        address[] memory targets = new address[](1);
+        targets[0] = address(target);
+        uint256[] memory values = new uint256[](1);
+        bytes[] memory calldatas = new bytes[](1);
+        calldatas[0] = abi.encodeCall(GovernanceTarget.setValue, (42));
+        vm.prank(alice);
+        proposalId = governor.propose(targets, values, calldatas, "Set governance test value");
+    }
+
+    function _castBothChambersFor(bytes32 proposalId) internal {
+        vm.prank(alice);
+        governor.castTokenVote(proposalId, 1);
+        vm.prank(bob);
+        governor.castTokenVote(proposalId, 1);
+        vm.prank(alice);
+        governor.castHolderVote(proposalId, 1);
+        vm.prank(bob);
+        governor.castHolderVote(proposalId, 1);
+        vm.prank(carol);
+        governor.castHolderVote(proposalId, 1);
+    }
+
+    function testIdentityCommitmentCanOnlyHaveOneActiveWallet() public {
+        bytes32 commitment = keccak256("unique-person");
+        identities.registerIdentity(alice, commitment);
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IdentityRegistry.IdentityAlreadyActive.selector,
+                commitment
+            )
+        );
+        identities.registerIdentity(outsider, commitment);
+    }
+
+    function testIdentityWalletCannotBeRegisteredTwice() public {
+        identities.registerIdentity(outsider, keccak256("another-person"));
+
+        vm.expectRevert(
+            abi.encodeWithSelector(IdentityRegistry.WalletAlreadyVerified.selector, alice)
+        );
+        identities.registerIdentity(alice, keccak256("different-person"));
+    }
+
+    function testDelegationMovesExistingHumanVotesAndSnapshotIsHistorical() public {
+        vm.prank(alice);
+        assembly.delegate(bob);
+        vm.prank(carol);
+        assembly.delegate(bob);
+
+        vm.roll(block.number + 1);
+        uint256 snapshot = block.number - 1;
+
+        assertEq(assembly.getPastMemberCount(snapshot), 3);
+        assertEq(assembly.getPastVotes(bob, snapshot), 3);
+
+        // A later delegation change does not rewrite the snapshot used by an open proposal.
+        vm.prank(carol);
+        assembly.delegate(carol);
+        assertEq(assembly.getPastVotes(bob, snapshot), 3);
+        assertEq(assembly.getPastVotes(carol, snapshot), 0);
+    }
+
+    function testCoalitionMembershipDoesNotCreateAdditionalVotes() public {
+        bytes32 coalitionName = keccak256("small-holder-coalition");
+        vm.prank(alice);
+        bytes32 coalitionId = coalitions.createCoalition(coalitionName, bob);
+        vm.prank(carol);
+        coalitions.joinCoalition(coalitionId);
+
+        assertTrue(coalitions.isActiveMember(coalitionId, alice));
+        assertTrue(coalitions.isActiveMember(coalitionId, carol));
+        assertEq(assembly.memberCount(), 3);
+        assertEq(assembly.getVotes(bob), 1);
+
+        vm.prank(carol);
+        assembly.delegate(bob);
+        assertEq(assembly.getVotes(bob), 2);
+    }
+
+    function testBothChambersMustPassAndTimelockEnforces72Hours() public {
+        vm.prank(alice);
+        assembly.delegate(bob);
+        vm.prank(carol);
+        assembly.delegate(bob);
+        vm.roll(block.number + 1);
+
+        bytes32 proposalId = _createProposal();
+        _castBothChambersFor(proposalId);
+
+        vm.warp(governor.proposalDeadline(proposalId) + 1);
+        assertTrue(governor.proposalSucceeded(proposalId));
+        assertEq(
+            uint256(governor.state(proposalId)),
+            uint256(DualChamberGovernor.ProposalState.Succeeded)
+        );
+
+        governor.queue(proposalId);
+        assertEq(
+            uint256(governor.state(proposalId)),
+            uint256(DualChamberGovernor.ProposalState.Queued)
+        );
+
+        vm.expectRevert();
+        governor.execute(proposalId);
+
+        vm.warp(block.timestamp + 72 hours + 1);
+        governor.execute(proposalId);
+        assertEq(target.value(), 42);
+        assertEq(
+            uint256(governor.state(proposalId)),
+            uint256(DualChamberGovernor.ProposalState.Executed)
+        );
+    }
+
+    function testTokenChamberFailureDefeatsProposalEvenIfHumansApprove() public {
+        bytes32 proposalId = _createProposal();
+
+        vm.prank(alice);
+        governor.castTokenVote(proposalId, 1);
+        vm.prank(bob);
+        governor.castTokenVote(proposalId, 0);
+
+        vm.prank(alice);
+        governor.castHolderVote(proposalId, 1);
+        vm.prank(bob);
+        governor.castHolderVote(proposalId, 1);
+        vm.prank(carol);
+        governor.castHolderVote(proposalId, 1);
+
+        vm.warp(governor.proposalDeadline(proposalId) + 1);
+        assertFalse(governor.proposalSucceeded(proposalId));
+        assertEq(
+            uint256(governor.state(proposalId)),
+            uint256(DualChamberGovernor.ProposalState.Defeated)
+        );
+    }
+
+    function testDelegateCannotCastHumanBallotTwice() public {
+        vm.prank(alice);
+        assembly.delegate(bob);
+        vm.prank(carol);
+        assembly.delegate(bob);
+        vm.roll(block.number + 1);
+
+        bytes32 proposalId = _createProposal();
+        vm.prank(bob);
+        governor.castHolderVote(proposalId, 1);
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                DualChamberGovernor.AlreadyVoted.selector,
+                proposalId,
+                bob
+            )
+        );
+        vm.prank(bob);
+        governor.castHolderVote(proposalId, 0);
+    }
+
+    function testProposerCanCancelBeforeExecution() public {
+        bytes32 proposalId = _createProposal();
+        vm.prank(alice);
+        governor.cancelProposal(proposalId);
+
+        assertEq(
+            uint256(governor.state(proposalId)),
+            uint256(DualChamberGovernor.ProposalState.Cancelled)
+        );
+    }
+
+    function testOnlyVerifiedMemberCanDelegate() public {
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                HolderAssembly.NotVerifiedMember.selector,
+                outsider
+            )
+        );
+        vm.prank(outsider);
+        assembly.delegate(alice);
+    }
+
+    function testCannotLowerTimelockBelow72Hours() public {
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                TomanTimelock.DelayBelowMinimum.selector,
+                1 hours,
+                72 hours
+            )
+        );
+        timelock.updateDelay(1 hours);
+    }
+}
