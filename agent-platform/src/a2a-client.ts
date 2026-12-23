@@ -140,8 +140,7 @@ export class RemoteA2AService {
       transports: [new JsonRpcTransportFactory({ fetchImpl: authenticatedFetch })]
     }));
     const client = await factory.createFromUrl(agent.baseUrl);
-    try {
-      const remoteCard = await client.getAgentCard();
+    const remoteCard = await client.getAgentCard();
       const selectedSkill = input.skillId
         ? remoteCard.skills.find((skill) => skill.id === input.skillId)
         : undefined;
@@ -149,7 +148,7 @@ export class RemoteA2AService {
       const delegatedText = input.skillId
         ? `Requested published skill: ${selectedSkill!.name} (id: ${selectedSkill!.id})\\n\\n${input.task}`
         : input.task;
-      const message: SendMessageRequest = {
+    const message: SendMessageRequest = {
         tenant: "",
         metadata: {},
         message: {
@@ -169,39 +168,36 @@ export class RemoteA2AService {
         },
         configuration: undefined
       };
-      const result = await client.sendMessage(message);
-      const remoteTaskId = "id" in result ? result.id : result.messageId;
-      const remoteContextId = "contextId" in result ? result.contextId : "";
-      const outputText = collectText(result);
-      const digest = createHash("sha256").update(JSON.stringify({
-        integrationId: agent.id,
-        skillId: input.skillId ?? null,
-        task: input.task
-      })).digest("hex");
-      await this.store.appendAudit({
-        id: randomUUID(),
-        tenantId: actor.tenantId,
-        actorId: actor.subject,
-        agentId: "remote-a2a",
-        eventType: "a2a.remote_task.delegated",
-        targetId: `${agent.id}:${remoteTaskId}`,
-        inputDigest: digest,
-        outcome: "success",
-        createdAt: new Date().toISOString()
-      });
-      return {
-        integrationId: agent.id,
-        remoteAgentName: agent.name,
-        remoteTaskId,
-        remoteContextId,
-        state: stateName(result),
-        outputText,
-        trust: "untrusted_external_agent_content",
-        sharingConsent: "explicitly_confirmed"
-      };
-    } finally {
-      await client.transport.close().catch(() => undefined);
-    }
+    const result = await client.sendMessage(message);
+    const remoteTaskId = "id" in result ? result.id : result.messageId;
+    const remoteContextId = "contextId" in result ? result.contextId : "";
+    const outputText = collectText(result);
+    const digest = createHash("sha256").update(JSON.stringify({
+      integrationId: agent.id,
+      skillId: input.skillId ?? null,
+      task: input.task
+    })).digest("hex");
+    await this.store.appendAudit({
+      id: randomUUID(),
+      tenantId: actor.tenantId,
+      actorId: actor.subject,
+      agentId: "remote-a2a",
+      eventType: "a2a.remote_task.delegated",
+      targetId: `${agent.id}:${remoteTaskId}`,
+      inputDigest: digest,
+      outcome: "success",
+      createdAt: new Date().toISOString()
+    });
+    return {
+      integrationId: agent.id,
+      remoteAgentName: agent.name,
+      remoteTaskId,
+      remoteContextId,
+      state: stateName(result),
+      outputText,
+      trust: "untrusted_external_agent_content",
+      sharingConsent: "explicitly_confirmed"
+    };
   }
 }
 
