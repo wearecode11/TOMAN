@@ -498,6 +498,8 @@ async function resolveDispute() {
   });
   const result = await response.json();
   if(!response.ok) throw new Error(result.error||"Arbitration decision rejected by docket service.");
+  // The API nonce is consumed when the signed docket decision is recorded, even if wallet submission later fails.
+  $("caseNonce").value = (nonce+1n).toString();
   const tx = await c.resolveDispute(sellerAward,buyerRefund,decisionHash);
   log("Arbitration decision registered. On-chain transaction "+tx.hash);
   await tx.wait();
