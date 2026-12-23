@@ -371,6 +371,23 @@ contract TomanMarketRegistryTest is Test {
         );
     }
 
+    function testQuoteAssetRuntimeCodeHashDriftDisablesMarketAndReenableFails() public {
+        bytes32 recordedHash = address(usdt).codehash;
+        vm.etch(address(usdt), hex"6001600055");
+        bytes32 changedHash = address(usdt).codehash;
+        assertTrue(recordedHash != changedHash);
+        assertFalse(registry.isSupportedMarket(address(toman), address(usdt), 500));
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                TomanMarketRegistry.InvalidRuntimeCodeHash.selector,
+                recordedHash,
+                changedHash
+            )
+        );
+        registry.setQuoteAssetEnabled(TomanMarketRegistry.QuoteAssetKind.USDT, true);
+    }
+
     function testQuoteAssetCannotBeConfiguredWithWrongCodeHash() public {
         MockMarketERC20 other = new MockMarketERC20("other", "OTHER", 18);
         vm.expectRevert(
