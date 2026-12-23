@@ -2,7 +2,7 @@
 
 ## Status
 
-This document defines the required implementation and operating model for TOMAN's first market and its fiat redemption path.
+This document defines the required implementation and operating model for TOMAN's first market, multi-asset reserve backing, and redemption paths. The canonical denomination and reserve valuation rules are defined in [TOMAN_ECONOMIC_SPEC.md](TOMAN_ECONOMIC_SPEC.md).
 
 **This is an implementation specification, not evidence that a pool, bank account, reserve, payment integration, or redemption service is live.** The current repository contains the TOMAN ERC-20, ReserveRegistry, IssuanceController, and RedemptionController. It does not yet contain a DotOne Swap V3 integration, LP-position custody flow, bank integration, or production payout attestation service.
 
@@ -45,7 +45,7 @@ Do not split a small initial liquidity budget across three or four shallow pools
 
 The initial position requires two independently funded assets:
 
-1. **TOMAN inventory:** may be minted only after an actual, reconciled fiat reserve has been received and the reserve report has been approved under the reserve-attestation policy. A planned deposit, an investor commitment, DOTO, or the LP position itself is not fiat backing.
+1. **TOMAN inventory:** may be minted only after eligible reserve assets have actually been received into approved custody, reconciled, valued, haircut-adjusted, and attested under the multi-asset reserve policy. A planned deposit, an investor commitment, a market LP position, or an unverified balance is not backing.
 2. **DOTO inventory:** comes from a separately approved treasury/market-making budget. DOTO is used to form the market; it is not counted in \`ReserveRegistry.verifiedBacking\`.
 
 The initial token ratio must be derived from a documented TOMAN fiat denomination, a current DOTO/fiat reference price, and a reviewed launch price. Do not choose an arbitrary starting ratio: the first V3 pool initialization fixes the initial on-chain exchange price and can be vulnerable to arbitrage if it differs from external markets.
@@ -83,17 +83,17 @@ Keep three ledgers separate:
 
 | Ledger | What it contains | Can authorize TOMAN minting? |
 | --- | --- | --- |
-| Fiat reserve | Reconciled, legally held fiat reserves eligible under the published reserve policy | Yes, up to verified unused backing |
+| Reserve backing | Separately held IRR, USDT, DAI, and DOTO balances accepted under the multi-asset reserve policy, valued with haircuts and caps | Yes, up to verified unused eligible backing |
 | Market liquidity | TOMAN and W-DOTO deposited into the V3 position | No |
-| Treasury/revenue | DOTO budget, collected swap fees, and other operating assets | No, unless separately converted into eligible fiat reserves and attested |
+| Treasury/revenue | Market-making budget, collected swap fees, and other operating assets | No, unless separately transferred into eligible reserve custody, reconciled, valued, and attested |
 
-The invariant remains:
+The invariant is measured in consistent IRR fixed-point units:
 
-\`totalSupply(TOMAN) <= verifiedFiatBacking\`
+\`totalSupply(TOMAN) × 10 IRR <= aggregateEligibleBackingIRR\`
 
-DOTO value, the LP NFT's estimated value, uncollected fees, expected future revenue, and market capitalization must never be added to fiat backing. Trading fees are treasury income, not proof of reserve.
+Aggregate eligible backing is calculated asset-by-asset using verified quantity, validated IRR price, configured haircut, caps, and freshness. Pool balances, LP NFT estimated value, uncollected fees, expected future revenue, and market capitalization must never be counted as reserve backing. Trading fees are treasury income, not proof of reserve.
 
-## 5. Fiat reserve and issuance flow
+## 5. Reserve custody and issuance flow
 
 The required issuance sequence is:
 
@@ -114,10 +114,10 @@ The intended customer path is:
 
 1. The holder creates a redemption request and transfers TOMAN into the redemption contract's escrow.
 2. The off-chain service validates eligibility, beneficiary instructions, sanctions/AML requirements where applicable, and the bank payout route under the approved legal policy.
-3. The payout is made from the segregated reserve account.
+3. The payout is made in the selected supported asset (IRR, USDT, DAI, or DOTO) only if the corresponding approved custody and settlement route is available.
 4. A payout confirmation is matched to the exact on-chain request, amount, beneficiary commitment, currency, nonce, and expiry.
 5. The required independent settlement signers attest to the completed payout.
-6. The contract burns the escrowed TOMAN and reduces recorded fiat backing by the same amount in one atomic transaction.
+6. The contract burns the escrowed TOMAN and reduces the corresponding reserve liability/eligible backing according to the selected payout asset and the approved valuation snapshot in one atomic transaction.
 7. The holder receives a receipt containing the on-chain request ID and a private off-chain payment reference.
 
 Only minimal hashes/commitments go on-chain. Do not place bank account numbers, names, national IDs, statements, or payment-provider credentials in transaction calldata or events.
@@ -149,7 +149,7 @@ A signed bank/API response still attests to what the source/provider reports; it
 Do not seed the mainnet pool or market the token as redeemable until all applicable gates pass:
 
 - [ ] The legal unit and fiat redemption terms are published and reviewed.
-- [ ] The reserve account and custody arrangement are live, segregated, and independently reconciled.
+- [ ] Every enabled reserve asset has a live, segregated custody arrangement, independent reconciliation, and verified valuation/haircut/cap configuration.
 - [ ] Reserve attestation and issuer separation are configured and tested.
 - [ ] Redemption threshold attestations and safe refund/timeout behavior are implemented and tested.
 - [ ] DotOne V3 factory, position manager, W-DOTO, fee tiers, and pool behavior are verified on chain 505.
