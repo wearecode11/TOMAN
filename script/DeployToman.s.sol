@@ -79,6 +79,22 @@ contract DeployToman is Script {
         settlementSigners[3] = redemptionSigner4;
         settlementSigners[4] = redemptionSigner5;
 
+        address[10] memory thresholdSigners = [
+            redemptionSigner1,
+            redemptionSigner2,
+            redemptionSigner3,
+            redemptionSigner4,
+            redemptionSigner5,
+            emergencySigner1,
+            emergencySigner2,
+            emergencySigner3,
+            emergencySigner4,
+            emergencySigner5
+        ];
+        for (uint256 i; i < thresholdSigners.length; ++i) {
+            require(thresholdSigners[i].code.length == 0, "THRESHOLD_SIGNER_MUST_BE_EOA");
+        }
+
         address[5] memory emergencySigners = [
             emergencySigner1,
             emergencySigner2,
