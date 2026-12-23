@@ -55,3 +55,7 @@ Accounting invariant: only eligible, verified fiat reserve may support issuance.
 The official DotOne Swap product describes concentrated-liquidity positions with selectable fee tiers and price ranges. The pool must be integrated against the verified DotOne V3 contracts. Since native DOTO is not an ERC-20 token, the implementation must verify the official wrapped-DOTO ERC-20 used by the V3 periphery rather than assuming an address or using the native-coin ticker as a contract address.
 
 The existing RedemptionController only accepts a non-zero payout-reference hash from one operator; this is not cryptographic proof of a fiat payment. Threshold, request-bound payout attestations and a race-safe redemption state machine are required before real-money use.
+
+### Supported dollar-market assets
+
+The intended initial primary market is TOMAN/USDT. TOMAN/DAI is an additional supported market after the official DotOne-side DAI token mapping, bridge route, contract behavior, and pool liquidity are verified. Do not divide a small launch budget among several shallow pools. Keep future compatibility for Sky USDS. USDT, DAI, USDS and DOTO in pools are trading/liquidity assets, not fiat reserve backing; only eligible settled and independently reconciled fiat reserves support the 1 TOMAN = 1,000 IRR issuance ceiling.
