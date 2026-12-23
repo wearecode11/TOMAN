@@ -6,7 +6,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "../..");
 const outputDir = path.join(path.dirname(here), "public", "artifacts");
 const contracts = [
-  "TomanToken", "ReserveRegistry", "IssuanceController", "RedemptionController",
+  "TomanToken", "TomanEmergencyCouncil", "ReserveRegistry", "IssuanceController", "RedemptionController",
   "TomanTimelock", "IdentityRegistry", "HolderAssembly", "CoalitionManager", "DualChamberGovernor"
 ];
 
