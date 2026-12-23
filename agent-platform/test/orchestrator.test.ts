@@ -143,3 +143,80 @@ test("requests without a matching specialist keyword do not force the legal spec
   assert.equal(provider.workerCalls.length, 0);
   assert.equal(provider.coordinatorCalls, 1);
 });
+
+
+class LegalCitationProvider implements ModelProvider {
+  readonly id = "legal-citation-provider";
+  coordinatorToolRound = 0;
+
+  async complete(messages: ProviderMessage[], tools: Array<Record<string, unknown>>): Promise<ProviderResult> {
+    const system = messages[0]?.content ?? "";
+    if (system.includes("specialist worker")) {
+      return { content: "گزارش پژوهشگر: تاریخ معامله و نسخه لازم‌الاجرا اهمیت دارد.", finishReason: "stop", toolCalls: [] };
+    }
+    if (tools.some((tool) => {
+      const fn = (tool as { function?: { name?: string } }).function;
+      return fn?.name === "legal_sources_search";
+    }) && this.coordinatorToolRound === 0) {
+      this.coordinatorToolRound += 1;
+      return {
+        content: null,
+        finishReason: "tool_calls",
+        toolCalls: [{
+          id: "call-legal-search",
+          name: "legal_sources_search",
+          arguments: JSON.stringify({ query: "electronic signature", jurisdiction: "IR", asOf: "2026-06-01" })
+        }]
+      };
+    }
+    return {
+      content: "منبع ثبت‌شده بازیابی شد؛ متن ماده و دامنه شمول را در سند رسمی کنترل کنید.",
+      finishReason: "stop",
+      toolCalls: []
+    };
+  }
+}
+
+test("legal citations preserve issuing authority, jurisdiction and effective dates through orchestration", async () => {
+  const store = new MemoryAgentStore();
+  const legal = new LegalKnowledgeService(store);
+  const actor: Principal = {
+    subject: "legal-curator",
+    tenantId: "tenant-citations",
+    scopes: ["legal:read", "legal:sources:write", "legal:sources:verify"],
+    roles: ["legal_source_verifier", "legal_editor"]
+  };
+  await legal.ingest(actor, {
+    jurisdiction: "IR",
+    issuingAuthority: "Official Registry",
+    title: "Illustrative Electronic Transactions Regulation",
+    documentType: "regulation",
+    officialIdentifier: "REG-2026-44",
+    sourceUrl: "https://laws.example.ir/regulations/REG-2026-44",
+    publicationDate: "2026-01-15",
+    effectiveFrom: "2026-02-01",
+    effectiveTo: "2026-12-31",
+    status: "active",
+    language: "en",
+    content: "Electronic signature and electronic transaction rules for the test legal registry. This fixture is not a real law."
+  });
+
+  const orchestrator = new AgentOrchestrator(
+    store,
+    new LegalCitationProvider(),
+    new ToolRegistry(store, legal)
+  );
+  const result = await orchestrator.chat(actor, {
+    message: "قانون مربوط به امضای الکترونیکی برای این قرارداد چیست؟"
+  });
+
+  assert.equal(result.citations.length, 1);
+  assert.equal(result.citations[0]?.issuingAuthority, "Official Registry");
+  assert.equal(result.citations[0]?.jurisdiction, "IR");
+  assert.equal(result.citations[0]?.officialIdentifier, "REG-2026-44");
+  assert.equal(result.citations[0]?.publicationDate, "2026-01-15");
+  assert.equal(result.citations[0]?.effectiveFrom, "2026-02-01");
+  assert.equal(result.citations[0]?.effectiveTo, "2026-12-31");
+  assert.equal(result.citations[0]?.status, "active");
+  assert.equal(result.citations[0]?.sourceSha256.length, 64);
+});
