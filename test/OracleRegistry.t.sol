@@ -44,8 +44,8 @@ contract OracleRegistryTest is Test {
         vm.stopPrank();
 
         address[] memory signers = new address[](2);
-        signers[0] = oracleA;
-        signers[1] = oracleB;
+        signers[0] = oracleA < oracleB ? oracleA : oracleB;
+        signers[1] = oracleA < oracleB ? oracleB : oracleA;
 
         vm.expectRevert(
             abi.encodeWithSelector(
