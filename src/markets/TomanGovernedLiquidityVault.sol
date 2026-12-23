@@ -197,17 +197,8 @@ contract TomanGovernedLiquidityVault is IERC721Receiver {
         _checkManagedPosition(tokenId);
         _checkDeadline(deadline);
 
-        (
-            address token0,
-            address token1,
-            uint24 fee,
-            ,
-            ,
-            uint128 currentLiquidity,
-            ,
-            ,
-            ,
-        ) = _positionCore(tokenId);
+        (address token0, address token1, uint24 fee, , , uint128 currentLiquidity, , , ,) =
+            _positionCore(tokenId);
         if (!marketRegistry.isSupportedMarket(token0, token1, fee)) {
             revert UnsupportedMarket(token0, token1, fee);
         }
@@ -246,17 +237,7 @@ contract TomanGovernedLiquidityVault is IERC721Receiver {
         _checkManagedPosition(tokenId);
         _checkDeadline(deadline);
 
-        (
-            ,
-            ,
-            ,
-            ,
-            ,
-            uint128 currentLiquidity,
-            ,
-            ,
-            ,
-        ) = _positionCore(tokenId);
+        (, , , , , uint128 currentLiquidity, , , ,) = _positionCore(tokenId);
         if (liquidity == 0 || liquidity > currentLiquidity) revert InvalidPosition(tokenId);
 
         (amount0, amount1) = positionManager.decreaseLiquidity(
@@ -300,19 +281,7 @@ contract TomanGovernedLiquidityVault is IERC721Receiver {
         _checkManagedPosition(tokenId);
         _checkDeadline(deadline);
 
-        (
-            ,
-            ,
-            ,
-            ,
-            ,
-            ,
-            ,
-            uint128 liquidity,
-            ,
-            ,
-            ,
-        ) = positionManager.positions(tokenId);
+        (, , , , , , , uint128 liquidity, , , ,) = positionManager.positions(tokenId);
 
         if (liquidity > 0) {
             positionManager.decreaseLiquidity(
@@ -350,19 +319,7 @@ contract TomanGovernedLiquidityVault is IERC721Receiver {
         if (managedPositions[tokenId]) revert PositionAlreadyManaged(tokenId);
         if (positionManager.ownerOf(tokenId) != address(this)) revert PositionNotOwnedByVault(tokenId);
 
-        (
-            ,
-            ,
-            address token0,
-            address token1,
-            ,
-            ,
-            ,
-            ,
-            ,
-            ,
-            ,
-        ) = positionManager.positions(tokenId);
+        (, , address token0, address token1, , , , , , , , ,) = positionManager.positions(tokenId);
         address toman = marketRegistry.tomanToken();
         address quoteAsset = token0 == toman ? token1 : (token1 == toman ? token0 : address(0));
         if (quoteAsset == address(0) || !marketRegistry.isKnownQuoteAsset(quoteAsset)) {
