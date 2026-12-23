@@ -13,6 +13,8 @@
 | `CoalitionManager` | Opt-in member groups and representative selection |
 | `DualChamberGovernor` | Independent token and human chamber voting; requires both to approve |
 | `TomanTimelock` | At least 72 hours between scheduling and execution |
+| `TradeFactory` | Verifies seller acceptance and creates unique, isolated TOMAN-only escrow clones; Timelock controls new-trade pause |
+| `TradeEscrow` | One trade per clone: exact funding, milestones, 24-hour challenge windows, dispute resolution, refunds and pull claims |
 
 ## Dual chamber voting
 
@@ -54,7 +56,7 @@ Market-price feeds are a separate subsystem from identity/claims attestations. S
 
 ## Smart commerce and escrow
 
-TOMAN Smart Commerce uses a central `TradeFactory` to create an isolated `TradeEscrow` per transaction. Each escrow has its own parties, terms, TOMAN balance, milestones, state machine, and dispute status. No administrator may arbitrarily withdraw or redirect escrowed funds. Delivery attestations are evidence, not an automatic substitute for dispute resolution.
+TOMAN Smart Commerce uses a central `TradeFactory` to create an isolated `TradeEscrow` clone per transaction. Seller acceptance is signed over buyer-specific terms; buyer acceptance is the on-chain creation call. The clone has fixed TOMAN-only funding, immutable parties and milestones, 24-hour release/refund/arbitration delays, pull claims and no admin rescue or sweep path. The arbitrator or a mutual buyer/seller signature can allocate disputed funds. Evidence hashes do not independently prove physical delivery, and no arbitration or evidence service is connected. See the [implemented Smart Commerce specification](SMART_COMMERCE.md).
 
 See [Smart Commerce specification](SMART_COMMERCE.md).
 
