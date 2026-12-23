@@ -36,6 +36,7 @@ contract AttestationVerifierTest is Test {
             address(this), address(this), oracleRegistry, consentRegistry
         );
         consentRegistry.grantRole(consentRegistry.CONSENT_CONSUMER_ROLE(), address(verifier));
+        verifier.setMaxAttestationLifetime(claimType, 30 days);
     }
 
     function _attestation(bytes32 id, bytes32 consent) internal view returns (AttestationVerifier.Attestation memory a) {
@@ -91,6 +92,29 @@ contract AttestationVerifierTest is Test {
         AttestationVerifier.StoredAttestation memory stored = verifier.getAttestation(id);
         assertEq(stored.claimValueHash, a.claimValueHash);
         assertEq(stored.issuerSetHash, keccak256(abi.encode(signers)));
+    }
+
+    function testAttestationLifetimeCannotExceedClaimPolicy() public {
+        AttestationVerifier.Attestation memory a = _attestation(keccak256("attestation-too-long"), bytes32(0));
+        a.expiresAt = uint64(block.timestamp + 31 days);
+        (address[] memory signers, bytes[] memory signatures) = _signatures(a);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                AttestationVerifier.AttestationLifetimeTooLong.selector, uint64(31 days), uint64(30 days)
+            )
+        );
+        verifier.verifyAndStore(a, address(this), signers, signatures);
+    }
+
+    function testClaimWithoutValidityPolicyIsRejected() public {
+        bytes32 unconfiguredClaim = keccak256("UNCONFIGURED_CLAIM");
+        AttestationVerifier.Attestation memory a = _attestation(keccak256("attestation-no-policy"), bytes32(0));
+        a.claimType = unconfiguredClaim;
+        (address[] memory signers, bytes[] memory signatures) = _signatures(a);
+        vm.expectRevert(
+            abi.encodeWithSelector(AttestationVerifier.ClaimValidityPolicyNotConfigured.selector, unconfiguredClaim)
+        );
+        verifier.verifyAndStore(a, address(this), signers, signatures);
     }
 
     function testAttestationIdAndSubjectClaimNonceCannotBeReplayed() public {
