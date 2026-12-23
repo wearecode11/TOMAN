@@ -7,7 +7,7 @@ const request = { requestId: "test-request-0001", subjectCommitment: hex("a"), r
 function setup(o: { consentRequired?: boolean; conflict?: boolean; expired?: boolean; maxLifetime?: number } = {}) {
  const calls = { consent: 0, evidence: 0, audit: [] as string[] };
  const providers: ProviderAdapter[] = ["bank-a","bank-b"].map((providerId,i)=>({providerId,async fetch(){return {providerId,issuerId:providerId,claimValue:{accountOwner:o.conflict&&i===1?"no":"yes"},evidence:new TextEncoder().encode(providerId),issuedAt:900,expiresAt:o.expired?950:1100,schemaVersion:1};}}));
- const policies: PolicyRegistry = {async get(){return {enabled:true,consentRequired:o.consentRequired??true,maxLifetimeSeconds:o.maxLifetime??300,quorum:2,requiredSigners:["0x0000000000000000000000000000000000000002","0x0000000000000000000000000000000000000001"],requiredProviders:["bank-a","bank-b"]};}};
+ const policies: PolicyRegistry = {async get(){return {enabled:true,consentRequired:o.consentRequired??true,maxLifetimeSeconds:o.maxLifetime??300,quorum:2,authorizedSigners:["0x0000000000000000000000000000000000000002","0x0000000000000000000000000000000000000001","0x0000000000000000000000000000000000000004"],requiredProviders:["bank-a","bank-b"]};}};
  const consent: ConsentService = {async authorize(input){calls.consent++;assert.equal(input.subjectCommitment,request.subjectCommitment);return {consentId:request.consentId,subjectCommitment:request.subjectCommitment,requester:request.requester,purposeHash:request.purposeHash,scopes:request.scopes,scopesHash:hex("1"),expiresAt:2000,remainingUses:1};}};
  const cipher: EvidenceCipher = {async encrypt(data){return data;}};
  const evidence: EncryptedEvidenceStore = {async put(){calls.evidence++;}};
