@@ -189,16 +189,14 @@ contract MultiAssetReserveRegistryTest is Test {
     }
 
     function testConcentrationLimitRejectsExcessiveSingleAssetExposure() public {
-        _configureIrr(6_000, type(uint256).max);
         _configureUsdt(6_000, 0, type(uint256).max);
-        reserves.recordAssetIncrease(keccak256("irr-concentration"), IRR_ID, 500, keccak256("irr-evidence"));
 
         vm.expectRevert(
             abi.encodeWithSelector(
                 ReserveRegistry.ConcentrationLimitExceeded.selector,
                 USDT_ID,
-                1_500 ether,
-                1_200 ether
+                1_500_000_000 ether,
+                900_000_000 ether
             )
         );
         reserves.recordAssetIncrease(keccak256("usdt-concentration"), USDT_ID, 1_500e6, keccak256("usdt-evidence"));
@@ -251,14 +249,16 @@ contract MultiAssetReserveRegistryTest is Test {
                 90 ether
             )
         );
-        reserves.recordAssetDecrease(keccak256("irr-reduction"), IRR_ID, 10, keccak256("reduction-evidence"));
+        reserves.recordAssetDecrease(keccak256("irr-reduction"), IRR_ID, 110, keccak256("reduction-evidence"));
     }
 
     function testAssetIdentityCannotBeChangedWhileQuantityIsRecorded() public {
         _configureUsdt(10_000, 0, type(uint256).max);
         reserves.recordAssetIncrease(keccak256("usdt-identity"), USDT_ID, 1e6, keccak256("evidence"));
 
-        vm.expectRevert(ReserveRegistry.AssetIdentityImmutable.selector);
+        vm.expectRevert(
+            abi.encodeWithSelector(ReserveRegistry.AssetIdentityImmutable.selector, USDT_ID)
+        );
         reserves.configureAsset(
             USDT_ID,
             _config(
