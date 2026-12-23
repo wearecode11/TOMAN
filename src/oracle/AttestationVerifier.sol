@@ -49,7 +49,8 @@ contract AttestationVerifier is AccessControl {
     OracleRegistry public immutable oracleRegistry;
     ConsentRegistry public immutable consentRegistry;
     mapping(bytes32 attestationId => StoredAttestation) private _attestations;
-    mapping(bytes32 subjectAndClaim => uint64 nonce => bool) public usedNonce;
+    mapping(bytes32 => mapping(uint64 => bool)) public usedNonce;
+    mapping(bytes32 claimType => bool required) public consentRequiredForClaim;
     mapping(bytes32 attestationId => bool) public consumedAttestationId;
 
     error InvalidAttestation();
@@ -61,6 +62,7 @@ contract AttestationVerifier is AccessControl {
     error InvalidOracleSignature(address expected, address recovered);
     error NonceAlreadyUsed(bytes32 subjectAndClaim, uint64 nonce);
     error UnauthorizedRevocation();
+    error RequesterMustBeCaller();
 
     event AttestationAccepted(
         bytes32 indexed attestationId,
@@ -73,6 +75,7 @@ contract AttestationVerifier is AccessControl {
         uint32 schemaVersion
     );
     event AttestationRevoked(bytes32 indexed attestationId, address indexed revoker);
+    event ConsentRequirementChanged(bytes32 indexed claimType, bool required);
 
     constructor(
         address admin,
@@ -118,12 +121,20 @@ contract AttestationVerifier is AccessControl {
         return keccak256(abi.encodePacked("\x19\x01", domainSeparator, structHash));
     }
 
+    /// @notice Configure whether a claim family always requires valid user consent.
+    function setConsentRequired(bytes32 claimType, bool required)
+        external
+        onlyRole(ATTESTATION_ADMIN_ROLE)
+    {
+        require(claimType != bytes32(0), "zero claim");
+        consentRequiredForClaim[claimType] = required;
+        emit ConsentRequirementChanged(claimType, required);
+    }
+
     /// @notice Verify a threshold of distinct, authorized oracle signatures and consume its nonce.
-    /// @param consentRequired Set true for bank/credit or other consent-gated claim families.
     function verifyAndStore(
         Attestation calldata a,
         address requester,
-        bool consentRequired,
         address[] calldata signers,
         bytes[] calldata signatures
     ) external returns (bytes32) {
@@ -136,12 +147,13 @@ contract AttestationVerifier is AccessControl {
         if (consumedAttestationId[a.attestationId]) {
             revert AttestationAlreadyConsumed(a.attestationId);
         }
+        if (msg.sender != requester) revert RequesterMustBeCaller();
         if (signers.length != signatures.length) revert SignatureCountMismatch();
 
         bytes32 subjectClaim = keccak256(abi.encode(a.subjectCommitment, a.claimType));
         if (usedNonce[subjectClaim][a.nonce]) revert NonceAlreadyUsed(subjectClaim, a.nonce);
 
-        if (consentRequired) {
+        if (consentRequiredForClaim[a.claimType]) {
             if (a.consentId == bytes32(0) || a.purposeHash == bytes32(0) || a.scopesHash == bytes32(0)) {
                 revert InvalidAttestation();
             }
