@@ -1,7 +1,6 @@
-import { createHash } from "node:crypto";
+
 import { GatewayError, type AttestationEncoder, type AttestationPayload, type AuditSink, type ConsentService, type EncryptedEvidenceStore, type EvidenceCipher, type IdempotencyStore, type OracleRequest, type OracleSigner, type PolicyRegistry, type ProviderAdapter, type RateLimiter, type SignedAttestation } from "./types.ts";
 
-const sha256 = (value: Uint8Array): `0x${string}` => `0x${createHash("sha256").update(value).digest("hex")}`;
 const stableJson = (value: unknown): string => {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
   if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
@@ -36,18 +35,18 @@ export class OracleGateway {
         const policy = await this.deps.policies.get(request.claimType);
         if (!policy?.enabled || !Number.isSafeInteger(policy.maxLifetimeSeconds) || policy.maxLifetimeSeconds <= 0 ||
             !Number.isSafeInteger(policy.quorum) || policy.quorum < 1 || policy.requiredProviders.length < policy.quorum ||
-            this.deps.signers.length < policy.quorum) {
+            policy.requiredSigners.length < policy.quorum) {
           throw new GatewayError("CLAIM_POLICY_UNAVAILABLE", "Claim policy or signer quorum is disabled or invalid");
         }
         if (policy.consentRequired) {
           if (!request.consentId) throw new GatewayError("CONSENT_REQUIRED", "Explicit consent is required");
-          const grant = await this.deps.consent.consume({ consentId: request.consentId, subjectCommitment: request.subjectCommitment,
+          const grant = await this.deps.consent.authorize({ consentId: request.consentId, subjectCommitment: request.subjectCommitment,
             requester: request.requester, purposeHash: request.purposeHash, scopes: request.scopes, now });
           if (grant.consentId !== request.consentId || grant.subjectCommitment !== request.subjectCommitment ||
               grant.requester.toLowerCase() !== request.requester.toLowerCase() || grant.purposeHash !== request.purposeHash ||
-              grant.expiresAt <= now || grant.scopes.length !== request.scopes.length ||
+              grant.expiresAt <= now || grant.remainingUses < 1 || grant.scopes.length !== request.scopes.length ||
               grant.scopes.some((scope, index) => scope !== request.scopes[index])) {
-            throw new GatewayError("CONSENT_BINDING_MISMATCH", "Consumed consent does not match the requested subject, requester, purpose, or scopes");
+            throw new GatewayError("CONSENT_BINDING_MISMATCH", "Consent preflight does not match the requested subject, requester, purpose, scopes, or available uses");
           }
         } else if (request.consentId) {
           throw new GatewayError("UNEXPECTED_CONSENT", "Consent ID supplied for a claim that does not use consent");
@@ -84,8 +83,8 @@ export class OracleGateway {
           const ciphertext = await this.deps.cipher.encrypt(result.evidence, {
             requestId: request.requestId, subjectCommitment: request.subjectCommitment, providerId: result.providerId,
           });
-          const evidenceHash = sha256(ciphertext);
-          await this.deps.evidence.put({ requestId: request.requestId, providerId: result.providerId, ciphertext, sha256: evidenceHash, expiresAt });
+          const evidenceHash = await this.deps.encoder.hashEvidenceDigests([await this.deps.encoder.hashClaimValue(Array.from(ciphertext))]);
+          await this.deps.evidence.put({ requestId: request.requestId, providerId: result.providerId, ciphertext, ciphertextHash: evidenceHash, expiresAt });
           evidenceDigests.push(evidenceHash);
         }
         const payload: AttestationPayload = {
@@ -102,12 +101,22 @@ export class OracleGateway {
           schemaVersion: Math.min(...results.map((r) => r.schemaVersion)),
         };
         if (!/^0x[0-9a-fA-F]{64}$/.test(payload.attestationId) || !/^0x[0-9a-fA-F]{64}$/.test(payload.scopesHash) ||
-            !Number.isSafeInteger(payload.nonce) || payload.nonce < 0 || payload.nonce > 18_446_744_073_709_551_615 ||
+            typeof payload.nonce !== "bigint" || payload.nonce < 0n || payload.nonce > 18_446_744_073_709_551_615n ||
             !Number.isSafeInteger(payload.schemaVersion) || payload.schemaVersion > 4_294_967_295) {
           throw new GatewayError("INVALID_ATTESTATION_ENCODING", "Encoder returned invalid EVM field values");
         }
         const digest = await this.deps.encoder.digest(payload);
-        const orderedSigners = [...this.deps.signers].sort((a, b) => a.address.toLowerCase().localeCompare(b.address.toLowerCase()));
+        const configuredSigners = new Map(this.deps.signers.map((signer) => [signer.address.toLowerCase(), signer]));
+        const orderedSigners = [...policy.requiredSigners]
+          .map((address) => {
+            const signer = configuredSigners.get(address.toLowerCase());
+            if (!signer) throw new GatewayError("SIGNER_UNAVAILABLE", "A required claim signer is not configured");
+            return signer;
+          })
+          .sort((a, b) => a.address.toLowerCase().localeCompare(b.address.toLowerCase()));
+        if (new Set(orderedSigners.map((signer) => signer.address.toLowerCase())).size !== orderedSigners.length) {
+          throw new GatewayError("INVALID_SIGNER_POLICY", "Required signer addresses must be unique");
+        }
         const signatures = await Promise.all(orderedSigners.map(async (signer) => ({
           signer: signer.address, signature: await signer.signDigest(digest),
         })));
