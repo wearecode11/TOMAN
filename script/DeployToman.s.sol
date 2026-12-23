@@ -3,6 +3,7 @@ pragma solidity ^0.8.27;
 
 import {Script} from "forge-std/Script.sol";
 import {TomanToken} from "../src/TomanToken.sol";
+import {TomanEmergencyCouncil} from "../src/TomanEmergencyCouncil.sol";
 import {ReserveRegistry} from "../src/ReserveRegistry.sol";
 import {IssuanceController} from "../src/IssuanceController.sol";
 import {RedemptionController} from "../src/RedemptionController.sol";
@@ -16,6 +17,7 @@ import {DualChamberGovernor} from "../src/DualChamberGovernor.sol";
 contract DeployToman is Script {
     event TomanSystemDeployed(
         address token,
+        address emergencyCouncil,
         address reserveRegistry,
         address issuanceController,
         address redemptionController,
@@ -32,8 +34,6 @@ contract DeployToman is Script {
         uint256 expectedChainId = vm.envUint("EXPECTED_CHAIN_ID");
         require(block.chainid == expectedChainId, "UNEXPECTED_CHAIN_ID");
 
-        address pauser = vm.envAddress("PAUSER");
-        address unpauser = vm.envAddress("UNPAUSER");
         address reserveAttestor = vm.envAddress("RESERVE_ATTESTOR");
         address issuer = vm.envAddress("ISSUER_OPERATOR");
         // REDEMPTION_OPERATOR is retained as the first settlement signer for compatibility.
@@ -43,18 +43,26 @@ contract DeployToman is Script {
         address redemptionSigner4 = vm.envAddress("REDEMPTION_SIGNER_4");
         address redemptionSigner5 = vm.envAddress("REDEMPTION_SIGNER_5");
         address identityAttestor = vm.envAddress("IDENTITY_ATTESTOR");
+        address emergencySigner1 = vm.envAddress("EMERGENCY_SIGNER_1");
+        address emergencySigner2 = vm.envAddress("EMERGENCY_SIGNER_2");
+        address emergencySigner3 = vm.envAddress("EMERGENCY_SIGNER_3");
+        address emergencySigner4 = vm.envAddress("EMERGENCY_SIGNER_4");
+        address emergencySigner5 = vm.envAddress("EMERGENCY_SIGNER_5");
 
-        address[] memory controlledAddresses = new address[](10);
-        controlledAddresses[0] = pauser;
-        controlledAddresses[1] = unpauser;
-        controlledAddresses[2] = reserveAttestor;
-        controlledAddresses[3] = issuer;
-        controlledAddresses[4] = redemptionSigner1;
-        controlledAddresses[5] = identityAttestor;
-        controlledAddresses[6] = redemptionSigner2;
-        controlledAddresses[7] = redemptionSigner3;
-        controlledAddresses[8] = redemptionSigner4;
-        controlledAddresses[9] = redemptionSigner5;
+        address[] memory controlledAddresses = new address[](13);
+        controlledAddresses[0] = reserveAttestor;
+        controlledAddresses[1] = issuer;
+        controlledAddresses[2] = redemptionSigner1;
+        controlledAddresses[3] = redemptionSigner2;
+        controlledAddresses[4] = redemptionSigner3;
+        controlledAddresses[5] = redemptionSigner4;
+        controlledAddresses[6] = redemptionSigner5;
+        controlledAddresses[7] = identityAttestor;
+        controlledAddresses[8] = emergencySigner1;
+        controlledAddresses[9] = emergencySigner2;
+        controlledAddresses[10] = emergencySigner3;
+        controlledAddresses[11] = emergencySigner4;
+        controlledAddresses[12] = emergencySigner5;
 
         for (uint256 i; i < controlledAddresses.length; ++i) {
             require(controlledAddresses[i] != address(0), "ROLE_ADDRESS_ZERO");
@@ -63,6 +71,7 @@ contract DeployToman is Script {
                 require(controlledAddresses[i] != controlledAddresses[j], "ROLE_ADDRESSES_MUST_BE_UNIQUE");
             }
         }
+
         address[] memory settlementSigners = new address[](5);
         settlementSigners[0] = redemptionSigner1;
         settlementSigners[1] = redemptionSigner2;
@@ -70,9 +79,20 @@ contract DeployToman is Script {
         settlementSigners[3] = redemptionSigner4;
         settlementSigners[4] = redemptionSigner5;
 
+        address[5] memory emergencySigners = [
+            emergencySigner1,
+            emergencySigner2,
+            emergencySigner3,
+            emergencySigner4,
+            emergencySigner5
+        ];
+
         vm.startBroadcast(privateKey);
 
-        TomanToken token = new TomanToken(deployer, pauser, unpauser);
+        // The deployer temporarily holds pause roles only during bootstrap; they are revoked below.
+        TomanToken token = new TomanToken(deployer, deployer, deployer);
+        TomanEmergencyCouncil emergencyCouncil =
+            new TomanEmergencyCouncil(deployer, address(token), emergencySigners);
         ReserveRegistry reserves = new ReserveRegistry(deployer, address(token), reserveAttestor);
         IssuanceController issuance =
             new IssuanceController(deployer, address(token), address(reserves), issuer);
@@ -99,9 +119,21 @@ contract DeployToman is Script {
         timelock.grantRole(timelock.PROPOSER_ROLE(), address(governor));
         timelock.grantRole(timelock.CANCELLER_ROLE(), address(governor));
 
+        // Emergency actions require 3-of-5 signatures. Timelock is the delayed governance recovery path.
+        token.grantRole(token.PAUSER_ROLE(), address(emergencyCouncil));
+        token.grantRole(token.UNPAUSER_ROLE(), address(emergencyCouncil));
+        token.grantRole(token.ACCOUNT_FREEZER_ROLE(), address(emergencyCouncil));
+        token.grantRole(token.PAUSER_ROLE(), address(timelock));
+        token.grantRole(token.UNPAUSER_ROLE(), address(timelock));
+        token.revokeRole(token.PAUSER_ROLE(), deployer);
+        token.revokeRole(token.UNPAUSER_ROLE(), deployer);
+
         // Transfer contract administration to the timelock, then remove the deployer.
         token.grantRole(token.DEFAULT_ADMIN_ROLE(), address(timelock));
         token.renounceRole(token.DEFAULT_ADMIN_ROLE(), deployer);
+
+        emergencyCouncil.grantRole(emergencyCouncil.DEFAULT_ADMIN_ROLE(), address(timelock));
+        emergencyCouncil.renounceRole(emergencyCouncil.DEFAULT_ADMIN_ROLE(), deployer);
 
         reserves.grantRole(reserves.DEFAULT_ADMIN_ROLE(), address(timelock));
         reserves.renounceRole(reserves.DEFAULT_ADMIN_ROLE(), deployer);
@@ -118,6 +150,7 @@ contract DeployToman is Script {
 
         emit TomanSystemDeployed(
             address(token),
+            address(emergencyCouncil),
             address(reserves),
             address(issuance),
             address(redemption),
