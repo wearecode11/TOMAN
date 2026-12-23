@@ -124,7 +124,7 @@ contract TradeFactory is AccessControl, EIP712, Pausable {
             revert InvalidMilestoneAmounts();
         }
 
-        uint256 milestoneTotal;
+        uint256 milestoneTotal = 0;
         for (uint256 i; i < milestoneLength; ++i) {
             uint128 amount = terms.milestoneAmounts[i];
             if (amount == 0) revert InvalidMilestoneAmounts();
@@ -142,6 +142,20 @@ contract TradeFactory is AccessControl, EIP712, Pausable {
 
         nextTradeId = tradeId + 1;
         escrowAddress = Clones.clone(escrowImplementation);
+        tradeEscrow[tradeId] = escrowAddress;
+        emit TradeCreated(
+            tradeId,
+            escrowAddress,
+            buyer,
+            terms.seller,
+            terms.arbitrator,
+            terms.totalAmount,
+            terms.fundingDeadline,
+            terms.refundAfter,
+            terms.agreementHash,
+            agreementDigest
+        );
+
         TradeEscrow(escrowAddress).initialize(
             address(tomanToken),
             tradeId,
@@ -156,19 +170,7 @@ contract TradeFactory is AccessControl, EIP712, Pausable {
             terms.milestoneAmounts
         );
 
-        tradeEscrow[tradeId] = escrowAddress;
-        emit TradeCreated(
-            tradeId,
-            escrowAddress,
-            buyer,
-            terms.seller,
-            terms.arbitrator,
-            terms.totalAmount,
-            terms.fundingDeadline,
-            terms.refundAfter,
-            terms.agreementHash,
-            agreementDigest
-        );
+
     }
 
     function _tradeAgreementDigest(
