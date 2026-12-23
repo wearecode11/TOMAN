@@ -23,6 +23,18 @@ A Foundry/Solidity codebase for a proposed reserve-backed TOMAN token on an EVM-
 - Delivery signatures prove control of the configured attestor key, not physical delivery. No carrier/inspector provider or independent arbitration firm is connected. Local evidence storage and nonce reservations are development/single-host adapters; KMS/HSM/object storage/shared database and authenticated production ingress remain required.
 - Implementation and trust boundaries: [docs/SMART_COMMERCE.md](docs/SMART_COMMERCE.md), [docs/COMMERCE_OPERATIONS.md](docs/COMMERCE_OPERATIONS.md), [docs/LOGISTICS_AND_ARBITRATION_ARCHITECTURE.md](docs/LOGISTICS_AND_ARBITRATION_ARCHITECTURE.md), [docs/TOMAN_AGENT_PLATFORM_ARCHITECTURE.md](docs/TOMAN_AGENT_PLATFORM_ARCHITECTURE.md), [docs/SECURITY_REVIEW_PACKAGE.md](docs/SECURITY_REVIEW_PACKAGE.md), [docs/LEGAL_REVIEW_CHECKLIST.md](docs/LEGAL_REVIEW_CHECKLIST.md).
 
+## Stage 8 — TOMAN Agent Platform (initial foundation)
+
+The current development branch includes an initial executable foundation for the standalone TOMAN Agent:
+- authenticated REST service and provider-neutral model adapter;
+- independent specialist worker calls and a central tool/approval coordinator;
+- tenant-scoped encrypted storage, legal-source registry and audit events;
+- draft-only contract/document artifacts with private retrieval;
+- ChatGPT-style Persian Vite workspace and typed SDK;
+- inbound/outbound MCP and A2A integration foundations.
+
+The initial build is CI-validated (31 backend tests, service/SDK/UI typechecks and UI build). It is **not yet deployed or production-ready**. No model provider, identity provider, official legal-source corpus, external MCP/A2A partner, or government/bank/tax/carrier/arbitration integration is connected. File upload, streaming, rich artifact editing, full provider routing and live workflow connectors remain in the Stage 8 work plan. See [Stage 8 implementation details](docs/TOMAN_AGENT_PLATFORM_ARCHITECTURE.md) and [Agent Platform runbook](agent-platform/README.md).
+
 ### Smart Commerce local development
 
 The Commerce API, MetaMask workspace and viem SDK are Stage 7 development components, not the general-purpose developer API and integration platform planned for Stage 8. See [Commerce API setup](commerce-api/README.md), [Commerce SDK setup](commerce-sdk/README.md) and [the operations runbook](docs/COMMERCE_OPERATIONS.md).
