@@ -145,7 +145,7 @@ Not implemented:
 - Bit3's official provider adapter; it remains pending a documented endpoint/schema and provider confirmation.
 - Runtime source configuration, a production off-chain signer service, KMS/HSM, durable production nonce storage, monitoring, alerting, or key-rotation runbook.
 - On-chain verification of the DotOne V3 DOTO/USDT pool and wrapped-DOTO deployment addresses.
-- Automatic wiring from this oracle into multi-asset reserve accounting or issuance.
+- Live feed polling, production report signing/submission, and reserve/issuance runtime configuration. `ReserveRegistry` now reads the configured on-chain oracle for each enabled priced asset, but the upstream adapters are not running as a live feed.
 - A derivatives-grade multi-source index and mark-price service.
 
-No price from this subsystem should be represented as a live TOMAN price feed until real provider polling, source identity, signer configuration, monitoring, and on-chain submission have been deployed and independently reviewed.
+The multi-asset `ReserveRegistry` reads `IRR_PER_USDT`, `IRR_PER_DAI`, and the composed `USDT_PER_DOTO` × `IRR_PER_USDT` pairs when calculating backing. No price from this subsystem should be represented as a live TOMAN feed until provider polling, source identity, signer configuration, monitoring, and on-chain submission have been deployed and independently reviewed.
