@@ -64,6 +64,10 @@ export class ViemAttestationEncoder implements AttestationEncoder {
     return keccak256(toBytes(canonicalJson(value))) as Hex;
   }
 
+  async hashEvidenceBytes(ciphertext: Uint8Array): Promise<Hex> {
+    return keccak256(toHex(ciphertext)) as Hex;
+  }
+
   async hashEvidenceDigests(digests: readonly Hex[]): Promise<Hex> {
     return keccak256(encodeAbiParameters([{ type: "bytes32[]" }], [Array.from(digests) as ViemHex[]])) as Hex;
   }
