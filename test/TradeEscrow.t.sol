@@ -85,7 +85,7 @@ contract TradeEscrowTest is Test {
         assertTrue(address(first) != address(second));
         assertEq(first.FACTORY(), address(factory));
         assertEq(first.factory(), address(factory));
-        assertEq(first.tomanToken(), address(token));
+        assertEq(address(first.tomanToken()), address(token));
         assertEq(first.buyer(), buyer);
         assertEq(first.seller(), seller);
         assertEq(first.arbitrator(), arbitrator);
@@ -150,6 +150,7 @@ contract TradeEscrowTest is Test {
         assertEq(uint256(escrow.state()), uint256(TradeEscrow.State.Cancelled));
 
         vm.expectRevert(TradeEscrow.InvalidState.selector);
+        vm.prank(buyer);
         escrow.fund();
     }
 
