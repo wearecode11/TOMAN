@@ -50,7 +50,7 @@ The initial position requires two independently funded assets:
 
 The initial TOMAN/USDT ratio must be derived from the canonical denomination (1 TOMAN = 10 IRR) and a validated IRR-per-USDT reference price, then independently reviewed before pool initialization. Do not choose an arbitrary starting ratio: the first V3 pool initialization fixes the initial on-chain exchange price and can be vulnerable to arbitrage if it differs from external markets.
 
-No fixed token quantity, DOTO quantity, fee tier, or price range is pre-approved by this document. Those values must be generated from live, independently checked inputs and explicitly reviewed before signing.
+No fixed token quantity, USDT quantity, fee tier, or price range is pre-approved by this document. Those values must be generated from live, independently checked inputs and explicitly reviewed before signing.
 
 ### V3 position rules
 
@@ -70,7 +70,7 @@ The target custody is the TOMAN governance timelock (or a dedicated vault whose 
 The integration must prove that the selected position manager can mint/transfer the position to the chosen custody contract. If it cannot safely do so, stop and implement/test a receiver-compatible governed vault; do not leave the NFT in an operator wallet as a shortcut.
 
 Only governance-approved operations may:
-- create or increase a TOMAN/W-DOTO position;
+- create or increase the governance-approved TOMAN/USDT, TOMAN/DAI, or TOMAN/W-DOTO position;
 - change a fee tier or price range by closing/reopening a position;
 - collect trading fees;
 - remove liquidity or transfer the position NFT.
@@ -89,7 +89,7 @@ Keep three ledgers separate:
 
 The invariant is measured in consistent IRR fixed-point units:
 
-\`totalSupply(TOMAN) × 10 IRR <= aggregateEligibleBackingIRR\`
+`totalSupply(TOMAN) × 10 IRR <= aggregateEligibleBackingIRR`
 
 Aggregate eligible backing is calculated asset-by-asset using verified quantity, validated IRR price, configured haircut, caps, and freshness. Pool balances, LP NFT estimated value, uncollected fees, expected future revenue, and market capitalization must never be counted as reserve backing. Trading fees are treasury income, not proof of reserve.
 
