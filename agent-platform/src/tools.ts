@@ -1,0 +1,184 @@
+import { createHash, randomUUID } from "node:crypto";
+import { z } from "zod";
+import type { AgentStore } from "./store.ts";
+import { LegalKnowledgeService } from "./legal.ts";
+import type { Principal, PendingApproval, ToolDefinition, ToolRisk } from "./types.ts";
+
+const contractDraftInput = z.object({
+  title: z.string().min(3).max(200),
+  contractType: z.string().min(2).max(100),
+  jurisdiction: z.string().min(2).max(100),
+  parties: z.array(z.object({
+    legalName: z.string().min(2).max(200),
+    role: z.string().min(2).max(80),
+    representative: z.string().max(200).optional()
+  })).min(2).max(10),
+  keyTerms: z.record(z.string(), z.string()).default({})
+});
+
+function markdownEscape(value: string): string {
+  return value.replace(/[\r\n]+/g, " ").trim();
+}
+
+export class ToolRegistry {
+  readonly definitions: ToolDefinition[];
+  private readonly byName: Map<string, ToolDefinition>;
+
+  constructor(private readonly store: AgentStore, legal: LegalKnowledgeService) {
+    this.definitions = [
+      {
+        name: "legal_sources_search",
+        description: "Search the tenant's curated legal-source registry. Returns source metadata, effective dates, source hashes and excerpts; it does not search the whole internet.",
+        risk: "read_only",
+        requiredScopes: ["legal:read"],
+        parameters: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            query: { type: "string", minLength: 2, description: "Keywords or exact legal phrase to search" },
+            jurisdiction: { type: "string", default: "IR", description: "Jurisdiction code, e.g. IR" },
+            asOf: { type: "string", description: "Date YYYY-MM-DD for historical/current legal validity" },
+            limit: { type: "integer", minimum: 1, maximum: 20 }
+          },
+          required: ["query"]
+        },
+        execute: async (actor, input) => {
+          const schema = z.object({
+            query: z.string().min(2).max(300),
+            jurisdiction: z.string().min(2).max(64).optional(),
+            asOf: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+            limit: z.number().int().min(1).max(20).optional()
+          });
+          const args = schema.parse(input);
+          return legal.search(actor, args.query, args.jurisdiction ?? "IR", args.asOf ?? new Date().toISOString().slice(0, 10), args.limit ?? 8);
+        }
+      },
+      {
+        name: "contract_draft_prepare",
+        description: "Prepare a non-binding editable contract draft from the user's terms. The result is a draft artifact only; it is not legal advice, a signed contract, or a government filing.",
+        risk: "draft_only",
+        requiredScopes: ["contracts:draft"],
+        parameters: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            title: { type: "string", minLength: 3 },
+            contractType: { type: "string" },
+            jurisdiction: { type: "string" },
+            parties: { type: "array", minItems: 2, items: {
+              type: "object", properties: {
+                legalName: { type: "string" }, role: { type: "string" }, representative: { type: "string" }
+              }, required: ["legalName", "role"], additionalProperties: false
+            }},
+            keyTerms: { type: "object", additionalProperties: { type: "string" } }
+          },
+          required: ["title", "contractType", "jurisdiction", "parties"]
+        },
+        execute: async (actor, input) => {
+          const args = contractDraftInput.parse(input);
+          const createdAt = new Date().toISOString();
+          const sections = Object.entries(args.keyTerms).map(([key, value]) => `- **${markdownEscape(key)}:** ${markdownEscape(value)}`);
+          const draft = [
+            `# ${args.title}`,
+            "",
+            `**نوع قرارداد:** ${args.contractType}`,
+            `**حوزه قضایی پیشنهادی:** ${args.jurisdiction}`,
+            `**وضعیت:** پیش‌نویس غیرالزام‌آور — نیازمند بررسی طرفین و مشاور حقوقی`,
+            "",
+            "## طرفین",
+            ...args.parties.map((party, index) => `${index + 1}. **${markdownEscape(party.legalName)}** — ${markdownEscape(party.role)}${party.representative ? `؛ نماینده: ${markdownEscape(party.representative)}` : ""}`),
+            "",
+            "## موضوع و شرایط توافق‌شده اولیه",
+            ...(sections.length ? sections : ["- [موضوع، مبلغ، زمان‌بندی و تعهدات باید تکمیل شود.]"]),
+            "",
+            "## بندهای نیازمند تکمیل و بررسی",
+            "- موضوع دقیق و دامنه تعهدات هر طرف",
+            "- مبلغ، واحد پول، مالیات، روش پرداخت و زمان سررسید",
+            "- زمان‌بندی، معیار پذیرش و مستندات انجام تعهد",
+            "- ضمانت اجرا، خسارت، فورس‌ماژور و شرایط خاتمه",
+            "- قانون حاکم، مرجع حل اختلاف، زبان و ابلاغ‌ها",
+            "- احراز هویت، اختیار امضا و پیوست‌های لازم",
+            "",
+            "## شرط بررسی",
+            "این سند صرفاً پیش‌نویس ماشینی بر مبنای اطلاعات ارائه‌شده است. هیچ بند قانونی، مجوز، پروانه یا اختیار امضایی به‌طور مستقل تأیید نشده است. پیش از امضا باید منابع رسمی معتبر، وضعیت روز قوانین، هویت و اختیار طرفین و نظر مشاور واجد صلاحیت بررسی شود.",
+            "",
+            `_شناسه پیش‌نویس: ${randomUUID()} — ایجاد: ${createdAt} — تهیه‌کننده: ${actor.subject}_`
+          ].join("\n");
+          return { artifactId: randomUUID(), artifactType: "contract-draft", title: args.title, format: "text/markdown", content: draft, status: "draft_only", createdAt };
+        }
+      },
+      {
+        name: "request_external_action",
+        description: "Create a reviewable approval request for a future external or legally/financially binding action. It never performs the external action.",
+        risk: "external",
+        requiredScopes: ["actions:request"],
+        parameters: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            actionType: { type: "string", minLength: 2, maxLength: 100 },
+            summary: { type: "string", minLength: 5, maxLength: 1000 },
+            target: { type: "string", maxLength: 500 },
+            parameters: { type: "object", additionalProperties: true }
+          },
+          required: ["actionType", "summary", "parameters"]
+        },
+        execute: async (actor, input) => {
+          const args = z.object({
+            actionType: z.string().min(2).max(100),
+            summary: z.string().min(5).max(1000),
+            target: z.string().max(500).optional(),
+            parameters: z.record(z.string(), z.unknown())
+          }).parse(input);
+          const createdAt = new Date();
+          const approval: PendingApproval = {
+            id: randomUUID(),
+            tenantId: actor.tenantId,
+            ownerId: actor.subject,
+            toolName: args.actionType,
+            risk: "external",
+            summary: args.summary,
+            input: { ...(args.target ? { target: args.target } : {}), ...args.parameters },
+            status: "pending",
+            createdAt: createdAt.toISOString(),
+            expiresAt: new Date(createdAt.getTime() + 15 * 60_000).toISOString()
+          };
+          await store.put(actor.tenantId, actor.subject, "approval", approval.id, approval);
+          return { status: "approval_required", approval };
+        }
+      }
+    ];
+    this.byName = new Map(this.definitions.map((definition) => [definition.name, definition]));
+  }
+
+  modelTools(): Array<Record<string, unknown>> {
+    return this.definitions.map((definition) => ({
+      type: "function",
+      function: {
+        name: definition.name,
+        description: definition.description,
+        parameters: definition.parameters
+      }
+    }));
+  }
+
+  async execute(actor: Principal, name: string, input: Record<string, unknown>): Promise<{ result: unknown; risk: ToolRisk; approval?: PendingApproval }> {
+    const definition = this.byName.get(name);
+    if (!definition) throw new Error("TOOL_NOT_ALLOWED");
+    const missing = definition.requiredScopes.filter((scope) => !actor.scopes.includes(scope));
+    if (missing.length) throw new Error("INSUFFICIENT_TOOL_SCOPE:" + missing.join(","));
+    const result = await definition.execute(actor, input);
+    let approval: PendingApproval | undefined;
+    if (definition.risk === "external" || definition.risk === "binding") {
+      const value = result as { approval?: PendingApproval };
+      approval = value.approval;
+    }
+    const digest = createHash("sha256").update(JSON.stringify({ name, input })).digest("hex");
+    await this.store.appendAudit({
+      id: randomUUID(), tenantId: actor.tenantId, actorId: actor.subject, agentId: "orchestrator",
+      eventType: "tool.executed", inputDigest: digest,
+      outcome: approval ? "pending" : "success", createdAt: new Date().toISOString()
+    });
+    return { result, risk: definition.risk, ...(approval ? { approval } : {}) };
+  }
+}
