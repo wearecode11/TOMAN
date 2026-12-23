@@ -14,8 +14,8 @@ export interface ConsentGrant {
   scopes: readonly string[]; expiresAt: number; remainingUses: number;
 }
 export interface ConsentService {
-  /** Atomic check-and-consume; must enforce exact on-chain consent fields and maxUses. */
-  consume(input: { consentId: Hex; subjectCommitment: Hex; requester: string; purposeHash: Hex; scopes: readonly string[]; now: number }): Promise<ConsentGrant>;
+  /** Read-only preflight; AttestationVerifier.consumeConsent is the sole authoritative on-chain use consumption. */
+  authorize(input: { consentId: Hex; subjectCommitment: Hex; requester: string; purposeHash: Hex; scopes: readonly string[]; now: number }): Promise<ConsentGrant>;
 }
 export interface ProviderResult {
   providerId: string; issuerId: string; claimValue: unknown; evidence: Uint8Array;
@@ -24,6 +24,8 @@ export interface ProviderResult {
 export interface ProviderAdapter { readonly providerId: string; fetch(input: OracleRequest): Promise<ProviderResult>; }
 export interface ClaimPolicy {
   enabled: boolean; consentRequired: boolean; maxLifetimeSeconds: number; quorum: number;
+  /** Exact signer addresses authorized for this claim in OracleRegistry. */
+  requiredSigners: readonly string[];
   /** Must be independently operated legal/data sources, not multiple keys of one provider. */
   requiredProviders: readonly string[];
 }
@@ -46,7 +48,7 @@ export interface AttestationPayload {
   consentId: Hex;
   issuedAt: number;
   expiresAt: number;
-  nonce: number;
+  nonce: bigint;
   evidenceHash: Hex;
   schemaVersion: number;
 }
@@ -57,7 +59,7 @@ export interface AttestationEncoder {
   hashEvidenceDigests(digests: readonly Hex[]): Promise<Hex>;
   createAttestationId(): Promise<Hex>;
   /** Durable nonce allocator coordinated with subject+claim nonce consumption on-chain. */
-  nextNonce(subjectCommitment: Hex, claimType: Hex): Promise<number>;
+  nextNonce(subjectCommitment: Hex, claimType: Hex): Promise<bigint>;
   /** Exact domain: TOMAN Attestation Verifier / 1 / chainId / verifier address. */
   digest(payload: AttestationPayload): Promise<Hex>;
 }
