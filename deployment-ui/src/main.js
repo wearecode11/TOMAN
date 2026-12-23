@@ -298,7 +298,7 @@ async function preflight() {
   const names = [
     "TomanToken", "TomanEmergencyCouncil", "ReserveRegistry", "IssuanceController", "RedemptionController",
     "TomanTimelock", "IdentityRegistry", "HolderAssembly", "CoalitionManager", "DualChamberGovernor",
-    "OracleRegistry", "TomanPriceOracle", "TomanMarketRegistry", "TomanGovernedLiquidityVault"
+    "OracleRegistry", "TomanPriceOracle", "TomanMarketRegistry", "TomanGovernedLiquidityVault", "TradeFactory"
   ];
   for (const name of names) await loadArtifact(name);
 
@@ -328,7 +328,7 @@ async function preflight() {
     }
   }
 
-  log("Preflight passed: chain ID, deployer account, thirteen unique role/signing wallets, three live DotOne V3 contracts, fourteen artifacts and ten EOA threshold signers are present.");
+  log("Preflight passed: chain ID, deployer account, thirteen unique role/signing wallets, three live DotOne V3 contracts, fifteen artifacts and ten EOA threshold signers are present.");
   log("DOTO balance: " + formatEther(balance) + ". Exact cost depends on live gas and bytecode; this tool does not promise that a fixed balance is sufficient.");
   return { roles: state.roles, balance };
 }
@@ -493,6 +493,7 @@ async function deployCore() {
   ];
   const redemption = await deployOne("RedemptionController", [deployer, token, reserves, settlementSigners, 3]);
   const timelock = await deployOne("TomanTimelock", [deployer]);
+  await deployOne("TradeFactory", [timelock, token]);
   const oracleRegistry = await deployOne("OracleRegistry", [deployer, deployer]);
   const priceOracle = await deployOne("TomanPriceOracle", [deployer, deployer, oracleRegistry]);
   const identities = await deployOne("IdentityRegistry", [deployer, state.roles.identityAttestor]);
@@ -514,7 +515,7 @@ async function deployCore() {
     state.marketContracts.positionManager
   ]);
 
-  log("All fourteen TOMAN, oracle, governance and market contracts are deployed. Market price reads now fail closed until the Timelock configures source quorums/pairs and fresh oracle observations are available.");
+  log("All fifteen TOMAN, oracle, governance, market and commerce-factory contracts are deployed. TradeFactory creates isolated TOMAN-only escrow clones; market price reads still fail closed until the Timelock configures source quorums/pairs and fresh oracle observations are available.");
 
 }
 
@@ -546,7 +547,7 @@ async function configureSystem() {
   const required = [
     "TomanToken", "TomanEmergencyCouncil", "ReserveRegistry", "IssuanceController", "RedemptionController",
     "TomanTimelock", "IdentityRegistry", "HolderAssembly", "CoalitionManager", "DualChamberGovernor",
-    "OracleRegistry", "TomanPriceOracle", "TomanMarketRegistry", "TomanGovernedLiquidityVault"
+    "OracleRegistry", "TomanPriceOracle", "TomanMarketRegistry", "TomanGovernedLiquidityVault", "TradeFactory"
   ];
   for (const name of required) {
     if (!a[name]) throw new Error("Missing deployment address for " + name + ". Complete or resume the core deployment first.");
@@ -565,6 +566,7 @@ async function configureSystem() {
   const priceOracle = await contractAt("TomanPriceOracle", a.TomanPriceOracle);
   const marketRegistry = await contractAt("TomanMarketRegistry", a.TomanMarketRegistry);
   const liquidityVault = await contractAt("TomanGovernedLiquidityVault", a.TomanGovernedLiquidityVault);
+  const tradeFactory = await contractAt("TradeFactory", a.TradeFactory);
 
   const issuanceNow = await token.issuanceController();
   if (issuanceNow === ZERO) await sendContractTx(token, "setIssuanceController", [a.IssuanceController], "Set token issuance controller");
@@ -605,7 +607,8 @@ async function configureSystem() {
     ["RedemptionController", redemption],
     ["OracleRegistry", oracleRegistry],
     ["TomanPriceOracle", priceOracle],
-    ["TomanMarketRegistry", marketRegistry]
+    ["TomanMarketRegistry", marketRegistry],
+    ["TradeFactory", tradeFactory]
   ];
   for (const [name, contract] of adminTargets) {
     await ensureRole(contract, defaultAdmin, a.TomanTimelock, name + " admin to Timelock");
@@ -626,7 +629,7 @@ async function verifySystem() {
   const required = [
     "TomanToken", "TomanEmergencyCouncil", "ReserveRegistry", "IssuanceController", "RedemptionController",
     "TomanTimelock", "OracleRegistry", "TomanPriceOracle", "IdentityRegistry", "HolderAssembly",
-    "CoalitionManager", "DualChamberGovernor", "TomanMarketRegistry", "TomanGovernedLiquidityVault"
+    "CoalitionManager", "DualChamberGovernor", "TomanMarketRegistry", "TomanGovernedLiquidityVault", "TradeFactory"
   ];
   for (const name of required) {
     if (!a[name]) throw new Error("Missing " + name + " address.");
@@ -646,6 +649,7 @@ async function verifySystem() {
   const priceOracle = await contractAt("TomanPriceOracle", a.TomanPriceOracle, provider);
   const marketRegistry = await contractAt("TomanMarketRegistry", a.TomanMarketRegistry, provider);
   const liquidityVault = await contractAt("TomanGovernedLiquidityVault", a.TomanGovernedLiquidityVault, provider);
+  const tradeFactory = await contractAt("TradeFactory", a.TradeFactory, provider);
 
   const eq = (actual, expected, label) => {
     if (String(actual).toLowerCase() !== String(expected).toLowerCase()) {
@@ -673,6 +677,14 @@ async function verifySystem() {
   eq(await liquidityVault.governanceTimelock(), a.TomanTimelock, "LiquidityVault Timelock");
   eq(await liquidityVault.marketRegistry(), a.TomanMarketRegistry, "LiquidityVault market registry");
   eq(await liquidityVault.positionManager(), state.marketContracts.positionManager, "LiquidityVault position manager");
+  eq(await tradeFactory.tomanToken(), a.TomanToken, "TradeFactory TOMAN token");
+  const escrowImplementation = await tradeFactory.escrowImplementation();
+  if (!escrowImplementation || escrowImplementation === ZERO || !(await provider.getCode(escrowImplementation))) {
+    throw new Error("TradeFactory escrow implementation is missing runtime code.");
+  }
+  if (await tradeFactory.paused()) throw new Error("TradeFactory creation is unexpectedly paused immediately after deployment.");
+  if (!(await tradeFactory.hasRole(await tradeFactory.PAUSER_ROLE(), a.TomanTimelock))) throw new Error("TradeFactory PAUSER role is not held by Timelock.");
+  if (!(await tradeFactory.hasRole(await tradeFactory.UNPAUSER_ROLE(), a.TomanTimelock))) throw new Error("TradeFactory UNPAUSER role is not held by Timelock.");
   for (const fee of [500, 3000, 10000]) {
     const spacing = await marketRegistry.tickSpacing(fee);
     if (spacing <= 0n) throw new Error("Market registry did not cache the Factory tick spacing for fee tier " + fee);
@@ -707,7 +719,8 @@ async function verifySystem() {
     ["IdentityRegistry", identities],
     ["OracleRegistry", oracleRegistry],
     ["TomanPriceOracle", priceOracle],
-    ["TomanMarketRegistry", marketRegistry]
+    ["TomanMarketRegistry", marketRegistry],
+    ["TradeFactory", tradeFactory]
   ];
   for (const [name, contract] of managed) {
     if (!(await contract.hasRole(admin, a.TomanTimelock))) throw new Error(name + " is not administered by Timelock.");
@@ -779,7 +792,7 @@ async function verifySystem() {
   state.verifiedAt = new Date().toISOString();
   state.verifiedBlock = await provider.getBlockNumber();
   persist();
-  log("SUCCESS: fourteen TOMAN/oracle/market contracts, verified DotOne V3 factory/periphery and WETH9 links, Timelock-owned LP vault, live-price-oracle linkage, independent 3-of-5 quorums, governance roles, and 72-hour minimum verified. Market quote tokens and price pairs remain disabled until governance configures them.");
+  log("SUCCESS: fifteen TOMAN/oracle/market/commerce-factory contracts, verified DotOne V3 links, Timelock-owned LP vault and TradeFactory, independent 3-of-5 quorums, governance roles, and 72-hour minimum verified. Market quote tokens and price pairs remain disabled until governance configures them.");
 }
 
 function renderAddresses() {
