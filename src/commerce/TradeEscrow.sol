@@ -15,8 +15,13 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
     uint64 public constant RELEASE_DELAY = 24 hours;
     uint64 public constant REFUND_DELAY = 24 hours;
     uint64 public constant RESOLUTION_DELAY = 24 hours;
+    uint64 public constant MAX_DELIVERY_ATTESTATION_AGE = 30 days;
+    uint64 public constant MAX_DELIVERY_SIGNATURE_LIFETIME = 7 days;
     uint256 public constant MAX_MILESTONES = 32;
 
+    bytes32 public constant DELIVERY_ATTESTATION_TYPEHASH = keccak256(
+        "DeliveryAttestation(uint256 tradeId,uint256 milestoneId,bytes32 evidenceHash,uint64 deliveredAt,uint64 validUntil)"
+    );
     bytes32 public constant MUTUAL_RESOLUTION_TYPEHASH = keccak256(
         "MutualResolution(uint256 tradeId,uint128 sellerAward,uint128 buyerRefund,bytes32 decisionHash,uint256 nonce,uint64 deadline)"
     );
@@ -46,6 +51,8 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
         uint128 amount;
         uint64 releaseAt;
         bytes32 deliveryEvidenceHash;
+        bytes32 deliveryAttestationDigest;
+        uint64 deliveredAt;
         bytes32 buyerConfirmationHash;
         MilestoneStatus status;
         bool buyerConfirmed;
@@ -57,6 +64,7 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
     address public buyer;
     address public seller;
     address public arbitrator;
+    address public deliveryAttestor;
     uint128 public totalAmount;
     uint128 public totalFunded;
     uint128 public remainingBalance;
@@ -108,12 +116,17 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
     error AccountingInvariantBroken(uint256 expected, uint256 actual);
     error FundingDeadlinePassed(uint64 deadline);
     error TimestampOverflow();
+    error InvalidDeliveryAttestation();
+    error DeliveryAttestationExpired(uint64 validUntil);
+    error DeliveryAttestationStale(uint64 deliveredAt);
+    error DeliveryAttestationFromFuture(uint64 deliveredAt);
 
     event TradeInitialized(
         uint256 indexed tradeId,
         address indexed buyer,
         address indexed seller,
         address arbitrator,
+        address deliveryAttestor,
         uint256 totalAmount,
         uint64 fundingDeadline,
         uint64 refundAfter,
@@ -127,8 +140,10 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
         uint256 indexed milestoneId,
         address indexed seller,
         uint256 amount,
+        uint64 deliveredAt,
         uint64 releaseAt,
-        bytes32 evidenceHash
+        bytes32 evidenceHash,
+        bytes32 attestationDigest
     );
     event MilestoneBuyerConfirmed(
         uint256 indexed tradeId,
@@ -194,6 +209,7 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
         address buyer_,
         address seller_,
         address arbitrator_,
+        address deliveryAttestor_,
         uint128 totalAmount_,
         uint64 fundingDeadline_,
         uint64 refundAfter_,
@@ -209,9 +225,13 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
             buyer_ == address(0) ||
             seller_ == address(0) ||
             arbitrator_ == address(0) ||
+            deliveryAttestor_ == address(0) ||
             buyer_ == seller_ ||
             buyer_ == arbitrator_ ||
             seller_ == arbitrator_ ||
+            deliveryAttestor_ == buyer_ ||
+            deliveryAttestor_ == seller_ ||
+            deliveryAttestor_ == arbitrator_ ||
             totalAmount_ == 0 ||
             fundingDeadline_ < block.timestamp + RELEASE_DELAY ||
             uint256(refundAfter_) < uint256(fundingDeadline_) + REFUND_DELAY ||
@@ -230,6 +250,8 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
                     amount: milestoneAmounts[i],
                     releaseAt: 0,
                     deliveryEvidenceHash: bytes32(0),
+                    deliveryAttestationDigest: bytes32(0),
+                    deliveredAt: 0,
                     buyerConfirmationHash: bytes32(0),
                     status: MilestoneStatus.Pending,
                     buyerConfirmed: false
@@ -245,6 +267,7 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
         buyer = buyer_;
         seller = seller_;
         arbitrator = arbitrator_;
+        deliveryAttestor = deliveryAttestor_;
         totalAmount = totalAmount_;
         fundingDeadline = fundingDeadline_;
         refundAfter = refundAfter_;
@@ -252,7 +275,7 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
         agreementDigest = agreementDigest_;
         state = State.Created;
         emit TradeInitialized(
-            tradeId_, buyer_, seller_, arbitrator_, totalAmount_, fundingDeadline_, refundAfter_, agreementHash_, agreementDigest_
+            tradeId_, buyer_, seller_, arbitrator_, deliveryAttestor_, totalAmount_, fundingDeadline_, refundAfter_, agreementHash_, agreementDigest_
         );
     }
 
@@ -291,19 +314,44 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
         emit TradeCancelled(tradeId, msg.sender);
     }
 
-    /// @notice Seller submits delivery evidence and starts the 24-hour buyer challenge window.
-    function requestMilestoneRelease(uint256 milestoneId, bytes32 evidenceHash) external {
+    /// @notice Seller submits delivery evidence signed by the independent attestor bound into the trade agreement.
+    function requestMilestoneRelease(
+        uint256 milestoneId,
+        bytes32 evidenceHash,
+        uint64 deliveredAt,
+        uint64 validUntil,
+        bytes calldata attestorSignature
+    ) external {
         if (msg.sender != seller) revert UnauthorizedParty();
         if (state != State.Funded && state != State.InProgress) revert InvalidState(state);
         if (refundPending) revert InvalidState(state);
         if (evidenceHash == bytes32(0)) revert InvalidEvidenceHash();
+        if (deliveredAt > block.timestamp) revert DeliveryAttestationFromFuture(deliveredAt);
+        if (block.timestamp - deliveredAt > MAX_DELIVERY_ATTESTATION_AGE) {
+            revert DeliveryAttestationStale(deliveredAt);
+        }
+        if (validUntil < block.timestamp || uint256(validUntil) > uint256(deliveredAt) + MAX_DELIVERY_SIGNATURE_LIFETIME) {
+            revert DeliveryAttestationExpired(validUntil);
+        }
 
         Milestone storage item = _getMilestone(milestoneId);
         if (item.status != MilestoneStatus.Pending) revert InvalidMilestone(milestoneId);
 
+        bytes32 attestationDigest = _deliveryAttestationDigest(
+            milestoneId,
+            evidenceHash,
+            deliveredAt,
+            validUntil
+        );
+        if (!SignatureChecker.isValidSignatureNow(deliveryAttestor, attestationDigest, attestorSignature)) {
+            revert InvalidDeliveryAttestation();
+        }
+
         item.status = MilestoneStatus.ReleasePending;
         item.releaseAt = _toUint64(block.timestamp + RELEASE_DELAY);
         item.deliveryEvidenceHash = evidenceHash;
+        item.deliveryAttestationDigest = attestationDigest;
+        item.deliveredAt = deliveredAt;
         state = State.InProgress;
 
         emit MilestoneReleaseRequested(
@@ -311,9 +359,21 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
             milestoneId,
             seller,
             item.amount,
+            deliveredAt,
             item.releaseAt,
-            evidenceHash
+            evidenceHash,
+            attestationDigest
         );
+    }
+
+    /// @notice EIP-712 digest for a delivery attestor. The signer is the independent attestor in the signed agreement.
+    function deliveryAttestationDigest(
+        uint256 milestoneId,
+        bytes32 evidenceHash,
+        uint64 deliveredAt,
+        uint64 validUntil
+    ) external view returns (bytes32) {
+        return _deliveryAttestationDigest(milestoneId, evidenceHash, deliveredAt, validUntil);
     }
 
     /// @notice Buyer may add an explicit delivery confirmation during the same 24-hour window.
@@ -526,6 +586,18 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
             decisionHash,
             mutualConsent
         );
+    }
+
+    function _deliveryAttestationDigest(
+        uint256 milestoneId,
+        bytes32 evidenceHash,
+        uint64 deliveredAt,
+        uint64 validUntil
+    ) private view returns (bytes32) {
+        bytes32 structHash = keccak256(
+            abi.encode(DELIVERY_ATTESTATION_TYPEHASH, tradeId, milestoneId, evidenceHash, deliveredAt, validUntil)
+        );
+        return _hashTypedDataV4(structHash);
     }
 
     function _toUint64(uint256 timestamp) private pure returns (uint64) {
