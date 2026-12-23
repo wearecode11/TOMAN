@@ -436,6 +436,7 @@ async function configureSystem() {
 
   const redemptionRole = await reserves.REDEMPTION_CONTROLLER_ROLE();
   await ensureRole(reserves, redemptionRole, a.RedemptionController, "RedemptionController role on ReserveRegistry");
+  await ensureRole(token, await token.FROZEN_REFUND_ROLE(), a.RedemptionController, "RedemptionController frozen-recipient refund role");
 
   const holderNow = await identities.holderAssembly();
   if (holderNow === ZERO) await sendContractTx(identities, "setHolderAssembly", [a.HolderAssembly], "Set HolderAssembly");
@@ -554,6 +555,7 @@ async function verifySystem() {
   if (!(await token.hasRole(pauserRole, a.TomanEmergencyCouncil))) throw new Error("EmergencyCouncil PAUSER role is missing.");
   if (!(await token.hasRole(unpauserRole, a.TomanEmergencyCouncil))) throw new Error("EmergencyCouncil UNPAUSER role is missing.");
   if (!(await token.hasRole(freezerRole, a.TomanEmergencyCouncil))) throw new Error("EmergencyCouncil account-freezer role is missing.");
+  if (!(await token.hasRole(await token.FROZEN_REFUND_ROLE(), a.RedemptionController))) throw new Error("RedemptionController frozen-refund role is missing.");
   if (!(await token.hasRole(pauserRole, a.TomanTimelock))) throw new Error("Timelock PAUSER recovery role is missing.");
   if (!(await token.hasRole(unpauserRole, a.TomanTimelock))) throw new Error("Timelock UNPAUSER recovery role is missing.");
   if (await token.hasRole(pauserRole, deployer) || await token.hasRole(unpauserRole, deployer)) {
