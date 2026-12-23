@@ -24,8 +24,8 @@ export interface ProviderResult {
 export interface ProviderAdapter { readonly providerId: string; fetch(input: OracleRequest): Promise<ProviderResult>; }
 export interface ClaimPolicy {
   enabled: boolean; consentRequired: boolean; maxLifetimeSeconds: number; quorum: number;
-  /** Exact signer addresses authorized for this claim in OracleRegistry. */
-  requiredSigners: readonly string[];
+  /** Signer addresses authorized for this claim; any configured subset may satisfy the quorum in OracleRegistry. */
+  authorizedSigners: readonly string[];
   /** Must be independently operated legal/data sources, not multiple keys of one provider. */
   requiredProviders: readonly string[];
 }
