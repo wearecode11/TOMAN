@@ -58,6 +58,7 @@ contract CoalitionManager {
         returns (bytes32 coalitionId)
     {
         _requireVerified(msg.sender);
+        _requireVerified(representative);
         if (nameHash == bytes32(0) || representative == address(0)) revert ZeroValue();
 
         coalitionId = keccak256(
@@ -101,6 +102,7 @@ contract CoalitionManager {
         Coalition storage coalition = _activeCoalition(coalitionId);
         if (msg.sender != coalition.founder) revert NotFounder();
         if (newRepresentative == address(0)) revert ZeroValue();
+        _requireVerified(newRepresentative);
 
         address oldRepresentative = coalition.representative;
         coalition.representative = newRepresentative;
