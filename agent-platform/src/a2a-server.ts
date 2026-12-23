@@ -3,7 +3,7 @@ import {
   type AgentCard, type Artifact, type Task, type TaskStatusUpdateEvent
 } from "@a2a-js/sdk";
 import {
-  AgentEvent, DefaultRequestHandler, InMemoryTaskStore,
+  AgentEvent, DefaultRequestHandler,
   type AgentExecutor, type ExecutionEventBus, type RequestContext, type User
 } from "@a2a-js/sdk/server";
 import { agentCardHandler, jsonRpcHandler, restHandler } from "@a2a-js/sdk/server/express";
@@ -11,6 +11,8 @@ import type { Express, Request } from "express";
 import type { TokenAuthenticator } from "./auth.ts";
 import type { AgentOrchestrator } from "./orchestrator.ts";
 import type { Principal } from "./types.ts";
+import type { AgentStore } from "./store.ts";
+import { AgentStoreA2ATaskStore } from "./a2a-task-store.ts";
 
 class AuthenticatedA2AUser implements User {
   readonly principal: Principal;
@@ -103,7 +105,8 @@ export function mountA2A(
   app: Express,
   orchestrator: AgentOrchestrator,
   authenticator: TokenAuthenticator,
-  publicBaseUrl: string
+  publicBaseUrl: string,
+  store: AgentStore
 ): void {
   const agentCard: AgentCard = {
     name: "TOMAN Agent",
@@ -156,7 +159,7 @@ export function mountA2A(
     signatures: []
   };
 
-  const taskStore = new InMemoryTaskStore();
+  const taskStore = new AgentStoreA2ATaskStore(store);
   const executor = new TomanA2AExecutor(orchestrator);
   const requestHandler = new DefaultRequestHandler(agentCard, taskStore, executor);
   const userBuilder = async (request: Request): Promise<User> => {
