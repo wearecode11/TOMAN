@@ -54,7 +54,7 @@ test("external action requests create a pending approval and never execute the r
   assert.equal(result.risk, "external");
   assert.equal(result.approval?.status, "pending");
   assert.equal(result.approval?.toolName, "carrier_booking");
-  const saved = await store.get("tenant-tools", "user-7", "approval", result.approval!.id);
+  const saved = await store.get<{ status: string }>("tenant-tools", "user-7", "approval", result.approval!.id);
   assert.equal(saved?.status, "pending");
   assert.equal((result.result as { status: string }).status, "approval_required");
 });
