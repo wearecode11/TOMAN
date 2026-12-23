@@ -625,8 +625,8 @@ async function verifySystem() {
   const r = state.roles || readRoles();
   const required = [
     "TomanToken", "TomanEmergencyCouncil", "ReserveRegistry", "IssuanceController", "RedemptionController",
-    "TomanTimelock", "IdentityRegistry", "HolderAssembly", "CoalitionManager", "DualChamberGovernor",
-    "TomanMarketRegistry", "TomanGovernedLiquidityVault"
+    "TomanTimelock", "OracleRegistry", "TomanPriceOracle", "IdentityRegistry", "HolderAssembly",
+    "CoalitionManager", "DualChamberGovernor", "TomanMarketRegistry", "TomanGovernedLiquidityVault"
   ];
   for (const name of required) {
     if (!a[name]) throw new Error("Missing " + name + " address.");
