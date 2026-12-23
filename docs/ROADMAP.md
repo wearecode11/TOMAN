@@ -1,21 +1,20 @@
 # TOMAN implementation roadmap
 
-This roadmap is the delivery order for the proposed TOMAN system. A phase is complete only when code, tests, documentation, and review evidence exist.
+This roadmap follows the approved 11-stage delivery order. A phase is complete only when code, tests, documentation, and review evidence exist.
 
 | Phase | Scope | Exit criteria |
 | --- | --- | --- |
-| 1 | Core reserve-backed token, issuance, redemption, dual-chamber governance | Existing core tests pass; trust boundaries and deployment wiring reviewed |
-| 2 | Emergency council, narrowly scoped pause/freeze, appeals | Role separation, delay/limits, recovery and appeal tests |
-| 3 | Oracle network foundation | Versioned claim schemas, adapter SDK, consent policy, mock providers, signature verification |
-| 4 | Identity and government-provider adapters | Official access path confirmed; consent, privacy, expiry, revocation, and source validation tested |
-| 5 | Banking and credit adapters | Explicit scoped consent, authorized provider access, encrypted evidence, no public raw data |
-| 6 | Business, tax, license, and sector credentials | Provider-specific authorization and adapter conformance tests |
-| 7 | TradeFactory and isolated TOMAN escrow | Per-trade accounting invariants, safe funding/release/refund, no admin withdrawal |
-| 8 | Multi-party agreements and milestones | EIP-712/versioned agreement approvals, nonce/replay protection, milestone invariants |
-| 9 | Delivery, disputes, and adjudication | Multi-source evidence, dispute isolation, explicit resolution policy |
-| 10 | Merchant APIs and dashboards | Authenticated API, audit trail, consent UI, merchant and holder views |
-| 11 | Cross-chain messaging | Canonical supply model, audited bridge, replay protection, rate limits, pause/recovery tests |
-| 12 | Independent audit, legal review, testnet and controlled launch | All critical findings resolved; operational and legal gates documented |
+| 1 | Canonical denomination, economic specification, price conversion primitives, reserve/liquidity/escrow accounting rules | One authoritative unit definition; fixed-point math tests; no conflicting denomination references |
+| 2 | Price Oracle and valuation infrastructure | Verified provider adapter, stale/outlier/circuit-breaker tests, independent sources for derivatives |
+| 3 | Multi-asset reserve ledger and issuance | Separate IRR/USDT/DAI/DOTO balances, verified valuation, haircuts, caps, freshness and solvency invariants |
+| 4 | Redemption and actual settlement | Request-bound payout attestations, threshold signers, timeout/refund and replay/race tests |
+| 5 | Emergency security and dual-chamber governance completion | 3-of-5 emergency council, narrow pause/freeze powers, appeal/recovery and privilege-boundary tests |
+| 6 | Spot markets and liquidity | Verified DotOne contracts, TOMAN/USDT then TOMAN/DAI and TOMAN/W-DOTO, governed LP custody and fork tests |
+| 7 | Public trade escrow | TradeFactory/TradeEscrow, milestones, 24-hour delay, disputes, arbitration and refund invariants |
+| 8 | Public API and SDK | Authenticated developer API, scoped keys, webhooks, audit events and integration tests |
+| 9 | Cross-chain bridge | Canonical supply controls, audited messaging, replay protection, rate limits and recovery tests |
+| 10 | TOMAN-only leveraged trading | TOMAN-only collateral and markets, isolated margin, funding, robust oracle, liquidation and insurance tests |
+| 11 | Final validation and controlled launch | Fork/fuzz/invariant tests, independent audit, legal review, deployment preflight and operational runbooks |
 
 ## Fixed architectural decisions
 
