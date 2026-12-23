@@ -36,7 +36,7 @@ This roadmap follows the approved 11-stage delivery order. A phase is complete o
 
 **Phase 1:** canonical denomination and fixed-point calculation primitives are implemented. The latest full GitHub Actions validation for the Phase 1 baseline passed 65/65 Foundry tests and the MetaMask deployment UI build.
 
-**Phase 2:** the source-aware EIP-712 price aggregation contract is implemented. Its latest CI run passed the Solidity build and all price-oracle tests; provider integration remains incomplete. Bit3's official machine-readable market-data API specification has not been verified, so no live Bit3 adapter or feed is claimed.
+**Phase 2:** the source-aware EIP-712 price aggregation contract and provider-neutral TypeScript collection/signing core are implemented. Their Foundry tests, gateway tests, and TypeScript type-check pass. The Bit3 public market-data adapter is not implemented because an official machine-readable API specification, endpoint schema, units, timestamps, and rate limits have not yet been verified. No live price feed is connected.
 
 The repository also contains a separate claims/identity oracle subsystem: Solidity OracleRegistry, ConsentRegistry, AttestationVerifier, and a provider-neutral TypeScript gateway under `oracle-gateway/`. It includes EIP-712 hashing, scope/evidence hashing, signer selection, and verifier-backed nonce checks. This subsystem is not a market-price oracle. Durable nonce reservations, consent/policy/idempotency/audit services, KMS/HSM signing, authenticated transport, encrypted evidence backend, local-chain end-to-end tests, and authorized provider adapters remain outstanding.
 
