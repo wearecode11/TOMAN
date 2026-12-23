@@ -36,18 +36,39 @@ contract DeployToman is Script {
         address unpauser = vm.envAddress("UNPAUSER");
         address reserveAttestor = vm.envAddress("RESERVE_ATTESTOR");
         address issuer = vm.envAddress("ISSUER_OPERATOR");
-        address redemptionOperator = vm.envAddress("REDEMPTION_OPERATOR");
+        // REDEMPTION_OPERATOR is retained as the first settlement signer for compatibility.
+        address redemptionSigner1 = vm.envAddress("REDEMPTION_OPERATOR");
+        address redemptionSigner2 = vm.envAddress("REDEMPTION_SIGNER_2");
+        address redemptionSigner3 = vm.envAddress("REDEMPTION_SIGNER_3");
+        address redemptionSigner4 = vm.envAddress("REDEMPTION_SIGNER_4");
+        address redemptionSigner5 = vm.envAddress("REDEMPTION_SIGNER_5");
         address identityAttestor = vm.envAddress("IDENTITY_ATTESTOR");
 
-        // Separate critical roles so one compromised operator cannot attest and issue against its own report.
-        require(pauser != unpauser, "PAUSE_ROLES_MUST_BE_SEPARATE");
-        require(pauser != deployer && unpauser != deployer, "PAUSE_KEYS_MUST_BE_SEPARATE");
-        require(reserveAttestor != issuer, "RESERVE_ATTESTOR_MUST_BE_INDEPENDENT");
-        require(reserveAttestor != redemptionOperator, "RESERVE_AND_REDEMPTION_MUST_BE_SEPARATE");
-        require(identityAttestor != deployer, "IDENTITY_ATTESTOR_MUST_BE_SEPARATE");
-        require(identityAttestor != reserveAttestor, "IDENTITY_AND_RESERVE_ATTESTORS_MUST_BE_SEPARATE");
-        require(identityAttestor != issuer, "IDENTITY_ATTESTOR_MUST_BE_SEPARATE_FROM_ISSUER");
-        require(identityAttestor != redemptionOperator, "IDENTITY_ATTESTOR_MUST_BE_SEPARATE_FROM_REDEMPTION");
+        address[] memory controlledAddresses = new address[](10);
+        controlledAddresses[0] = pauser;
+        controlledAddresses[1] = unpauser;
+        controlledAddresses[2] = reserveAttestor;
+        controlledAddresses[3] = issuer;
+        controlledAddresses[4] = redemptionSigner1;
+        controlledAddresses[5] = identityAttestor;
+        controlledAddresses[6] = redemptionSigner2;
+        controlledAddresses[7] = redemptionSigner3;
+        controlledAddresses[8] = redemptionSigner4;
+        controlledAddresses[9] = redemptionSigner5;
+
+        for (uint256 i; i < controlledAddresses.length; ++i) {
+            require(controlledAddresses[i] != address(0), "ROLE_ADDRESS_ZERO");
+            require(controlledAddresses[i] != deployer, "ROLE_MUST_DIFFER_FROM_DEPLOYER");
+            for (uint256 j = i + 1; j < controlledAddresses.length; ++j) {
+                require(controlledAddresses[i] != controlledAddresses[j], "ROLE_ADDRESSES_MUST_BE_UNIQUE");
+            }
+        }
+        address[] memory settlementSigners = new address[](5);
+        settlementSigners[0] = redemptionSigner1;
+        settlementSigners[1] = redemptionSigner2;
+        settlementSigners[2] = redemptionSigner3;
+        settlementSigners[3] = redemptionSigner4;
+        settlementSigners[4] = redemptionSigner5;
 
         vm.startBroadcast(privateKey);
 
@@ -56,7 +77,7 @@ contract DeployToman is Script {
         IssuanceController issuance =
             new IssuanceController(deployer, address(token), address(reserves), issuer);
         RedemptionController redemption =
-            new RedemptionController(deployer, address(token), address(reserves), redemptionOperator);
+            new RedemptionController(deployer, address(token), address(reserves), settlementSigners, 3);
 
         token.setIssuanceController(address(issuance));
         reserves.grantRole(reserves.REDEMPTION_CONTROLLER_ROLE(), address(redemption));
