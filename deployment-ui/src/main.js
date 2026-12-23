@@ -115,6 +115,7 @@ async function ensureWallet() {
     state.roles = enteredRoles;
   }
   persist();
+  await reconcilePendingTransactions();
 }
 
 async function connectWallet() {
@@ -192,21 +193,86 @@ async function preflight() {
   return { roles: state.roles, balance };
 }
 
-async function waitTx(tx, label, onConfirmed) {
+async function waitTx(tx, label, onConfirmed, metadata = {}) {
   log(label + " — submitted: " + tx.hash);
-  const receipt = await tx.wait(2);
-  if (!receipt || receipt.status !== 1) throw new Error(label + " failed or was reverted. Tx: " + tx.hash);
-  state.transactions = state.transactions || [];
-  state.transactions.push({
-    label,
+  state.pendingTransactions = state.pendingTransactions || [];
+  state.pendingTransactions.push({
     hash: tx.hash,
-    blockNumber: Number(receipt.blockNumber),
-    gasUsed: receipt.gasUsed.toString()
+    label,
+    contractName: metadata.contractName || null
   });
+  persist();
+
+  const receipt = await tx.wait(2);
+  if (!receipt || receipt.status !== 1) {
+    state.pendingTransactions = state.pendingTransactions.filter((item) => item.hash !== tx.hash);
+    persist();
+    throw new Error(label + " failed or was reverted. Tx: " + tx.hash);
+  }
+
   if (onConfirmed) await onConfirmed(receipt);
+  state.transactions = state.transactions || [];
+  if (!state.transactions.some((item) => item.hash === tx.hash)) {
+    state.transactions.push({
+      label,
+      hash: tx.hash,
+      blockNumber: Number(receipt.blockNumber),
+      gasUsed: receipt.gasUsed.toString()
+    });
+  }
+  state.pendingTransactions = state.pendingTransactions.filter((item) => item.hash !== tx.hash);
   persist();
   log(label + " — confirmed in block " + receipt.blockNumber + ".");
   return receipt;
+}
+
+async function reconcilePendingTransactions() {
+  const pending = Array.isArray(state.pendingTransactions) ? [...state.pendingTransactions] : [];
+  for (const item of pending) {
+    const receipt = await provider.getTransactionReceipt(item.hash);
+    if (!receipt) {
+      const transaction = await provider.getTransaction(item.hash);
+      if (transaction) {
+        throw new Error("Transaction " + item.hash + " is still pending. Wait for it to be mined; do not retry or redeploy yet.");
+      }
+      throw new Error("RPC cannot find saved transaction " + item.hash + ". Check this hash in DotScan before doing anything else.");
+    }
+
+    const latestBlock = await provider.getBlockNumber();
+    const confirmations = latestBlock - Number(receipt.blockNumber) + 1;
+    if (confirmations < 2) {
+      throw new Error("Saved transaction " + item.hash + " has " + confirmations + "/2 confirmations. Wait before resuming.");
+    }
+
+    if (receipt.status !== 1) {
+      state.pendingTransactions = state.pendingTransactions.filter((entry) => entry.hash !== item.hash);
+      persist();
+      log("Previously pending transaction reverted: " + item.hash + ". Inspect it, then retry the incomplete step.");
+      continue;
+    }
+
+    if (item.contractName) {
+      if (!receipt.contractAddress) throw new Error("Confirmed deployment receipt has no contract address: " + item.hash);
+      const address = getAddress(receipt.contractAddress);
+      const code = await provider.getCode(address);
+      if (!code || code === "0x") throw new Error("Confirmed deployment has no runtime code at " + address + ".");
+      state.addresses = state.addresses || {};
+      state.addresses[item.contractName] = address;
+    }
+
+    state.transactions = state.transactions || [];
+    if (!state.transactions.some((entry) => entry.hash === item.hash)) {
+      state.transactions.push({
+        label: item.label,
+        hash: item.hash,
+        blockNumber: Number(receipt.blockNumber),
+        gasUsed: receipt.gasUsed.toString()
+      });
+    }
+    state.pendingTransactions = state.pendingTransactions.filter((entry) => entry.hash !== item.hash);
+    persist();
+    log("Recovered confirmed transaction " + item.hash + (item.contractName ? "; " + item.contractName + " at " + receipt.contractAddress : "") + ".");
+  }
 }
 
 async function estimateDeploymentCost(factory, name, args) {
@@ -255,7 +321,7 @@ async function deployOne(name, args) {
     const code = await provider.getCode(deployedAddress);
     if (!code || code === "0x") throw new Error(name + " deployment returned no runtime bytecode at " + deployedAddress);
     state.addresses[name] = deployedAddress;
-  });
+  }, { contractName: name });
   log(name + " deployed at " + state.addresses[name] + " — " + EXPLORER_URL + "/address/" + state.addresses[name]);
   return state.addresses[name];
 }
