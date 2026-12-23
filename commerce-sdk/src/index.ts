@@ -62,6 +62,12 @@ const disputeRegistrationTypes = {
     {name:"deadline",type:"uint64"},{name:"nonce",type:"uint256"}
   ]
 } as const;
+const arbitrationCaseAccessTypes = {
+  ArbitrationCaseAccess: [
+    {name:"caseIdHash",type:"bytes32"},{name:"reader",type:"address"},
+    {name:"deadline",type:"uint64"},{name:"nonce",type:"uint256"}
+  ]
+} as const;
 const arbitrationDecisionTypes = {
   ArbitrationDecision: [
     {name:"tradeId",type:"uint256"},{name:"sellerAward",type:"uint128"},
@@ -111,6 +117,18 @@ export interface EvidenceUploadResult {
 }
 export interface DisputeCaseResult { caseId: string; tradeId: string; evidenceHash: Hex; }
 export interface DecisionResult { caseId: string; calldata: Hex; transactionHash: Hex; }
+export interface ArbitrationDocket {
+  case: {
+    caseId: string; tradeId: string; escrow: Address; openedBy: Address;
+    evidenceHash: Hex; evidenceIds: readonly string[]; evidenceIdsHash: Hex;
+    createdAt: number;
+  };
+  decision: null | {
+    caseId: string; tradeId: string; arbitrator: Address; sellerAward: string;
+    buyerRefund: string; decisionHash: Hex; deadline: string; nonce: string; signature: Hex;
+    createdAt: number;
+  };
+}
 
 function address(value: string): Address {
   if (!isAddress(value)) throw new Error("Invalid EVM address");
@@ -323,6 +341,28 @@ export class TomanCommerceSdk {
     const result=await response.json() as {caseId:string}|{error:string};
     if(!response.ok) throw new Error(responseError(result));
     return {transactionHash:tx,caseId:(result as {caseId:string}).caseId};
+  }
+
+  async readArbitrationCase(input:{caseId:string;escrow:Address;deadline:bigint;nonce:bigint}):Promise<ArbitrationDocket>{
+    await this.assertChain();
+    const account=this.account(), target=address(input.escrow);
+    const caseIdHash=keccak256(toHex(input.caseId));
+    const signature=await this.config.walletClient.signTypedData({
+      account,
+      domain:{name:"TOMAN Arbitration Docket",version:"1",chainId:this.config.chainId,verifyingContract:target},
+      types:arbitrationCaseAccessTypes,
+      primaryType:"ArbitrationCaseAccess",
+      message:{caseIdHash,reader:account.address,deadline:input.deadline,nonce:input.nonce}
+    });
+    const response=await fetch(this.api("/v1/arbitration/cases/"+input.caseId+"/read"),{
+      method:"POST",headers:{"content-type":"application/json"},
+      body:JSON.stringify({
+        reader:account.address,deadline:input.deadline.toString(),nonce:input.nonce.toString(),signature
+      })
+    });
+    const result=await response.json() as ArbitrationDocket|{error:string};
+    if(!response.ok) throw new Error(responseError(result));
+    return result as ArbitrationDocket;
   }
 
   async submitArbitrationDecision(input:{caseId:string;tradeId:bigint;escrow:Address;sellerAward:bigint;buyerRefund:bigint;decisionHash:Hex;deadline:bigint;nonce:bigint}):Promise<DecisionResult>{
