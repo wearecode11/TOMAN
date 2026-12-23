@@ -114,9 +114,16 @@ contract RedemptionSettlementTest is Test {
         uint256 requestId,
         bytes32 payoutReferenceHash
     ) internal {
+        _completeAt(requestId, payoutReferenceHash, uint64(block.timestamp));
+    }
+
+    function _completeAt(
+        uint256 requestId,
+        bytes32 payoutReferenceHash,
+        uint64 payoutCompletedAt
+    ) internal {
         uint64 nonce = redemption.nextAttestationNonce(requestId);
         uint64 validUntil = uint64(block.timestamp + 1 hours);
-        uint64 payoutCompletedAt = uint64(block.timestamp);
         bytes32 digest = redemption.payoutAttestationDigest(
             requestId,
             payoutReferenceHash,
@@ -227,6 +234,62 @@ contract RedemptionSettlementTest is Test {
 
         vm.expectRevert(
             abi.encodeWithSelector(RedemptionController.RequestNotProcessing.selector, requestId)
+        );
+        redemption.completeRedemption(
+            requestId,
+            payoutHash,
+            payoutCompletedAt,
+            validUntil,
+            nonce,
+            signatures
+        );
+    }
+
+    function testPayoutProofMayBeSubmittedAfterExpiryWhenPaymentHappenedBeforeDeadline() public {
+        uint256 requestId = _request10Toman();
+        _startProcessing(requestId);
+
+        (,,,,,,,, uint64 expiresAt,) = redemption.requests(requestId);
+        uint64 paymentTime = expiresAt - 30;
+        vm.warp(uint256(expiresAt) + 60);
+
+        _completeAt(
+            requestId,
+            keccak256("payout-made-before-expiry"),
+            paymentTime
+        );
+
+        assertEq(token.totalSupply(), 90 ether);
+        assertEq(reserves.reservedRedemptionQuantity(IRR_ID), 0);
+        (,,,,,,,,, RedemptionController.Status status) = redemption.requests(requestId);
+        assertEq(uint256(status), uint256(RedemptionController.Status.Completed));
+    }
+
+    function testPayoutTimestampAfterRequestExpiryIsRejected() public {
+        uint256 requestId = _request10Toman();
+        _startProcessing(requestId);
+
+        (,,,,,,,, uint64 expiresAt,) = redemption.requests(requestId);
+        vm.warp(uint256(expiresAt) + 1);
+
+        uint64 payoutCompletedAt = uint64(block.timestamp);
+        uint64 validUntil = uint64(block.timestamp + 1 hours);
+        uint64 nonce = redemption.nextAttestationNonce(requestId);
+        bytes32 payoutHash = keccak256("payout-after-expiry");
+        bytes32 digest = redemption.payoutAttestationDigest(
+            requestId,
+            payoutHash,
+            payoutCompletedAt,
+            validUntil,
+            nonce
+        );
+        bytes[] memory signatures = _signatures(digest, signerKeys[0], signerKeys[1]);
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                RedemptionController.InvalidPayoutTimestamp.selector,
+                payoutCompletedAt
+            )
         );
         redemption.completeRedemption(
             requestId,
