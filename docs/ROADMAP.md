@@ -10,8 +10,8 @@ This roadmap follows the approved 11-stage delivery order. A phase is complete o
 | 4 | Redemption and actual settlement | Request-bound payout attestations, threshold signers, timeout/refund and replay/race tests |
 | 5 | Emergency security and dual-chamber governance completion | 3-of-5 emergency council, bounded pause/freeze powers, appeal/recovery and privilege-boundary tests (Foundry CI passed; independent security review and operational runbooks remain pending) |
 | 6 | Spot markets and liquidity | Live price-oracle integration, verified DotOne V3 Factory/Periphery linkage checks, Timelock-only LP-NFT custody, quote-token code-hash gates, permissionless swap interface and liquidity tests (162 Foundry tests + 14 deployment artifacts passed CI; token mappings/pools/liquidity not live) |
-| 7 | Public trade escrow | Contracts, delivery-attestor signature path, encrypted evidence API, signed/readable arbitration docket, MetaMask commerce UI and viem SDK implemented; 180 Foundry tests + API tests/typecheck + UI build + SDK typecheck pass CI. External carrier/inspector and arbitration-provider contracts, production storage/KMS, independent audit, legal opinion and mainnet funding remain launch gates. |
-| 8 | Public API and SDK | Authenticated developer API, scoped keys, webhooks, audit events and integration tests |
+| 7 | Public trade escrow | Contracts, delivery-attestor signature path, encrypted evidence API, signed/readable arbitration docket, MetaMask commerce UI and viem SDK implemented; provider-neutral logistics/driver/tracking/waybill and arbitration-panel extension architecture documented; 180 Foundry tests + API tests/typecheck + UI build + SDK typecheck pass CI. Live provider contracts/connectors, the new dynamic TOMAN-panel contract version, production storage/KMS, independent audit, legal opinion and mainnet funding remain production gates. |
+| 8 | Public API and SDK | Authenticated developer API, scoped keys, webhooks, audit events and integration tests; provider-neutral logistics schemas/adapters, driver/vehicle and shipment interfaces, tracking-event/waybill references, and arbitration-roster/appointment APIs. Live provider adapters only after official access and contracts. |
 | 9 | Cross-chain bridge | Canonical supply controls, audited messaging, replay protection, rate limits and recovery tests |
 | 10 | TOMAN-only leveraged trading | TOMAN-only collateral and markets, isolated margin, funding, robust oracle, liquidation and insurance tests |
 | 11 | Final validation and controlled launch | Fork/fuzz/invariant tests, independent audit, legal review, deployment preflight and operational runbooks |
@@ -30,6 +30,14 @@ This roadmap follows the approved 11-stage delivery order. A phase is complete o
 - TradeFactory creates isolated escrow instances; administrators cannot arbitrarily withdraw or redirect trade funds.
 - Cross-chain issuance remains disabled until a real bridge and canonical supply controls are audited.
 - No deployment with real funds until legal permissions, reserve custody, redemption operations, security audit, and network configuration are verified.
+
+## Stage 7 approved extension architecture
+
+The Stage 7 product baseline now includes a provider-neutral logistics and arbitration architecture in [LOGISTICS_AND_ARBITRATION_ARCHITECTURE.md](LOGISTICS_AND_ARBITRATION_ARCHITECTURE.md). This explicitly makes DotOne Logistics the first road-freight partner candidate, while keeping SnappBox, Postex, direct Iran Post and Tipax as separately replaceable providers. It also reserves a first-party driver PWA, load advertisements, vehicle/driver credential checks, live tracking with privacy controls, and a strict distinction between an official carrier-issued waybill and a TOMAN operational trip record.
+
+For arbitration, the target contract supports a mutually selected individual/institution or a TOMAN default panel expressly accepted by both signatories. The TOMAN panel consists of verified human professionals and assigns a specific arbitrator under published selection, conflict, recusal and replacement rules. The current Stage 7 contract still binds one arbitrator address at trade creation and cannot dynamically appoint a panel member after a dispute; that requires a reviewed new Factory/Escrow version before production use.
+
+This architecture decision is sufficient to begin Stage 8's provider-neutral API/SDK design. It does **not** close production gates: no named transport provider or arbitration professional has signed a TOMAN agreement, no carrier connector is live, and the legal issuance of waybills, tracking/privacy compliance, independent audit and jurisdictional legal opinion remain outstanding. Stage 8 must not present candidates or mock adapters as connected partners.
 
 ## Current implementation snapshot
 
