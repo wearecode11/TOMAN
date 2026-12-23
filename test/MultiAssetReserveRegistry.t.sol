@@ -9,6 +9,11 @@ contract MockTomanSupply {
     function setSupply(uint256 value) external { totalSupply = value; }
 }
 
+contract MockReserveToken {
+    uint8 public immutable decimals;
+    constructor(uint8 decimals_) { decimals = decimals_; }
+}
+
 contract MockReservePriceOracle {
     struct Price { uint256 value; uint64 observedAt; bool exists; }
     mapping(bytes32 => Price) private _prices;
@@ -36,12 +41,18 @@ contract MultiAssetReserveRegistryTest is Test {
     bytes32 internal constant USDT_PER_DOTO_ID = keccak256("USDT_PER_DOTO");
     MockTomanSupply internal token;
     MockReservePriceOracle internal oracle;
+    MockReserveToken internal usdtToken;
+    MockReserveToken internal daiToken;
+    MockReserveToken internal alternateUsdtToken;
     ReserveRegistry internal reserves;
 
     function setUp() public {
         vm.warp(1_700_000_000);
         token = new MockTomanSupply();
         oracle = new MockReservePriceOracle();
+        usdtToken = new MockReserveToken(6);
+        daiToken = new MockReserveToken(18);
+        alternateUsdtToken = new MockReserveToken(6);
         reserves = new ReserveRegistry(address(this), address(token), address(this));
         reserves.setPriceOracle(address(oracle));
         reserves.setAggregateReserveCap(100_000_000 ether);
@@ -97,7 +108,7 @@ contract MultiAssetReserveRegistryTest is Test {
             USDT_ID,
             _config(
                 ReserveRegistry.AssetKind.ERC20,
-                address(0x1001),
+                address(usdtToken),
                 6,
                 haircutBps,
                 concentrationBps,
@@ -126,7 +137,7 @@ contract MultiAssetReserveRegistryTest is Test {
             DAI_ID,
             _config(
                 ReserveRegistry.AssetKind.ERC20,
-                address(0x2002),
+                address(daiToken),
                 18,
                 200,
                 10_000,
@@ -223,7 +234,7 @@ contract MultiAssetReserveRegistryTest is Test {
             USDT_ID,
             _config(
                 ReserveRegistry.AssetKind.ERC20,
-                address(0x1001),
+                address(usdtToken),
                 6,
                 0,
                 10_000,
@@ -252,6 +263,52 @@ contract MultiAssetReserveRegistryTest is Test {
         reserves.recordAssetDecrease(keccak256("irr-reduction"), IRR_ID, 110, keccak256("reduction-evidence"));
     }
 
+    function testERC20AssetRejectsConfiguredDecimalsThatDifferFromTokenMetadata() public {
+        ReserveRegistry.AssetConfig memory wrongDecimals = _config(
+            ReserveRegistry.AssetKind.ERC20,
+            address(usdtToken),
+            18,
+            0,
+            10_000,
+            300,
+            1_000_000_000e6,
+            type(uint256).max,
+            IRR_PER_USDT_ID
+        );
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                ReserveRegistry.InvalidAssetMetadata.selector,
+                address(usdtToken),
+                uint8(18)
+            )
+        );
+        reserves.configureAsset(USDT_ID, wrongDecimals);
+    }
+
+    function testERC20AssetRejectsAddressWithoutContractCode() public {
+        ReserveRegistry.AssetConfig memory missingMetadata = _config(
+            ReserveRegistry.AssetKind.ERC20,
+            address(0x9999),
+            6,
+            0,
+            10_000,
+            300,
+            1_000_000_000e6,
+            type(uint256).max,
+            IRR_PER_USDT_ID
+        );
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                ReserveRegistry.InvalidAssetMetadata.selector,
+                address(0x9999),
+                uint8(6)
+            )
+        );
+        reserves.configureAsset(USDT_ID, missingMetadata);
+    }
+
     function testAssetIdentityCannotBeChangedWhileQuantityIsRecorded() public {
         _configureUsdt(10_000, 0, type(uint256).max);
         reserves.recordAssetIncrease(keccak256("usdt-identity"), USDT_ID, 1e6, keccak256("evidence"));
@@ -263,7 +320,7 @@ contract MultiAssetReserveRegistryTest is Test {
             USDT_ID,
             _config(
                 ReserveRegistry.AssetKind.ERC20,
-                address(0x9999),
+                address(alternateUsdtToken),
                 6,
                 0,
                 10_000,
