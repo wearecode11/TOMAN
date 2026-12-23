@@ -34,7 +34,7 @@ export interface EvidenceCipher {
   encrypt(plaintext: Uint8Array, context: { requestId: string; subjectCommitment: Hex; providerId: string }): Promise<Uint8Array>;
 }
 export interface EncryptedEvidenceStore {
-  put(input: { requestId: string; providerId: string; ciphertext: Uint8Array; sha256: Hex; expiresAt: number }): Promise<void>;
+  put(input: { requestId: string; providerId: string; ciphertext: Uint8Array; ciphertextHash: Hex; expiresAt: number }): Promise<void>;
 }
 
 /** Exact field set and integer widths of AttestationVerifier.sol's EIP-712 Attestation struct. */
