@@ -98,6 +98,8 @@ The selected payout asset must be available and legally/operationally payable. B
 
 ## 7. Oracle requirements
 
+The source-aware signed price aggregation core is documented in [PRICE_ORACLE.md](PRICE_ORACLE.md). It is separate from the claims/identity attestation subsystem.
+
 Spot valuation may begin with the user-selected BitBank/Bit3 source only after its official API, symbols, units, availability, and access terms are verified. The adapter must reject stale or malformed data, enforce bounds, record timestamps and source identity, and halt issuance on uncertainty. A single source is not sufficient for leveraged-trading liquidations; that module requires independent corroborating sources and fail-closed behavior.
 
 ## 8. Security, privacy, and governance
