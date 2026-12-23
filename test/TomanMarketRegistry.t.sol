@@ -324,7 +324,13 @@ contract TomanMarketRegistryTest is Test {
 
     function testQuoteAssetCannotBeConfiguredWithWrongCodeHash() public {
         MockMarketERC20 other = new MockMarketERC20("other", "OTHER", 18);
-        vm.expectRevert(TomanMarketRegistry.InvalidRuntimeCodeHash.selector);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                TomanMarketRegistry.InvalidRuntimeCodeHash.selector,
+                bytes32(uint256(1)),
+                address(other).codehash
+            )
+        );
         registry.configureQuoteAsset(
             TomanMarketRegistry.QuoteAssetKind.DAI,
             address(other),
@@ -425,7 +431,14 @@ contract TomanMarketRegistryTest is Test {
         MockMarketERC20(token0).mint(address(vault), 10_000);
         MockMarketERC20(token1).mint(address(vault), 10_000);
 
-        vm.expectRevert(TomanGovernedLiquidityVault.PoolPriceOutsideGovernedRange.selector);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                TomanGovernedLiquidityVault.PoolPriceOutsideGovernedRange.selector,
+                uint160(2 << 96),
+                uint160(1 << 96),
+                500
+            )
+        );
         vault.createPosition(
             address(usdt),
             500,
@@ -445,7 +458,14 @@ contract TomanMarketRegistryTest is Test {
         MockMarketERC20(token0).mint(address(vault), 10_000);
         MockMarketERC20(token1).mint(address(vault), 10_000);
 
-        vm.expectRevert(TomanGovernedLiquidityVault.InvalidTickRange.selector);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                TomanGovernedLiquidityVault.InvalidTickRange.selector,
+                -101,
+                100,
+                10
+            )
+        );
         vault.createPosition(
             address(usdt),
             500,
