@@ -30,10 +30,11 @@ Implement and independently review concrete implementations for:
 3. `ProviderAdapter`: one adapter per officially authorized provider; no scraping or access-control bypass.
 4. `EvidenceCipher`: envelope encryption using KMS/HSM-managed keys and authenticated encryption (for example AES-256-GCM); never store plaintext evidence.
 5. `EncryptedEvidenceStore`: private object storage, strict IAM, retention/deletion policy, and auditable retrieval.
-6. `NonceSource`: durable, concurrency-safe nonce allocation that checks `usedNonce(keccak256(abi.encode(subjectCommitment, claimType)), nonce)` on the target verifier.
-7. `AttestationEncoder`: configured with the exact chain ID and verifier address; its EIP-712 struct and domain match `AttestationVerifier.digest`. Scope hashes use `keccak256(abi.encode(string[]))`; encrypted evidence bytes and canonical claim JSON use Keccak-256.
-8. `OracleSigner`: KMS/HSM-backed signing with rotation, revocation, and signer/claim authorization.
-9. `RateLimiter`, `IdempotencyStore`, and `AuditSink`: durable shared infrastructure (e.g. Redis/Postgres/WORM audit storage), not process-local memory.
+6. `NonceReservationStore`: a durable, atomic reservation store (e.g. Redis with Lua or a serializable Postgres transaction). The included on-chain nonce source checks the verifier mapping before reservation; do not use an in-memory counter in production.
+7. `NonceSource`: durable, concurrency-safe nonce allocation that checks `usedNonce(keccak256(abi.encode(subjectCommitment, claimType)), nonce)` on the target verifier.
+8. `AttestationEncoder`: configured with the exact chain ID and verifier address; its EIP-712 struct and domain match `AttestationVerifier.digest`. Scope hashes use `keccak256(abi.encode(string[]))`; encrypted evidence bytes and canonical claim JSON use Keccak-256.
+9. `OracleSigner`: KMS/HSM-backed signing with rotation, revocation, and signer/claim authorization.
+10. `RateLimiter`, `IdempotencyStore`, and `AuditSink`: durable shared infrastructure (e.g. Redis/Postgres/WORM audit storage), not process-local memory.
 
 ## Important integration boundary
 
