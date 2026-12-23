@@ -107,7 +107,19 @@ DAI is not enabled just because DotOne or a bridge lists DAI as a supported asse
 
 DOTO is the native gas asset, while V3 pools require ERC-20 tokens. The V3-side W-DOTO token is discovered directly from the official V3 `NonfungiblePositionManager.WETH9()` and `SwapRouter.WETH9()` getters. The TOMAN Registry requires both getters to return the same non-zero deployed ERC-20 address, stores it as `wrappedNativeToken`, and accepts only that exact address for the `WDOTO` quote-asset kind. The MetaMask preflight verifies runtime bytecode at the wrapper and records the address in the deployment manifest. A wrapped-DOTO address shown by DotOne Bridge on the BNB Smart Chain is a token on the destination chain; it must not be copied as a DotOne-side market token.
 
-## 5. Separate accounting ledgers
+## 5. Permissionless spot swaps
+
+Once an endorsed TOMAN pool has been created and funded, users trade through the official DotOneSwap V3 `SwapRouter`. The TOMAN repository now exposes the verified official router method layouts for:
+- `exactInputSingle` and `exactOutputSingle` for direct TOMAN/quote-asset trades;
+- `exactInput` and `exactOutput` for multi-hop V3 paths where an application intentionally uses a supported route.
+
+The trader approves the external Router for the chosen input token and supplies a deadline plus either `amountOutMinimum` (exact input) or `amountInMaximum` (exact output). The V3 Router transfers/sends the output according to the requested recipient and the pool's live price. These are ordinary permissionless market calls: no Emergency Council signature, RedemptionController approval, or per-trade governance vote is required.
+
+The TOMAN MarketRegistry and LP vault govern the **endorsed/managed TOMAN markets and project-controlled liquidity**, not every possible trade route on DotOne. DotOneSwap's Factory and Router are general-purpose public DEX contracts; third parties may independently create other pools containing TOMAN or route trades through pools outside the TOMAN allowlist. The TOMAN token itself is an ordinary transferable ERC-20 and does not attempt to block such external pools. The project UI/SDK should default to the Registry-approved TOMAN/USDT, TOMAN/DAI and TOMAN/W-DOTO routes, display the pool/fee/price/route clearly, and leave the trader in control of their slippage and recipient settings.
+
+The MarketRegistry's oracle guard is applied when this project creates a pool or increases a managed LP position. It does not impose an oracle peg or centrally censor normal swaps. Individual swaps use the DEX's execution price and the trader's explicit slippage/deadline limits. A market price can therefore move away from the oracle reference as a result of trading; this is a market risk, not an automatic reserve revaluation or issuance event.
+
+## 6. Separate accounting ledgers
 
 | Ledger | Contains | Can increase TOMAN issuance capacity? |
 | --- | --- | --- |
@@ -117,7 +129,7 @@ DOTO is the native gas asset, while V3 pools require ERC-20 tokens. The V3-side 
 
 LP positions, trading fees, pool balances and their market mark-to-market value are not reserve backing. Removing or collecting liquidity does not authorize token minting. Stage 7 public escrow remains a separate later implementation stage.
 
-## 6. Deployment integration
+## 7. Deployment integration
 
 The current development deployment flow adds four contracts to the earlier system, for fourteen TOMAN contracts total:
 - `OracleRegistry`, whose signer authorization and claim-specific quorum administration are transferred to Timelock;
@@ -129,7 +141,7 @@ The deployment preflight accepts the three candidate DotOne V3 addresses, requir
 
 The deployment app's v5 local-storage schema deliberately blocks if a previous v2/v3/v4 deployment record exists. Do not clear the old record to bypass the migration guard or deploy a second or incompatible TOMAN system accidentally.
 
-## 7. Remaining Stage 6 gates
+## 8. Remaining Stage 6 gates
 
 | Item | Status |
 | --- | --- |
