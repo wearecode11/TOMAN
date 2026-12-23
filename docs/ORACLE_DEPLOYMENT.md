@@ -16,9 +16,10 @@ This guide describes deployment wiring for the initial on-chain oracle primitive
 4. Grant `CONSENT_CONSUMER_ROLE` on ConsentRegistry to the AttestationVerifier address.
 5. Revoke `CONSENT_CONSUMER_ROLE` from the temporary consumer and any deployer EOA.
 6. Configure each claim type in OracleRegistry: authorized signer addresses, signer expiry, and quorum threshold.
-7. Set `consentRequiredForClaim[claimType]` through `setConsentRequired` for all bank, credit, and other consent-gated claim types. Treat this as a deny-by-default deployment policy; do not enable a sensitive claim until its consent rule is set and tested.
-8. Transfer admin and oracle-admin roles to reviewed multisig/timelock governance. Do not leave production roles on a single EOA.
-9. Verify deployment bytecode, constructor arguments, role holders, signer set, quorum values, and consent flags independently before enabling any consumer.
+7. Set a non-zero maximum lifetime for every enabled claim type using `setMaxAttestationLifetime`. The verifier rejects claim types without this policy and rejects attestations whose `expiresAt - issuedAt` exceeds the configured maximum. Use shorter limits for volatile bank and credit claims.
+8. Set `consentRequiredForClaim[claimType]` through `setConsentRequired` for all bank, credit, and other consent-gated claim types. Treat this as a deny-by-default deployment policy; do not enable a sensitive claim until its consent rule is set and tested.
+9. Transfer admin and oracle-admin roles to reviewed multisig/timelock governance. Do not leave production roles on a single EOA.
+10. Verify deployment bytecode, constructor arguments, role holders, signer set, quorum values, and consent flags independently before enabling any consumer.
 
 ## Signing and verification protocol
 
@@ -32,9 +33,9 @@ The caller must equal the `requester` argument. For consent-required claims, the
 - The EVM verifies that registered keys signed a claim; it cannot prove the source database's underlying facts are true.
 - Consent withdrawal blocks future verification, but already anchored attestations require expiry/revocation checks by every consumer.
 - Raw PII, bank statements, credit scores, API credentials, and source responses must never be passed in calldata or events.
-- Claim schemas, claim-specific maximum validity windows, key-compromise response, source independence, and legal retention rules still require formal policy and independent review.
+- Claim schemas, key-compromise response, source independence, and legal retention rules still require formal policy and independent review. Maximum attestation lifetime is enforced per claim type by the verifier.
 - A claim type must not be used by a consumer until its quorum, consent requirement, freshness policy, and dispute path have been explicitly configured and tested.
 
 ## Current implementation limitations
 
-The current verifier anchors a hash of the claim value and evidence digest, not raw claim values or evidence. It does not yet include a dedicated attestation revocation authority model, provider source metadata registry, threshold signing service, off-chain gateway, encrypted evidence store, or provider adapters. These remain required work before production.
+The verifier anchors a hash of the claim value and evidence digest, not raw claim values or evidence. It enforces a configured non-zero maximum lifetime per claim type and restricts revocation to the attestation admin or an actual signer of that specific attestation. Provider source metadata registry, threshold signing service, off-chain gateway, encrypted evidence store, and provider adapters remain required before production.
