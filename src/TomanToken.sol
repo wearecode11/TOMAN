@@ -22,6 +22,7 @@ contract TomanToken is
     bytes32 public constant PAUSER_ROLE = keccak256("PAUSER_ROLE");
     bytes32 public constant UNPAUSER_ROLE = keccak256("UNPAUSER_ROLE");
     bytes32 public constant ACCOUNT_FREEZER_ROLE = keccak256("ACCOUNT_FREEZER_ROLE");
+    bytes32 public constant FROZEN_REFUND_ROLE = keccak256("FROZEN_REFUND_ROLE");
 
     uint64 public constant MAX_EMERGENCY_FREEZE_DURATION = 72 hours;
     uint64 public constant MAX_GLOBAL_PAUSE_DURATION = 72 hours;
@@ -226,7 +227,12 @@ contract TomanToken is
     {
         _clearExpiredPause();
         if (from != address(0) && isAccountFrozen(from)) revert AccountFrozen(from);
-        if (to != address(0) && isAccountFrozen(to)) revert AccountFrozen(to);
+        // Only the redemption contract may return an already-escrowed refund to a frozen requester.
+        if (
+            to != address(0) &&
+            isAccountFrozen(to) &&
+            !hasRole(FROZEN_REFUND_ROLE, msg.sender)
+        ) revert AccountFrozen(to);
         super._update(from, to, value);
     }
 
