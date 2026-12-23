@@ -10,9 +10,16 @@ export interface AgentDefinition {
 export interface AgentCitation {
   sourceId: string;
   title: string;
+  issuingAuthority: string;
+  jurisdiction: string;
+  documentType: string;
+  officialIdentifier?: string;
   url: string;
   publicationDate: string;
+  effectiveFrom?: string;
+  effectiveTo?: string;
   status: string;
+  sourceSha256: string;
 }
 
 export interface AgentApproval {
