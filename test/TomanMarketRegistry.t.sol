@@ -797,8 +797,12 @@ contract TomanMarketRegistryTest is Test {
         );
     }
 
-    function testExistingPoolPriceMustBeWithinGovernedDeviation() public {
-        pool.setSqrtPrice(uint160(2 << 96));
+    function testExistingPoolPriceMustBeWithinLiveOracleDeviation() public {
+        (uint160 referenceSqrtPriceX96, uint16 maxDeviationBps,) =
+            registry.getCurrentMarketPrice(address(usdt));
+        uint160 actualSqrtPriceX96 = uint160(uint256(referenceSqrtPriceX96) * 2);
+        pool.setSqrtPrice(actualSqrtPriceX96);
+
         address token0 = address(toman) < address(usdt) ? address(toman) : address(usdt);
         address token1 = address(toman) < address(usdt) ? address(usdt) : address(toman);
         MockMarketERC20(token0).mint(address(vault), 10_000);
@@ -807,9 +811,9 @@ contract TomanMarketRegistryTest is Test {
         vm.expectRevert(
             abi.encodeWithSelector(
                 TomanGovernedLiquidityVault.PoolPriceOutsideGovernedRange.selector,
-                uint160(2 << 96),
-                uint160(1 << 96),
-                500
+                actualSqrtPriceX96,
+                referenceSqrtPriceX96,
+                maxDeviationBps
             )
         );
         vault.createPosition(
@@ -823,6 +827,48 @@ contract TomanMarketRegistryTest is Test {
             1,
             block.timestamp + 5 minutes
         );
+    }
+
+    function testStalePriceOracleFailsClosedForPoolCreation() public {
+        priceOracle.setStale(keccak256("IRR_PER_USDT"), true);
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                MockTomanMarketPriceOracle.MockPriceUnavailable.selector,
+                keccak256("IRR_PER_USDT")
+            )
+        );
+        vault.createPosition(
+            address(usdt),
+            500,
+            -100,
+            100,
+            1_000,
+            1_000,
+            1,
+            1,
+            block.timestamp + 5 minutes
+        );
+    }
+
+    function testWDOTOPriceUsesUSDTPerDotoTimesIRRPerUsdt() public {
+        priceOracle.setPrice(keccak256("USDT_PER_DOTO"), 2e18, uint64(block.timestamp));
+        registry.configureQuoteAsset(
+            TomanMarketRegistry.QuoteAssetKind.WDOTO,
+            address(wrappedDoto),
+            address(wrappedDoto).codehash
+        );
+        registry.setMarketPricePolicy(TomanMarketRegistry.QuoteAssetKind.WDOTO, 500);
+        registry.setQuoteAssetEnabled(TomanMarketRegistry.QuoteAssetKind.WDOTO, true);
+
+        (uint160 wdotoSqrtPriceX96,,uint64 observedAt) =
+            registry.getCurrentMarketPrice(address(wrappedDoto));
+        (uint160 usdtSqrtPriceX96,,) = registry.getCurrentMarketPrice(address(usdt));
+
+        assertTrue(wdotoSqrtPriceX96 > 0);
+        assertTrue(usdtSqrtPriceX96 > 0);
+        assertEq(observedAt, uint64(block.timestamp));
+        assertTrue(wdotoSqrtPriceX96 != usdtSqrtPriceX96);
     }
 
     function testTickRangeMustRespectFactorySpacing() public {
