@@ -13,7 +13,7 @@ function setup(o: { consentRequired?: boolean; conflict?: boolean; expired?: boo
  const evidence: EncryptedEvidenceStore = {async put(){calls.evidence++;}};
  const encoder: AttestationEncoder = {
   async hashScopes(){return hex("1");}, async hashClaimValue(value){return hex(value && typeof value==="object" && (value as {accountOwner:string}).accountOwner==="yes"?"2":"3");},
-  async hashEvidenceDigests(){return hex("4");}, async createAttestationId(){return hex("5");}, async nextNonce(){return 7n;}, async digest(){return hex("6");}
+  async hashEvidenceBytes(){return hex("4");}, async hashEvidenceDigests(){return hex("4");}, async createAttestationId(){return hex("5");}, async nextNonce(){return 7n;}, async digest(){return hex("6");}
  };
  const signers: OracleSigner[] = ["0x0000000000000000000000000000000000000002","0x0000000000000000000000000000000000000001"].map(address=>({address,async signDigest(){return hex("f");}}));
  const rateLimiter: RateLimiter = {async consume(){return true;}};
