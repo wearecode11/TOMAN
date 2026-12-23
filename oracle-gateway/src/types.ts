@@ -11,7 +11,7 @@ export interface OracleRequest {
 }
 export interface ConsentGrant {
   consentId: Hex; subjectCommitment: Hex; requester: string; purposeHash: Hex;
-  scopes: readonly string[]; expiresAt: number; remainingUses: number;
+  scopes: readonly string[]; scopesHash: Hex; expiresAt: number; remainingUses: number;
 }
 export interface ConsentService {
   /** Read-only preflight; AttestationVerifier.consumeConsent is the sole authoritative on-chain use consumption. */
@@ -56,6 +56,7 @@ export interface AttestationEncoder {
   /** Must use keccak256(abi.encode(scopes)) to match ConsentRegistry scopesHash. */
   hashScopes(scopes: readonly string[]): Promise<Hex>;
   hashClaimValue(value: unknown): Promise<Hex>;
+  hashEvidenceBytes(ciphertext: Uint8Array): Promise<Hex>;
   hashEvidenceDigests(digests: readonly Hex[]): Promise<Hex>;
   createAttestationId(): Promise<Hex>;
   /** Durable nonce allocator coordinated with subject+claim nonce consumption on-chain. */
