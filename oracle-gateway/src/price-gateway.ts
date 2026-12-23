@@ -128,14 +128,17 @@ export class TomanPriceGateway {
     }
     if (
       !Number.isInteger(config.minSources) || config.minSources < 1 ||
-      config.minSources > 16 || config.maxAgeSeconds <= 0 ||
-      config.maxFutureSkewSeconds < 0 ||
+      config.minSources > 16 || !Number.isSafeInteger(config.maxAgeSeconds) || config.maxAgeSeconds <= 0 ||
+      !Number.isSafeInteger(config.maxFutureSkewSeconds) || config.maxFutureSkewSeconds < 0 ||
       config.maxFutureSkewSeconds > config.maxAgeSeconds ||
       config.maxDeviationBps < 0 || config.maxDeviationBps > 10_000
     ) {
       throw new PriceGatewayError("INVALID_CONFIG", "invalid price-gateway pair configuration");
     }
 
+    if (adapters.length > 16) {
+      throw new PriceGatewayError("TOO_MANY_SOURCES", "at most 16 source adapters are supported");
+    }
     const adapterIds = new Set<string>();
     for (const adapter of adapters) {
       if (!isBytes32(adapter.sourceId)) {
@@ -199,11 +202,12 @@ export class TomanPriceGateway {
       }
       const { adapter, observation } = result.value;
       if (
-        observation.priceWad <= 0n ||
+        observation.priceWad <= 0n || observation.priceWad > (2n ** 256n - 1n) ||
         !Number.isSafeInteger(observation.observedAt) ||
         !Number.isSafeInteger(observation.validUntil) ||
         observation.observedAt <= 0 ||
         observation.validUntil <= now ||
+        observation.validUntil <= observation.observedAt ||
         observation.observedAt > now + this.config.maxFutureSkewSeconds ||
         now > observation.observedAt + this.config.maxAgeSeconds ||
         observation.validUntil > observation.observedAt + this.config.maxAgeSeconds
