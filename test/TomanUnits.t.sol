@@ -5,6 +5,10 @@ import {Test} from "forge-std/Test.sol";
 import {TomanUnits} from "../src/libraries/TomanUnits.sol";
 
 contract TomanUnitsTest is Test {
+    function callRialToToman(uint256 amount) external pure returns (uint256) {
+        return TomanUnits.rialToToman(amount);
+    }
+
     function testOneTomanEqualsTenRial() external pure {
         uint256 oneToman = 1e18;
         assert(TomanUnits.tomanToRial(oneToman) == 10e18);
@@ -31,6 +35,6 @@ contract TomanUnitsTest is Test {
         vm.expectRevert(
             abi.encodeWithSelector(TomanUnits.RialAmountNotExactlyConvertible.selector, uint256(11))
         );
-        TomanUnits.rialToToman(11);
+        this.callRialToToman(11);
     }
 }
