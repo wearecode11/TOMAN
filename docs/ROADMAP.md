@@ -35,7 +35,7 @@ This roadmap follows the approved 11-stage delivery order. A phase is complete o
 
 **Phase 1:** canonical denomination and fixed-point calculation primitives are implemented. The latest full GitHub Actions validation for the Phase 1 baseline passed 65/65 Foundry tests and the MetaMask deployment UI build.
 
-**Phase 2:** the source-aware EIP-712 price aggregation contract and provider-neutral TypeScript collection/signing core are implemented. Temporary HTTP adapter implementations and tests now cover:
+**Phase 2 (core implemented; operational connection outstanding):** the source-aware EIP-712 price aggregation contract and provider-neutral TypeScript collection/signing core are implemented. Temporary HTTP adapter implementations and tests now cover:
 - Nobitex public USDTIRT order-book midpoint, with provider `lastUpdate` in Unix milliseconds.
 - Wallex public USDTTMN recent trades, with timestamped trade prices converted from common toman to IRR using the fixed factor of 10.
 - DotOne Swap's DOTO/USDT data endpoint, isolated to a separate USDT_PER_DOTO pair and guarded by configured pool/wrapped-token address checks.
@@ -43,6 +43,12 @@ This roadmap follows the approved 11-stage delivery order. A phase is complete o
 The Nobitex and Wallex adapters are the proposed temporary two-source configuration for IRR_PER_USDT. DotOne Swap is a separate DOTO valuation observation and cannot replace the IRR/USDT feed. Bit3's official API remains pending; no Bit3 endpoint has been guessed. These adapters are tested code, not a connected live feed. Runtime configuration, production signing, monitoring, independent address verification, and on-chain submission remain outstanding.
 
 The repository also contains a separate claims/identity oracle subsystem: Solidity OracleRegistry, ConsentRegistry, AttestationVerifier, and a provider-neutral TypeScript gateway under `oracle-gateway/`. This subsystem is not a market-price oracle. Durable nonce reservations, consent/policy/idempotency/audit services, KMS/HSM signing, authenticated transport, encrypted evidence backend, local-chain end-to-end tests, and authorized provider adapters remain outstanding.
+
+**Phase 3 (reserve ledger and issuance capacity implemented):** `ReserveRegistry` now maintains independent IRR/USDT/DAI/DOTO balances and audit reports, values USDT/DAI with their IRR price pairs, values DOTO through USDT-per-DOTO × IRR-per-USDT, applies per-asset haircuts, quantity and eligible-value caps, concentration limits, price-age checks, and a global aggregate reserve cap. `IssuanceController` consumes the resulting `availableBacking()` in TOMAN base units. `TomanPricing` now uses full-precision direct normalization to avoid intermediate overflow. Foundry coverage includes multi-asset aggregation, DOTO cross-price composition, haircuts, caps, stale prices, concentration and solvency.
+
+The legacy redemption callback that does not identify the payout asset now fails closed. Stage 4 must add asset-specific payout quantity, request-bound threshold settlement attestations, and a race-safe redemption state machine. No reserve custody or market-price feed has been connected, and no asset balances are recorded as actual funds.
+
+Detailed reserve contract and operating boundaries: [MULTI_ASSET_RESERVES.md](MULTI_ASSET_RESERVES.md).
 
 Phase 2 price-oracle design and provider limitations: [PRICE_ORACLE.md](PRICE_ORACLE.md).
 
