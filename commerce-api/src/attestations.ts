@@ -35,7 +35,7 @@ export async function verifyDeliveryProof(input: {
   const now = input.nowSeconds ?? BigInt(Math.floor(Date.now() / 1000));
   if (proof.deliveredAt > now) throw new Error("DELIVERY_ATTESTATION_FROM_FUTURE");
   if (now - proof.deliveredAt > 30n * 24n * 60n * 60n) throw new Error("DELIVERY_ATTESTATION_STALE");
-  if (proof.validUntil < now || proof.validUntil > proof.deliveredAt + 7n * 24n * 60n * 60n) {
+  if (proof.validUntil < now || proof.validUntil > now + 7n * 24n * 60n * 60n) {
     throw new Error("DELIVERY_ATTESTATION_EXPIRED");
   }
   const valid = await verifyTypedData({
