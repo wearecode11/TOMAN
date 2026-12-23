@@ -20,7 +20,7 @@ contract GovernanceTarget {
 contract GovernanceTest is Test {
     TomanToken internal token;
     IdentityRegistry internal identities;
-    HolderAssembly internal assembly;
+    HolderAssembly internal holderAssemblyContract;
     CoalitionManager internal coalitions;
     TomanTimelock internal timelock;
     DualChamberGovernor internal governor;
@@ -47,8 +47,8 @@ contract GovernanceTest is Test {
         token.delegate(bob);
 
         identities = new IdentityRegistry(address(this), address(this));
-        assembly = new HolderAssembly(address(identities));
-        identities.setHolderAssembly(address(assembly));
+        holderAssemblyContract = new HolderAssembly(address(identities));
+        identities.setHolderAssembly(address(holderAssemblyContract));
 
         identities.registerIdentity(alice, keccak256("identity-alice-secret-commitment"));
         identities.registerIdentity(bob, keccak256("identity-bob-secret-commitment"));
@@ -59,7 +59,7 @@ contract GovernanceTest is Test {
         governor = new DualChamberGovernor(
             address(token),
             address(identities),
-            address(assembly),
+            address(holderAssemblyContract),
             address(timelock)
         );
 
@@ -88,17 +88,14 @@ contract GovernanceTest is Test {
         governor.castTokenVote(proposalId, 1);
         vm.prank(bob);
         governor.castTokenVote(proposalId, 1);
-        vm.prank(alice);
-        governor.castHolderVote(proposalId, 1);
         vm.prank(bob);
-        governor.castHolderVote(proposalId, 1);
-        vm.prank(carol);
         governor.castHolderVote(proposalId, 1);
     }
 
     function testIdentityCommitmentCanOnlyHaveOneActiveWallet() public {
         bytes32 commitment = keccak256("unique-person");
-        identities.registerIdentity(alice, commitment);
+        address firstWallet = makeAddr("unique-identity-wallet");
+        identities.registerIdentity(firstWallet, commitment);
 
         vm.expectRevert(
             abi.encodeWithSelector(
@@ -120,21 +117,21 @@ contract GovernanceTest is Test {
 
     function testDelegationMovesExistingHumanVotesAndSnapshotIsHistorical() public {
         vm.prank(alice);
-        assembly.delegate(bob);
+        holderAssemblyContract.delegate(bob);
         vm.prank(carol);
-        assembly.delegate(bob);
+        holderAssemblyContract.delegate(bob);
 
         vm.roll(block.number + 1);
         uint256 snapshot = block.number - 1;
 
-        assertEq(assembly.getPastMemberCount(snapshot), 3);
-        assertEq(assembly.getPastVotes(bob, snapshot), 3);
+        assertEq(holderAssemblyContract.getPastMemberCount(snapshot), 3);
+        assertEq(holderAssemblyContract.getPastVotes(bob, snapshot), 3);
 
         // A later delegation change does not rewrite the snapshot used by an open proposal.
         vm.prank(carol);
-        assembly.delegate(carol);
-        assertEq(assembly.getPastVotes(bob, snapshot), 3);
-        assertEq(assembly.getPastVotes(carol, snapshot), 0);
+        holderAssemblyContract.delegate(carol);
+        assertEq(holderAssemblyContract.getPastVotes(bob, snapshot), 3);
+        assertEq(holderAssemblyContract.getPastVotes(carol, snapshot), 0);
     }
 
     function testCoalitionMembershipDoesNotCreateAdditionalVotes() public {
@@ -146,19 +143,19 @@ contract GovernanceTest is Test {
 
         assertTrue(coalitions.isActiveMember(coalitionId, alice));
         assertTrue(coalitions.isActiveMember(coalitionId, carol));
-        assertEq(assembly.memberCount(), 3);
-        assertEq(assembly.getVotes(bob), 1);
+        assertEq(holderAssemblyContract.memberCount(), 3);
+        assertEq(holderAssemblyContract.getVotes(bob), 1);
 
         vm.prank(carol);
-        assembly.delegate(bob);
-        assertEq(assembly.getVotes(bob), 2);
+        holderAssemblyContract.delegate(bob);
+        assertEq(holderAssemblyContract.getVotes(bob), 2);
     }
 
     function testBothChambersMustPassAndTimelockEnforces72Hours() public {
         vm.prank(alice);
-        assembly.delegate(bob);
+        holderAssemblyContract.delegate(bob);
         vm.prank(carol);
-        assembly.delegate(bob);
+        holderAssemblyContract.delegate(bob);
         vm.roll(block.number + 1);
 
         bytes32 proposalId = _createProposal();
@@ -214,9 +211,9 @@ contract GovernanceTest is Test {
 
     function testDelegateCannotCastHumanBallotTwice() public {
         vm.prank(alice);
-        assembly.delegate(bob);
+        holderAssemblyContract.delegate(bob);
         vm.prank(carol);
-        assembly.delegate(bob);
+        holderAssemblyContract.delegate(bob);
         vm.roll(block.number + 1);
 
         bytes32 proposalId = _createProposal();
@@ -253,7 +250,7 @@ contract GovernanceTest is Test {
             )
         );
         vm.prank(outsider);
-        assembly.delegate(alice);
+        holderAssemblyContract.delegate(alice);
     }
 
     function testCannotLowerTimelockBelow72Hours() public {
