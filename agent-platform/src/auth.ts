@@ -23,7 +23,7 @@ export function readAuthConfig(env: NodeJS.ProcessEnv): AuthConfig {
     devToken: env.AGENT_DEV_BEARER_TOKEN ?? "",
     devTenantId: env.AGENT_DEV_TENANT_ID ?? "local-development",
     devSubject: env.AGENT_DEV_SUBJECT ?? "local-user",
-    devScopes: (env.AGENT_DEV_SCOPES ?? "agent:chat agent:read legal:read legal:sources:write legal:sources:verify contracts:draft actions:request approval:read approval:decide tax:read commerce:read logistics:read disputes:read admin:read mcp:read mcp:call a2a:read a2a:delegate documents:draft artifacts:read attachments:read attachments:write").split(/\s+/).filter(Boolean),
+    devScopes: (env.AGENT_DEV_SCOPES ?? "agent:chat agent:read legal:read legal:sources:write legal:sources:verify contracts:draft actions:request approval:read approval:decide tax:read commerce:read logistics:read disputes:read admin:read mcp:read mcp:call a2a:read a2a:delegate documents:draft artifacts:read attachments:read attachments:write attachments:read attachments:write").split(/\s+/).filter(Boolean),
     devRoles: (env.AGENT_DEV_ROLES ?? "user legal_editor").split(/\s+/).filter(Boolean),
     jwksUrl: env.AGENT_JWKS_URL ?? "",
     issuer: env.AGENT_TOKEN_ISSUER ?? "",
