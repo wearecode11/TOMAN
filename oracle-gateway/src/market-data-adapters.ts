@@ -253,7 +253,7 @@ export interface DotOneSwapDotoAdapterOptions extends HttpAdapterOptions {
  */
 export class DotOneSwapDotoUsdtAdapter extends HttpPriceSourceAdapter {
   private readonly expectedPoolAddress: Address;
-  private readonly expectedWrappedTokenAddress?: Address;
+  private readonly expectedWrappedTokenAddress: Address | undefined;
 
   constructor(
     sourceId: Hex,
