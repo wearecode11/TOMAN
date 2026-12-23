@@ -292,6 +292,47 @@ async function main(): Promise<void> {
       return;
     }
 
+    const caseReadMatch = req.url?.match(/^\/v1\/arbitration\/cases\/([0-9a-f-]{36})\/read$/i);
+    if (req.method === "POST" && caseReadMatch) {
+      const body = await bodyJson(req);
+      const record = await caseStore.getCase(caseReadMatch[1]!);
+      const address = getAddress(record.escrow);
+      const readerText = fieldString(body,"reader");
+      if (!isAddress(readerText)) throw new Error("INVALID_CASE_READER");
+      const reader = getAddress(readerText);
+      const allowed = await parties(address);
+      if (!allowed.some((participant) => participant.toLowerCase() === reader.toLowerCase())) {
+        throw new Error("CASE_READER_NOT_A_TRADE_PARTICIPANT");
+      }
+      const deadline = fieldBigInt(body,"deadline");
+      if (deadline < BigInt(Math.floor(Date.now()/1000))) throw new Error("CASE_ACCESS_EXPIRED");
+      const nonce = fieldBigInt(body,"nonce");
+      const caseIdHash = keccak256(toHex(record.caseId));
+      const valid = await verifyTypedData({
+        address: reader,
+        domain: {name:"TOMAN Arbitration Docket",version:"1",chainId:cfg.chainId,verifyingContract:address},
+        types: {
+          ArbitrationCaseAccess: [
+            {name:"caseIdHash",type:"bytes32"},{name:"reader",type:"address"},
+            {name:"deadline",type:"uint64"},{name:"nonce",type:"uint256"}
+          ]
+        },
+        primaryType:"ArbitrationCaseAccess",
+        message:{caseIdHash,reader,deadline,nonce},
+        signature:signature(fieldString(body,"signature"))
+      });
+      if (!valid) throw new Error("INVALID_CASE_ACCESS_SIGNATURE");
+      await nonces.reserve(address.toLowerCase()+":"+reader.toLowerCase(),nonce);
+      let decision: unknown = null;
+      try {
+        decision = await caseStore.getDecision(record.caseId);
+      } catch (error) {
+        if (!(error && typeof error === "object" && "code" in error && error.code === "ENOENT")) throw error;
+      }
+      send(res,200,{case:record,decision});
+      return;
+    }
+
     const decisionMatch = req.url?.match(/^\/v1\/arbitration\/cases\/([0-9a-f-]{36})\/decision$/i);
     if (req.method === "POST" && decisionMatch) {
       const body = await bodyJson(req);
