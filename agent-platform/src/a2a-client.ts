@@ -3,10 +3,9 @@ import { z } from "zod";
 import {
   ClientFactory,
   ClientFactoryOptions,
-  JsonRpcTransportFactory,
-  Role,
-  type SendMessageRequest
+  JsonRpcTransportFactory
 } from "@a2a-js/sdk/client";
+import { Role, type SendMessageRequest } from "@a2a-js/sdk";
 import type { AgentStore } from "./store.ts";
 import type { Principal } from "./types.ts";
 
