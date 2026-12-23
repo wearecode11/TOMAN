@@ -82,6 +82,28 @@ contract AttestationVerifierTest is Test {
         return abi.encodePacked(r, s, v);
     }
 
+    function testPrintGatewayEip712Fixture() public {
+        vm.chainId(31337);
+        address fixedVerifier = address(0x000000000000000000000000000000000000dEaD);
+        vm.etch(fixedVerifier, address(verifier).code);
+        AttestationVerifier.Attestation memory a = AttestationVerifier.Attestation({
+            attestationId: bytes32(uint256(0x1111111111111111111111111111111111111111111111111111111111111111)),
+            subjectCommitment: bytes32(uint256(0x2222222222222222222222222222222222222222222222222222222222222222)),
+            claimType: bytes32(uint256(0x3333333333333333333333333333333333333333333333333333333333333333)),
+            claimValueHash: bytes32(uint256(0x4444444444444444444444444444444444444444444444444444444444444444)),
+            purposeHash: bytes32(uint256(0x5555555555555555555555555555555555555555555555555555555555555555)),
+            scopesHash: bytes32(uint256(0x6666666666666666666666666666666666666666666666666666666666666666)),
+            consentId: bytes32(uint256(0x7777777777777777777777777777777777777777777777777777777777777777)),
+            issuedAt: 1_700_000_000,
+            expiresAt: 1_700_000_300,
+            nonce: 7,
+            evidenceHash: bytes32(uint256(0x8888888888888888888888888888888888888888888888888888888888888888)),
+            schemaVersion: 1
+        });
+        bytes32 actual = AttestationVerifier(fixedVerifier).digest(a);
+        emit log_bytes32(actual);
+    }
+
     function testThresholdSignaturesAnchorMinimalAttestation() public {
         AttestationVerifier.Attestation memory a = _attestation(keccak256("attestation-1"), bytes32(0));
         (address[] memory signers, bytes[] memory signatures) = _signatures(a);
