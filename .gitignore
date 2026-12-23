@@ -4,3 +4,9 @@ broadcast/
 lib/
 .env
 .DS_Store
+
+# Local MetaMask deployment app
+deployment-ui/node_modules/
+deployment-ui/dist/
+deployment-ui/public/artifacts/
+deployment-ui/package-lock.json
