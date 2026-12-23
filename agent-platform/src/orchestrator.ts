@@ -37,9 +37,16 @@ function sourceCitations(toolResults: Array<{ name: string; result: unknown }>):
       citations.push({
         sourceId: source.sourceId,
         title: source.title,
+        issuingAuthority: String(source.issuingAuthority ?? ""),
+        jurisdiction: String(source.jurisdiction ?? ""),
+        documentType: String(source.documentType ?? "unverified"),
+        ...(typeof source.officialIdentifier === "string" ? { officialIdentifier: source.officialIdentifier } : {}),
         url: source.sourceUrl,
         publicationDate: String(source.publicationDate ?? ""),
-        status: String(source.status ?? "unverified")
+        ...(typeof source.effectiveFrom === "string" ? { effectiveFrom: source.effectiveFrom } : {}),
+        ...(typeof source.effectiveTo === "string" ? { effectiveTo: source.effectiveTo } : {}),
+        status: String(source.status ?? "unverified"),
+        sourceSha256: String(source.sourceSha256 ?? "")
       });
     }
   }
