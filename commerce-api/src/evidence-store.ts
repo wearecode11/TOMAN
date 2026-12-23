@@ -73,6 +73,13 @@ export class EncryptedEvidenceStore {
     return metadata;
   }
 
+  async getMetadata(id: string): Promise<EvidenceMetadata> {
+    const raw = await readFile(this.filePath(id), "utf8");
+    const stored = JSON.parse(raw) as StoredEvidence;
+    const { iv: _iv, authTag: _tag, ciphertext: _ciphertext, ...metadata } = stored;
+    return metadata;
+  }
+
   async get(id: string): Promise<{ metadata: EvidenceMetadata; plaintext: Uint8Array }> {
     const raw = await readFile(this.filePath(id), "utf8");
     const stored = JSON.parse(raw) as StoredEvidence;
