@@ -82,7 +82,7 @@ contract AttestationVerifierTest is Test {
         return abi.encodePacked(r, s, v);
     }
 
-    function testPrintGatewayEip712Fixture() public {
+    function testGatewayEip712DigestMatchesSolidityFixture() public {
         vm.chainId(31337);
         address fixedVerifier = address(0x000000000000000000000000000000000000dEaD);
         vm.etch(fixedVerifier, address(verifier).code);
@@ -101,7 +101,7 @@ contract AttestationVerifierTest is Test {
             schemaVersion: 1
         });
         bytes32 actual = AttestationVerifier(fixedVerifier).digest(a);
-        emit log_bytes32(actual);
+        assertEq(actual, 0xef560c5c7b3007fadd3104daeb2992c1eaaf0cb8abf2094b3389a8162d81e5b8);
     }
 
     function testThresholdSignaturesAnchorMinimalAttestation() public {
