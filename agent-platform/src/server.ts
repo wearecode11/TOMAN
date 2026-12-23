@@ -103,11 +103,8 @@ export async function createAgentPlatform(env: NodeJS.ProcessEnv = process.env):
       modelProviderConfigured: Boolean(provider),
       storage: env.AGENT_DATABASE_URL ? "postgresql-aes-256-gcm" : "development-memory-only",
       a2aEnabled: Boolean(env.AGENT_PUBLIC_BASE_URL),
-      mcpEnabled: Boolean(env.AGENT_MCP_RESOURCE_URL && env.AGENT_OAUTH_METADATA_JSON),
-      outboundMcpIntegrations: remoteMcp.list({
-        subject: "health-probe", tenantId: env.AGENT_HEALTH_TENANT_ID ?? "local-development",
-        scopes: ["mcp:read"], roles: []
-      }).length
+      inboundMcpEnabled: Boolean(env.AGENT_MCP_RESOURCE_URL && env.AGENT_OAUTH_METADATA_JSON),
+      outboundMcpConfigured: Boolean(env.AGENT_REMOTE_MCP_REGISTRY_JSON)
     });
   });
 
