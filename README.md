@@ -111,19 +111,10 @@ Cross-chain support must not be enabled until the canonical supply model and bri
 
 ## Phase 4 request-bound redemption
 
-- `RedemptionController` creates a request bound to a payout asset, current oracle quote, exact payout quantity, beneficiary commitment, minimum payout and expiry.
-- `ReserveRegistry` locks the quoted asset amount so several pending requests cannot overbook the same reserve units. Reserve attestors cannot reduce locked quantities.
-- The deployment path configures five unique settlement signers with a 3-of-5 threshold. EIP-712 approvals are required to start processing before the payment service sends funds; a second threshold attestation binds the exact completed payout and a globally unique payout-reference hash.
-- Successful completion burns the escrowed TOMAN and consumes the exact locked asset amount in one atomic EVM transaction. Rejection, requester cancellation before processing, dispute, and expiry/refund paths release the reserve lock.
-- Off-chain payment remains a trust boundary: the signer quorum attests to payment-provider/bank evidence; the EVM cannot independently prove a bank transfer. No payment rail, production signer service, bank API or custodian is connected.
-- Implementation and runbook: [docs/REDEMPTION_SETTLEMENT.md](docs/REDEMPTION_SETTLEMENT.md).
-
-## Phase 4 request-bound redemption
-
 - `RedemptionController` binds each redemption to TOMAN amount, payout asset, oracle quote/timestamp, exact payout quantity, beneficiary commitment and expiry.
 - `ReserveRegistry` reserves the exact asset quantity at request creation and prevents reserve reductions or concurrent redemptions from consuming those locked units.
-- The deployment tooling configures five unique settlement signers with a 3-of-5 threshold. One quorum approves processing before external payment; a second quorum attests the completed payment and its payout reference.
-- `payoutCompletedAt` is part of the EIP-712 payout proof. A proof may be submitted late only if the signers attest that the external payment actually completed before request expiry. Pending requests can auto-expire; Processing/Disputed requests are not auto-refunded and require threshold-signed completion or rejection.
+- The deployment tooling configures five unique settlement signers with a 3-of-5 threshold. One quorum approves processing before external payment; a second quorum attests to the completed payment and its payout reference.
+- `payoutCompletedAt` is part of the EIP-712 payout proof. A proof may be submitted late only if signers attest that the external payment actually completed before request expiry. Pending requests can auto-expire; Processing/Disputed requests are not auto-refunded and require threshold-signed completion or rejection.
 - Successful settlement burns TOMAN and consumes the exact reserved asset quantity atomically. Off-chain payment itself is not atomic or independently proven by the EVM.
 - Contract interface, state transitions and operational trust boundaries: [docs/REDEMPTION_SETTLEMENT.md](docs/REDEMPTION_SETTLEMENT.md).
 
