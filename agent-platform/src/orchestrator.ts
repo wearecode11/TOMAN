@@ -22,7 +22,7 @@ const BASE_INSTRUCTIONS = [
 
 function safeMessage(message: string): string {
   const cleaned = message.trim();
-  if (cleaned.length < 1 || cleaned.length > 12_000) throw new Error("INVALID_MESSAGE_LENGTH");
+  if (cleaned.length < 1 || cleaned.length > 120_000) throw new Error("INVALID_MESSAGE_LENGTH");
   return cleaned;
 }
 
@@ -273,7 +273,8 @@ export class AgentOrchestrator {
       pendingApprovals,
       requiresHumanReview: pendingApprovals.length > 0 || artifacts.length > 0,
       citations: sourceCitations(toolResults),
-      artifacts
+      artifacts,
+      attachments: []
     };
   }
 }
