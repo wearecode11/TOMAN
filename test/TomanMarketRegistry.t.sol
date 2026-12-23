@@ -7,7 +7,31 @@ import {IERC721Receiver} from "@openzeppelin/contracts/token/ERC721/IERC721Recei
 
 import {TomanMarketRegistry} from "../src/markets/TomanMarketRegistry.sol";
 import {TomanGovernedLiquidityVault} from "../src/markets/TomanGovernedLiquidityVault.sol";
+import {ITomanMarketPriceOracle} from "../src/markets/interfaces/ITomanMarketPriceOracle.sol";
 import {IDotOneV3PositionManager} from "../src/markets/interfaces/IDotOneV3PositionManager.sol";
+
+contract MockTomanMarketPriceOracle is ITomanMarketPriceOracle {
+    mapping(bytes32 => uint256) public prices;
+    mapping(bytes32 => uint64) public observedAt;
+    mapping(bytes32 => bool) public stale;
+
+    error MockPriceUnavailable(bytes32 pairId);
+
+    function setPrice(bytes32 pairId, uint256 priceWad, uint64 timestamp) external {
+        prices[pairId] = priceWad;
+        observedAt[pairId] = timestamp;
+        stale[pairId] = false;
+    }
+
+    function setStale(bytes32 pairId, bool isStale) external {
+        stale[pairId] = isStale;
+    }
+
+    function getPrice(bytes32 pairId) external view returns (uint256 priceWad, uint64 timestamp) {
+        if (stale[pairId] || prices[pairId] == 0) revert MockPriceUnavailable(pairId);
+        return (prices[pairId], observedAt[pairId]);
+    }
+}
 
 contract MockMarketERC20 {
     string public name;
@@ -274,6 +298,7 @@ contract TomanMarketRegistryTest is Test {
     MockMarketPool internal pool;
     TomanMarketRegistry internal registry;
     TomanGovernedLiquidityVault internal vault;
+    MockTomanMarketPriceOracle internal priceOracle;
 
     function setUp() public {
         vm.chainId(CHAIN_ID);
@@ -286,6 +311,10 @@ contract TomanMarketRegistryTest is Test {
         factory.setFee(3_000, 60);
         factory.setFee(10_000, 200);
         pool = new MockMarketPool();
+        priceOracle = new MockTomanMarketPriceOracle();
+        priceOracle.setPrice(keccak256("IRR_PER_USDT"), 1e24, uint64(block.timestamp));
+        priceOracle.setPrice(keccak256("IRR_PER_DAI"), 1e24, uint64(block.timestamp));
+        priceOracle.setPrice(keccak256("USDT_PER_DOTO"), 1e18, uint64(block.timestamp));
 
         manager = new MockMarketPositionManager(address(factory), address(pool), address(wrappedDoto));
         router = new MockMarketRouter(address(factory), address(wrappedDoto));
@@ -297,7 +326,8 @@ contract TomanMarketRegistryTest is Test {
             address(toman),
             address(factory),
             address(manager),
-            address(router)
+            address(router),
+            address(priceOracle)
         );
         registry.setFeeTierEnabled(500, true);
 
@@ -306,12 +336,13 @@ contract TomanMarketRegistryTest is Test {
             address(usdt),
             address(usdt).codehash
         );
-        registry.setMarketPriceConfig(
+        registry.setMarketPricePolicy(
             TomanMarketRegistry.QuoteAssetKind.USDT,
-            uint160(1 << 96),
             500
         );
         registry.setQuoteAssetEnabled(TomanMarketRegistry.QuoteAssetKind.USDT, true);
+        (uint160 initialSqrtPriceX96,,) = registry.getCurrentMarketPrice(address(usdt));
+        pool.setSqrtPrice(initialSqrtPriceX96);
 
         vault = new TomanGovernedLiquidityVault(address(this), address(registry), address(manager));
     }
@@ -480,14 +511,13 @@ contract TomanMarketRegistryTest is Test {
         for (uint8 kind; kind < 3; ++kind) {
             (address quoteToken, bytes32 codeHash, uint8 decimals, bool enabled) =
                 freshRegistry.quoteAsset(TomanMarketRegistry.QuoteAssetKind(kind));
-            (uint160 referencePrice, uint16 maxDeviation, bool configured) =
+            (uint16 maxDeviation, bool configured) =
                 freshRegistry.marketPriceConfig(TomanMarketRegistry.QuoteAssetKind(kind));
 
             assertEq(quoteToken, address(0));
             assertEq(codeHash, bytes32(0));
             assertEq(decimals, 0);
             assertFalse(enabled);
-            assertEq(referencePrice, 0);
             assertEq(maxDeviation, 0);
             assertFalse(configured);
         }
@@ -588,9 +618,8 @@ contract TomanMarketRegistryTest is Test {
 
     function testMarketPriceConfigurationRequiresQuoteAssetAndBoundedDeviation() public {
         vm.expectRevert(TomanMarketRegistry.InvalidPriceConfiguration.selector);
-        registry.setMarketPriceConfig(
+        registry.setMarketPricePolicy(
             TomanMarketRegistry.QuoteAssetKind.DAI,
-            uint160(1 << 96),
             500
         );
 
