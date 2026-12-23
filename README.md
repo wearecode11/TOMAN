@@ -21,7 +21,7 @@ A Foundry/Solidity codebase for a proposed reserve-backed TOMAN token on an EVM-
 - **Evidence and arbitration API** — participant-signed evidence upload/read, AES-256-GCM local storage, attestor verification, and a signed dispute docket/decision workflow. The API never holds wallet keys or submits a decision transaction for the arbitrator.
 - **Commerce UI and SDK** — a MetaMask buyer/seller/delivery-attestor/arbitrator workspace and a repository-local viem TypeScript SDK.
 - Delivery signatures prove control of the configured attestor key, not physical delivery. No carrier/inspector provider or independent arbitration firm is connected. Local evidence storage and nonce reservations are development/single-host adapters; KMS/HSM/object storage/shared database and authenticated production ingress remain required.
-- Implementation and trust boundaries: [docs/SMART_COMMERCE.md](docs/SMART_COMMERCE.md), [docs/COMMERCE_OPERATIONS.md](docs/COMMERCE_OPERATIONS.md), [docs/LOGISTICS_AND_ARBITRATION_ARCHITECTURE.md](docs/LOGISTICS_AND_ARBITRATION_ARCHITECTURE.md), [docs/SECURITY_REVIEW_PACKAGE.md](docs/SECURITY_REVIEW_PACKAGE.md), [docs/LEGAL_REVIEW_CHECKLIST.md](docs/LEGAL_REVIEW_CHECKLIST.md).
+- Implementation and trust boundaries: [docs/SMART_COMMERCE.md](docs/SMART_COMMERCE.md), [docs/COMMERCE_OPERATIONS.md](docs/COMMERCE_OPERATIONS.md), [docs/LOGISTICS_AND_ARBITRATION_ARCHITECTURE.md](docs/LOGISTICS_AND_ARBITRATION_ARCHITECTURE.md), [docs/TOMAN_AGENT_PLATFORM_ARCHITECTURE.md](docs/TOMAN_AGENT_PLATFORM_ARCHITECTURE.md), [docs/SECURITY_REVIEW_PACKAGE.md](docs/SECURITY_REVIEW_PACKAGE.md), [docs/LEGAL_REVIEW_CHECKLIST.md](docs/LEGAL_REVIEW_CHECKLIST.md).
 
 ### Smart Commerce local development
 
