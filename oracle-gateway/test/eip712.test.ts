@@ -20,7 +20,7 @@ const payload: AttestationPayload = {
   evidenceHash: hex("8"),
   schemaVersion: 1,
 };
-const verifier = "0x0000000000000000000000000000000000000001";
+const verifier = "0x000000000000000000000000000000000000dEaD";
 
 test("scope hash matches Solidity abi.encode(string[]) semantics", async () => {
   const encoder = new ViemAttestationEncoder(31337, verifier, { async next() { return 7n; } });
@@ -32,6 +32,7 @@ test("scope hash matches Solidity abi.encode(string[]) semantics", async () => {
 test("builds EIP-712 digest with verifier's exact domain and struct widths", async () => {
   const encoder = new ViemAttestationEncoder(31337, verifier, { async next() { return 7n; } });
   const digest = await encoder.digest(payload);
+  console.log("GATEWAY_EIP712_FIXTURE", digest);
   assert.match(digest, /^0x[0-9a-f]{64}$/);
   assert.equal(await encoder.digest(payload), digest);
 });
