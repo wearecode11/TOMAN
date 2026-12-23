@@ -42,3 +42,22 @@ Coalitions organize members but have no independent voting power. Joining a coal
 ## Not in this phase
 
 ZK identity proofs, multi-provider attestation quorum, emergency council, selective freezes/appeals, cross-chain messaging, bank integrations, and front-end applications.
+
+
+## Oracle and verification network
+
+The accepted design is **multi-oracle**, **privacy-minimal**, and **consent-based** for banking and credit checks. Provider integrations are modular adapters; no single provider is a protocol dependency. Raw identity, bank, credit, tax, and document data remain encrypted off-chain. On-chain records are limited to the minimum subject commitment, claim type/result, issuer, timestamps, evidence digest, schema version, and revocation reference required by consumers.
+
+Banking and credit checks require explicit, purpose-bound, scope-limited, time-limited consent and an authorized provider route. Provider examples are integration targets only; no government, bank, or private credit API is represented as connected until access and tests are verified.
+
+See [Oracle Network specification](ORACLE_NETWORK.md).
+
+## Smart commerce and escrow
+
+TOMAN Smart Commerce uses a central `TradeFactory` to create an isolated `TradeEscrow` per transaction. Each escrow has its own parties, terms, TOMAN balance, milestones, state machine, and dispute status. No administrator may arbitrarily withdraw or redirect escrowed funds. Delivery attestations are evidence, not an automatic substitute for dispute resolution.
+
+See [Smart Commerce specification](SMART_COMMERCE.md).
+
+## Delivery plan
+
+The phased delivery sequence and exit criteria are maintained in [ROADMAP.md](ROADMAP.md).
