@@ -35,3 +35,23 @@ The development branch contains the Solidity oracle registry, consent registry, 
 ## Completion reporting
 
 For each phase, report: changed files, contract/service interfaces, test commands and results, unresolved risks, deployment status, and whether any external provider is actually connected. Never describe a mock adapter or a planned integration as a live connection.
+
+
+## Liquidity and fiat settlement extension
+
+These work items are required before TOMAN can be presented as a live, reserve-backed and redeemable asset:
+
+| Work item | Required completion evidence | Current status |
+| --- | --- | --- |
+| DotOne Swap V3 market | Verify factory, position manager, wrapped DOTO, fee tiers, pool and source bytecode on chain 505; fork tests for pool creation and position lifecycle | Not implemented / external addresses not yet verified |
+| Governed LP custody | LP position NFT held by TomanTimelock or a dedicated vault controlled only by it; no individual operator withdrawal path | Not implemented |
+| Initial liquidity funding | TOMAN inventory issued only against eligible, reconciled fiat backing; DOTO from a separately approved market-making budget | Not funded |
+| Reserve operations | Segregated fiat custody, bank reconciliation, independent attestations and auditable reporting | Not operational |
+| Redemption settlement | Request-bound threshold payout attestations, signer rotation/revocation, replay protection, timeout/refund and race-condition tests | Current operator/hash flow is insufficient for production |
+| Legal and security gates | Published denomination/terms, legal authorization, independent contract audit and controlled-launch procedure | Not completed |
+
+Accounting invariant: only eligible, verified fiat reserve may support issuance. DOTO, liquidity positions, market value and trading fees are not reserve backing. See [LIQUIDITY_AND_FIAT_SETTLEMENT.md](LIQUIDITY_AND_FIAT_SETTLEMENT.md) for the full design and launch gates.
+
+The official DotOne Swap product describes concentrated-liquidity positions with selectable fee tiers and price ranges. The pool must be integrated against the verified DotOne V3 contracts. Since native DOTO is not an ERC-20 token, the implementation must verify the official wrapped-DOTO ERC-20 used by the V3 periphery rather than assuming an address or using the native-coin ticker as a contract address.
+
+The existing RedemptionController only accepts a non-zero payout-reference hash from one operator; this is not cryptographic proof of a fiat payment. Threshold, request-bound payout attestations and a race-safe redemption state machine are required before real-money use.
