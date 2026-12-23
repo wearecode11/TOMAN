@@ -17,7 +17,9 @@ export interface GatewayDependencies {
 export class OracleGateway {
   private readonly now: () => number;
   private readonly providers: Map<string, ProviderAdapter>;
-  constructor(private readonly deps: GatewayDependencies) {
+  private readonly deps: GatewayDependencies;
+  constructor(deps: GatewayDependencies) {
+    this.deps = deps;
     this.now = deps.now ?? (() => Math.floor(Date.now() / 1000));
     this.providers = new Map(deps.providers.map((p) => [p.providerId, p]));
     if (this.providers.size !== deps.providers.length) throw new GatewayError("DUPLICATE_PROVIDER", "Provider IDs must be unique");
@@ -39,8 +41,14 @@ export class OracleGateway {
         }
         if (policy.consentRequired) {
           if (!request.consentId) throw new GatewayError("CONSENT_REQUIRED", "Explicit consent is required");
-          await this.deps.consent.consume({ consentId: request.consentId, subjectCommitment: request.subjectCommitment,
+          const grant = await this.deps.consent.consume({ consentId: request.consentId, subjectCommitment: request.subjectCommitment,
             requester: request.requester, purposeHash: request.purposeHash, scopes: request.scopes, now });
+          if (grant.consentId !== request.consentId || grant.subjectCommitment !== request.subjectCommitment ||
+              grant.requester.toLowerCase() !== request.requester.toLowerCase() || grant.purposeHash !== request.purposeHash ||
+              grant.expiresAt <= now || grant.scopes.length !== request.scopes.length ||
+              grant.scopes.some((scope, index) => scope !== request.scopes[index])) {
+            throw new GatewayError("CONSENT_BINDING_MISMATCH", "Consumed consent does not match the requested subject, requester, purpose, or scopes");
+          }
         } else if (request.consentId) {
           throw new GatewayError("UNEXPECTED_CONSENT", "Consent ID supplied for a claim that does not use consent");
         }
