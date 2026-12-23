@@ -393,6 +393,34 @@ export class TomanCommerceSdk {
     return {caseId:input.caseId,calldata:(result as {calldata:Hex}).calldata,transactionHash:tx};
   }
 
+  async executeRecordedDecision(input:{caseId:string;escrow:Address;deadline:bigint;nonce:bigint}):Promise<Hex>{
+    await this.assertChain();
+    const account=this.account();
+    const target=address(input.escrow);
+    const docket=await this.readArbitrationCase({
+      caseId:input.caseId,escrow:target,deadline:input.deadline,nonce:input.nonce
+    });
+    if(!docket.decision) throw new Error("No signed arbitration decision is recorded for this case");
+    const arbitrator=await this.config.publicClient.readContract({
+      address:target,abi:escrowAbi,functionName:"arbitrator"
+    });
+    if(account.address.toLowerCase()!==arbitrator.toLowerCase()) {
+      throw new Error("Connected wallet is not the named arbitrator");
+    }
+    const sellerAward=BigInt(docket.decision.sellerAward);
+    const buyerRefund=BigInt(docket.decision.buyerRefund);
+    const remaining=await this.config.publicClient.readContract({
+      address:target,abi:escrowAbi,functionName:"remainingBalance"
+    });
+    if(sellerAward+buyerRefund!==remaining) {
+      throw new Error("Recorded arbitration split no longer matches the escrow's remaining balance");
+    }
+    return this.writeContract({
+      account,address:target,abi:escrowAbi,functionName:"resolveDispute",
+      args:[sellerAward,buyerRefund,docket.decision.decisionHash]
+    });
+  }
+
   private writeContract(request: unknown): Promise<Hex> {
     return this.config.walletClient.writeContract(request as never);
   }
