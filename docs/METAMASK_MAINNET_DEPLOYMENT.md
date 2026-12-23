@@ -2,7 +2,7 @@
 
 ## Scope and mainnet safety
 
-The local deployment UI deploys ten core TOMAN contracts through MetaMask. It does not request, import, store or transmit a private key or seed phrase. Every contract creation and configuration transaction is sent by the connected MetaMask account and must be approved individually.
+The local deployment UI deploys twelve TOMAN contracts through MetaMask: the reserve/governance core plus the V3 market registry and governed liquidity-position vault. It does not request, import, store or transmit a private key or seed phrase. Every contract creation and configuration transaction is sent by the connected MetaMask account and must be approved individually.
 
 **Mainnet deployment is irreversible.** The repository currently states that the contracts are unaudited and that reserve custody, legal approvals, banking integrations and fiat redemption operations are incomplete. Deploying the contracts does not create verified reserves or make TOMAN redeemable. Do not issue or distribute TOMAN, accept fiat, or promise redemption until those controls exist and the code has received independent security and legal review.
 
@@ -28,7 +28,7 @@ From the repository root in PowerShell, run:
 .\script\prepare-metamask-deploy.ps1
 ~~~
 
-The script runs `forge build --sizes`, copies the ten ABI/bytecode artifacts into the local UI's public directory, installs UI dependencies on first use, and starts Vite on `127.0.0.1:5173`.
+The script runs `forge build --sizes`, copies the twelve ABI/bytecode artifacts into the local UI's public directory, installs UI dependencies on first use, and starts Vite on `127.0.0.1:5173`.
 
 Open `http://127.0.0.1:5173` in the same browser profile that contains the TOMAN MetaMask account. Keep the local server running. Do not expose the dev server to a public network.
 
@@ -56,12 +56,26 @@ Before deploying, prepare **thirteen** separate, non-zero EVM addresses, all dis
 
 The five emergency signers must be independent from the five redemption signers. The current 3-of-5 contracts use ECDSA recovery, so all ten threshold signers must be EOA addresses with separate private signing keys; hardware wallets can protect those EOA keys. Safe/ERC-1271 contract-wallet addresses are not supported by this version. Accounts derived from one recovery phrase or controlled by one person are not independent security domains. These wallets do not need DOTO merely to hold a role, but they will need gas if they submit transactions. Do not use the deployer address for any of the thirteen addresses.
 
+## DotOneSwap V3 market contracts
+
+The deployment app starts with these candidate addresses from the official DotOne V3 Core/Periphery deployment broadcast records on chain 505:
+
+| Contract | Candidate address |
+|---|---|
+| DotOneSwap V3 Factory | `0x97dbc1528eba37d8c35ae54bd21f2c9fe08d6e5e` |
+| NonfungiblePositionManager | `0x3668cf0db95bc8ffa866bda1cac49b30a1d63071` |
+| SwapRouter | `0x4f61f2bc2c265fd7d62066c5361499f8a036abc7` |
+
+The corresponding transaction hashes and source manifest URLs are documented in [SPOT_MARKETS_AND_LIQUIDITY.md](SPOT_MARKETS_AND_LIQUIDITY.md). These are deployment-record candidates, not a live verification claim. The MetaMask preflight uses the connected chain 505 RPC to require runtime bytecode at all three addresses, checks that both periphery contracts reference the configured Factory, and reads fee-tier tick spacing for 500, 3000 and 10000. The TOMAN MarketRegistry constructor repeats the runtime-code and factory-link checks.
+
+The MarketRegistry receives its `DEFAULT_ADMIN_ROLE` as the existing TomanTimelock at deployment. The LP vault is immutably bound to that same Timelock. USDT, DAI and W-DOTO token addresses are deliberately not configured by deployment: a quote token must be added later with its independently verified runtime code hash and decimals, then enabled by governance together with a reference market price. A V3 Router or MarketRegistry deployment does not by itself create a pool or fund liquidity.
+
 ## Execution phases
 
-1. **Connect and preflight:** connect MetaMask, switch/add DotOne, confirm the deployer address, enter thirteen unique addresses, acknowledge the mainnet warning, and run preflight. Preflight checks chain ID, connected account, five operational/attestor roles, five redemption signers, five emergency signers and all ten local artifacts. It reads the live DOTO balance; it does not claim that a fixed balance is sufficient.
-2. **Deploy core:** deploy TomanToken, TomanEmergencyCouncil, ReserveRegistry, IssuanceController, RedemptionController, TomanTimelock, IdentityRegistry, HolderAssembly, CoalitionManager and DualChamberGovernor. Each creation is a separate MetaMask confirmation. Each mined address and transaction receipt is saved in browser local storage so the sequence can resume after interruption.
-3. **Configure:** set the one-time token issuance controller; grant RedemptionController its reserve-consumption role; grant EmergencyCouncil the pause, unpause and temporary-freeze roles; give Timelock the pause/unpause recovery roles; configure HolderAssembly and Governor permissions; transfer core-contract and council administration to Timelock; then remove the deployer's bootstrap privileges.
-4. **Verify:** read contract code, contract links, both independent 3-of-5 signer configurations, temporary-freeze/appeal role holders, Timelock recovery roles, admin role holders, Governor proposer/canceller permissions, open executor role and the 72-hour minimum delay.
+1. **Connect and preflight:** connect MetaMask, switch/add DotOne, confirm the deployer address, enter thirteen unique operational/attestor/signer addresses and the three DotOne V3 candidate contract addresses, acknowledge the mainnet warning, and run preflight. Preflight checks chain ID, connected account, both independent five-key signer groups, all twelve local artifacts, V3 runtime code, periphery Factory links and fee tiers. It reads the live DOTO balance; it does not claim that a fixed balance is sufficient.
+2. **Deploy contracts:** deploy TomanToken, TomanEmergencyCouncil, ReserveRegistry, IssuanceController, RedemptionController, TomanTimelock, IdentityRegistry, HolderAssembly, CoalitionManager, DualChamberGovernor, TomanMarketRegistry and TomanGovernedLiquidityVault. The market registry is assigned to Timelock at construction; the LP vault is immutably controlled by Timelock. Each creation is a separate MetaMask confirmation. Each mined address and transaction receipt is saved in browser local storage so the sequence can resume after interruption.
+3. **Configure:** set the one-time token issuance controller; grant RedemptionController reserve-consumption and frozen-refund roles; grant EmergencyCouncil the pause, unpause and temporary-freeze roles; give Timelock the pause/unpause recovery roles; configure HolderAssembly and Governor permissions; ensure core-contract and MarketRegistry administration belongs to Timelock; then remove the deployer's bootstrap privileges. USDT, DAI and W-DOTO remain disabled until their official DotOne token addresses and runtime code hashes are verified and approved.
+4. **Verify:** read code for all twelve TOMAN contracts and the three external V3 contracts; verify TOMAN/registry/position-manager/router links, both independent 3-of-5 signer configurations, temporary-freeze/appeal role holders, Timelock-owned LP vault, Timelock recovery roles, admin role holders, Governor proposer/canceller permissions, open executor role, supported fee tiers and the 72-hour minimum delay.
 5. **Export:** export the public deployment manifest with contract addresses and transaction hashes, then independently verify each address and transaction in DotScan.
 
 The UI records each submitted transaction hash in browser storage before waiting for its receipt. On reload, it reconciles the saved hashes with DotOne, requires two confirmations, records a successfully deployed contract address from the receipt, and refuses to retry while the original transaction is still pending or cannot be found by the RPC. This avoids blindly deploying a duplicate contract after an interrupted browser session.\n\nIf a MetaMask transaction is rejected or fails, stop and inspect the log and current on-chain state. Re-open the local app and use the resume buttons; already recorded contract deployments and completed role operations are skipped after on-chain checks. Never clear browser storage or reset the local deployment state while a deployment is in progress.
@@ -80,6 +94,6 @@ This deployer does not deploy OracleRegistry, ConsentRegistry, AttestationVerifi
 
 ## Deployment-state storage
 
-The current deployer uses a v3 local-storage schema because it deploys an additional Emergency Council and requires a different set of role addresses. If this browser already contains v2 deployment data, the new app deliberately blocks deployment rather than silently ignoring the old contract addresses or pending transactions. Inspect/export the previous v2 manifest and transaction hashes, verify the on-chain state, and plan a deliberate migration or clean new deployment before proceeding. Do not clear the old browser storage as a workaround.
+The current deployer uses a v4 local-storage schema because it adds the DotOne V3 MarketRegistry and governed LP vault and records the external V3 contract addresses. If this browser already contains v2 or v3 deployment data, the new app deliberately blocks deployment rather than silently ignoring prior contract addresses or pending transactions. Inspect/export the previous manifest and transaction hashes, verify the on-chain state, and plan a deliberate migration or clean new deployment before proceeding. Do not clear the old browser storage as a workaround.
 
-The app stores only public addresses, transaction hashes and role-address inputs in this browser's local storage. It never stores wallet credentials. Export the JSON deployment manifest as an additional operational record. The manifest is not proof of reserve backing, audit completion, licensing or fiat redemption.
+The app stores only public addresses, transaction hashes, role addresses and V3 external contract addresses in this browser's local storage. It never stores wallet credentials. Export the JSON deployment manifest as an additional operational record. The manifest is not proof of reserve backing, audit completion, licensing or fiat redemption.
