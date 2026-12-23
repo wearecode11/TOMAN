@@ -2,10 +2,10 @@
 
 ## Contract responsibilities
 
-| Contract | Responsibility | Privileged role |
+| Contract | Responsibility | Privileged role or binding |
 | --- | --- | --- |
-| `TomanToken` | TOMAN ERC-20, votes, permit, burn, emergency pause | `MINTER_ROLE`, `PAUSER_ROLE`, `UNPAUSER_ROLE` |
-| `ReserveRegistry` | Reserve attestations and outstanding backing accounting | `ATTESTOR_ROLE`, `REDEMPTION_CONTROLLER_ROLE` |
+| `TomanToken` | TOMAN ERC-20, votes, permit, burn, emergency pause | One-time `issuanceController` binding; `PAUSER_ROLE`; `UNPAUSER_ROLE` |
+| `ReserveRegistry` | Reserve attestations and outstanding backing accounting | `ATTESTOR_ROLE`; `REDEMPTION_CONTROLLER_ROLE` |
 | `IssuanceController` | Reserve-capped, uniquely identified mint requests | `ISSUER_ROLE` |
 | `RedemptionController` | Escrow, cancel/reject, payout-confirmed burn | `REDEMPTION_OPERATOR_ROLE` |
 
@@ -16,6 +16,7 @@ Amounts are 18-decimal TOMAN base units.
 - `totalSupply <= verifiedBacking` is enforced when backing is reduced.
 - `availableBacking = max(verifiedBacking - totalSupply, 0)`.
 - Issuance cannot exceed `availableBacking`.
+- `TomanToken` permanently binds mint authority to one `IssuanceController` address; the binding cannot be replaced after configuration.
 - A completed redemption burns the escrowed TOMAN and decreases `verifiedBacking` by the same amount in one atomic transaction.
 - A pending, rejected, or cancelled redemption does not reduce backing.
 
