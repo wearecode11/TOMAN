@@ -92,7 +92,7 @@ contract TomanEmergencyCouncil is AccessControl, EIP712 {
 
         for (uint256 i; i < SIGNER_COUNT; ++i) {
             address signer = initialSigners[i];
-            if (signer == address(0) || signer == admin) revert InvalidSigner(signer);
+            if (signer == address(0) || signer == admin || signer.code.length != 0) revert InvalidSigner(signer);
             if (emergencySigners[signer]) revert DuplicateSigner(signer);
             emergencySigners[signer] = true;
             _signers[i] = signer;
@@ -103,7 +103,13 @@ contract TomanEmergencyCouncil is AccessControl, EIP712 {
     /// @dev On the deployed system DEFAULT_ADMIN_ROLE belongs only to the 72-hour governance timelock.
     function replaceSigner(address previousSigner, address newSigner) external onlyRole(DEFAULT_ADMIN_ROLE) {
         if (!emergencySigners[previousSigner]) revert UnknownSigner(previousSigner);
-        if (newSigner == address(0) || newSigner == msg.sender) revert InvalidSigner(newSigner);
+        if (
+            newSigner == address(0) ||
+            newSigner == msg.sender ||
+            newSigner == address(this) ||
+            newSigner == address(token) ||
+            newSigner.code.length != 0
+        ) revert InvalidSigner(newSigner);
         if (emergencySigners[newSigner]) revert DuplicateSigner(newSigner);
 
         for (uint256 i; i < SIGNER_COUNT; ++i) {
