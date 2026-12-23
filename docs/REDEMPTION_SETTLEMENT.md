@@ -129,7 +129,7 @@ The constructor requires at least two unique signers and a threshold of at least
 
 After deployment, the RedemptionController admin is transferred to the TomanTimelock. Signer addition/removal and threshold changes therefore require the governance timelock after the initial bootstrap. The contract will not allow reducing the signer set below the current threshold or lowering the threshold below two.
 
-Separate signer keys, hardware wallets or separately governed multisigs are strongly preferred. Five accounts derived from one recovery phrase are not five independent security domains. Never put signer private keys in the browser deployer, Git, chat, source code, or a committed environment file.
+The current signer verifier uses ECDSA recovery, so every configured signer must be an EOA address backed by a distinct signing key; hardware wallets can protect those EOA keys. Safe or other ERC-1271 smart-contract wallet addresses are not supported unless the contract is extended to use an ERC-1271-aware signature checker. Five EOA accounts derived from one recovery phrase or controlled by one person are not five independent security domains. Never put signer private keys in the browser deployer, Git, chat, source code, or a committed environment file.
 
 ## 7. Interfaces added
 
