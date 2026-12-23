@@ -48,7 +48,7 @@ The initial position requires two independently funded assets:
 1. **TOMAN inventory:** may be minted only after eligible reserve assets have actually been received into approved custody, reconciled, valued, haircut-adjusted, and attested under the multi-asset reserve policy. A planned deposit, an investor commitment, a market LP position, or an unverified balance is not backing.
 2. **DOTO inventory:** comes from a separately approved treasury/market-making budget. DOTO is used to form the market; it is not counted in \`ReserveRegistry.verifiedBacking\`.
 
-The initial token ratio must be derived from a documented TOMAN fiat denomination, a current DOTO/fiat reference price, and a reviewed launch price. Do not choose an arbitrary starting ratio: the first V3 pool initialization fixes the initial on-chain exchange price and can be vulnerable to arbitrage if it differs from external markets.
+The initial TOMAN/USDT ratio must be derived from the canonical denomination (1 TOMAN = 10 IRR) and a validated IRR-per-USDT reference price, then independently reviewed before pool initialization. Do not choose an arbitrary starting ratio: the first V3 pool initialization fixes the initial on-chain exchange price and can be vulnerable to arbitrage if it differs from external markets.
 
 No fixed token quantity, DOTO quantity, fee tier, or price range is pre-approved by this document. Those values must be generated from live, independently checked inputs and explicitly reviewed before signing.
 
