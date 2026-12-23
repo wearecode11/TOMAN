@@ -16,7 +16,7 @@ A Foundry/Solidity codebase for a proposed reserve-backed TOMAN token on an EVM-
 ### Dual-chamber governance
 
 - **IdentityRegistry** — binds one active identity commitment to one wallet. Attestors must perform off-chain uniqueness checks; raw personal data must never be published on-chain.
-- **HolderAssembly** — gives each verified identity one checkpointed human vote. Members can delegate directly or by EIP-712 signature. Delegation changes are checkpointed, so a proposal uses the delegation state at its snapshot.
+- **HolderAssembly** — gives each verified identity one checkpointed human vote. Members can delegate only to another currently verified member, directly or by EIP-712 signature. Direct delegation, revocation, and wallet recovery invalidate stale signed delegations. Delegation changes are checkpointed, so a proposal uses the delegation state at its snapshot.
 - **CoalitionManager** — lets verified members create and join coalitions and select a representative. Coalition membership itself does not create votes or move votes; every member must separately delegate their HolderAssembly vote to the representative.
 - **DualChamberGovernor** — uses historical TOMAN voting power and historical verified-human voting power. Both chambers must independently reach quorum and a two-thirds supermajority. Token quorum is 10% of historical supply; Holder Assembly quorum is 20% of historical verified members. Abstentions count toward quorum but not the decisive-vote denominator. Voting lasts seven days.
 - **TomanTimelock** — enforces at least 72 hours between scheduling and execution. Every governance proposal is subject to the delay.
@@ -63,7 +63,7 @@ Run the full deployment script only after the above checks, against a testnet fi
 forge script script/DeployToman.s.sol:DeployToman --rpc-url dotone --broadcast
 ```
 
-The script deploys the complete token, reserve, issuance, redemption, identity, assembly, coalition, governor, and timelock system. It grants the governor proposer/canceller rights, opens execution after the timelock, transfers contract admin roles to the timelock, and removes the temporary deployer's admin privileges. **Review all role addresses and the chain ID before broadcast.**
+The script deploys the complete token, reserve, issuance, redemption, identity, assembly, coalition, governor, and timelock system. It grants the governor proposer/canceller rights, opens execution after the timelock, transfers contract admin roles to the timelock, and removes the temporary deployer's admin privileges. It also rejects reused deployer keys for pause/identity roles and requires the identity, reserve, issuance, and redemption operators to be separated. **Review all role addresses and the chain ID before broadcast.**
 
 ## Still not implemented
 
