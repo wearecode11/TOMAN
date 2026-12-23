@@ -37,9 +37,8 @@ let signer;
 let deployer;
 let busy = false;
 let artifacts = {};
-let state = loadState();
-
 let legacyDeploymentStateDetected = false;
+let state = loadState();
 
 function loadState() {
   const current = localStorage.getItem(STORAGE_KEY);
