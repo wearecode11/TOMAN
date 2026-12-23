@@ -257,8 +257,8 @@ async function main(): Promise<void> {
       const evidenceIds = evidenceIdsRaw as string[];
       if (new Set(evidenceIds).size !== evidenceIds.length) throw new Error("DUPLICATE_EVIDENCE_ID");
       for (const id of evidenceIds) {
-        const stored = await evidenceStore.get(id);
-        if (stored.metadata.escrow.toLowerCase() !== address.toLowerCase()) throw new Error("EVIDENCE_FROM_DIFFERENT_TRADE");
+        const storedMetadata = await evidenceStore.getMetadata(id);
+        if (storedMetadata.escrow.toLowerCase() !== address.toLowerCase()) throw new Error("EVIDENCE_FROM_DIFFERENT_TRADE");
       }
       const evidenceIdsHash = keccak256(toHex(JSON.stringify(evidenceIds)));
       if (fieldString(body,"evidenceIdsHash").toLowerCase() !== evidenceIdsHash.toLowerCase()) {
@@ -437,21 +437,21 @@ async function main(): Promise<void> {
     const evidenceRead = req.url?.match(/^\/v1\/evidence\/([0-9a-f-]{36})\/read$/i);
     if (req.method === "POST" && evidenceRead) {
       const body = await bodyJson(req);
-      const result = await evidenceStore.get(evidenceRead[1]!);
+      const metadata = await evidenceStore.getMetadata(evidenceRead[1]!);
       const reader = fieldString(body, "reader");
       if (!isAddress(reader)) throw new Error("INVALID_READER");
       const readerAddress = getAddress(reader);
-      const allowed = await parties(result.metadata.escrow as Address);
+      const allowed = await parties(metadata.escrow as Address);
       if (!allowed.some((participant) => participant.toLowerCase() === readerAddress.toLowerCase())) {
         throw new Error("READER_NOT_A_TRADE_PARTICIPANT");
       }
       const deadline = fieldBigInt(body, "deadline");
       if (deadline < BigInt(Math.floor(Date.now() / 1000))) throw new Error("ACCESS_AUTHORIZATION_EXPIRED");
       const nonce = fieldBigInt(body, "nonce");
-      const evidenceIdHash = keccak256(toHex(result.metadata.id));
+      const evidenceIdHash = keccak256(toHex(metadata.id));
       const valid = await verifyTypedData({
         address: readerAddress,
-        domain: { name: "TOMAN Commerce Evidence", version: "1", chainId: cfg.chainId, verifyingContract: result.metadata.escrow as Address },
+        domain: { name: "TOMAN Commerce Evidence", version: "1", chainId: cfg.chainId, verifyingContract: metadata.escrow as Address },
         types: {
           EvidenceAccess: [
             { name: "evidenceIdHash", type: "bytes32" }, { name: "reader", type: "address" },
@@ -463,7 +463,8 @@ async function main(): Promise<void> {
         signature: signature(fieldString(body, "signature"))
       });
       if (!valid) throw new Error("INVALID_EVIDENCE_ACCESS_SIGNATURE");
-      await nonces.reserve(result.metadata.escrow.toLowerCase() + ":" + readerAddress.toLowerCase(), nonce);
+      await nonces.reserve(metadata.escrow.toLowerCase() + ":" + readerAddress.toLowerCase(), nonce);
+      const result = await evidenceStore.get(evidenceRead[1]!);
       send(res, 200, { metadata: result.metadata, dataBase64: Buffer.from(result.plaintext).toString("base64") });
       return;
     }
