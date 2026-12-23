@@ -76,7 +76,7 @@ The local app never handles private keys. It stores public deployment addresses,
 - A formal emergency council, selective freezing, appeals/dispute handling, and narrowly scoped emergency powers.
 - Cross-chain burn/mint bridge and replay-protected messaging. No bridge or destination-chain minting is enabled.
 - DotOne Swap V3 pool/LP-position integration and governed liquidity-NFT custody.
-- Per-asset IRR/USDT/DAI/DOTO reserve accounting, live custody integrations, bank APIs, price-oracle feeds, valuation/haircut enforcement, and production threshold-based redemption settlement.
+- Per-asset IRR/USDT/DAI/DOTO reserve accounting, live custody integrations, bank APIs, price-oracle feed submission, valuation/haircut enforcement, and production threshold-based redemption settlement.
 - Management dashboard and public holder/governance UI.
 - Legal assessment, independent audits, and testnet/mainnet launch procedures.
 
@@ -92,7 +92,10 @@ Cross-chain support must not be enabled until the canonical supply model and bri
 ## Phase 2 price-oracle core
 
 - `TomanPriceOracle` accepts EIP-712 signed reports from source-scoped signer quorums, permanently binds each signer to one source per pair, validates freshness and replay protection, aggregates source prices by median, and activates a circuit breaker on excessive deviation.
-- The off-chain `oracle-gateway/src/price-gateway.ts` adds provider-neutral source collection, freshness checks, durable nonce-store/signing interfaces, and EIP-712 report signing. It is not a live feed. Bit3's official machine-readable market-data API contract has not been verified, so no Bit3 endpoint or adapter is claimed.
+- `oracle-gateway/src/price-gateway.ts` provides provider-neutral source collection, freshness checks, durable nonce-store/signing interfaces, and EIP-712 report signing.
+- `oracle-gateway/src/market-data-adapters.ts` includes temporary public-data adapters: Nobitex `USDTIRT` order-book midpoint and Wallex `USDTTMN` timestamped trades for the common IRR/USDT pair, plus DotOne Swap's DOTO/USDT endpoint for a separate USDT-per-DOTO pair. Wallex's common-toman quote is multiplied by 10 to normalize to IRR.
+- The Nobitex and Wallex adapters can be configured as two separate source IDs with a pair quorum of two. DotOne's returned pool and wrapped-DOTO addresses still require independent on-chain verification. These adapters are not yet connected to a live polling/signer/submission service.
+- Bit3's official machine-readable market-data API remains unverified; no undocumented endpoint or scraping is used.
 - Details and operating boundaries: [docs/PRICE_ORACLE.md](docs/PRICE_ORACLE.md).
 
 ## Unit conventions
