@@ -57,6 +57,7 @@ contract HolderAssembly is EIP712 {
 
     function delegate(address delegatee) external {
         _requireVerifiedMember(msg.sender);
+        nonces[msg.sender] += 1; // invalidate any previously signed delegation
         _delegate(msg.sender, delegatee);
     }
 
