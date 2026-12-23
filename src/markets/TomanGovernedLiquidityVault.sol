@@ -197,8 +197,8 @@ contract TomanGovernedLiquidityVault is IERC721Receiver {
         _checkManagedPosition(tokenId);
         _checkDeadline(deadline);
 
-        (address token0, address token1, uint24 fee, , , uint128 currentLiquidity, , , ,) =
-            _positionCore(tokenId);
+        (address token0, address token1, uint24 fee, uint128 currentLiquidity) =
+            _positionState(tokenId);
         if (!marketRegistry.isSupportedMarket(token0, token1, fee)) {
             revert UnsupportedMarket(token0, token1, fee);
         }
@@ -237,7 +237,11 @@ contract TomanGovernedLiquidityVault is IERC721Receiver {
         _checkManagedPosition(tokenId);
         _checkDeadline(deadline);
 
-        (, , , , , uint128 currentLiquidity, , , ,) = _positionCore(tokenId);
+        (address positionToken0, address positionToken1, uint24 positionFee, uint128 currentLiquidity) =
+            _positionState(tokenId);
+        positionToken0;
+        positionToken1;
+        positionFee;
         if (liquidity == 0 || liquidity > currentLiquidity) revert InvalidPosition(tokenId);
 
         (amount0, amount1) = positionManager.decreaseLiquidity(
@@ -281,7 +285,11 @@ contract TomanGovernedLiquidityVault is IERC721Receiver {
         _checkManagedPosition(tokenId);
         _checkDeadline(deadline);
 
-        (, , , , , , , uint128 liquidity, , , ,) = positionManager.positions(tokenId);
+        (address positionToken0, address positionToken1, uint24 positionFee, uint128 liquidity) =
+            _positionState(tokenId);
+        positionToken0;
+        positionToken1;
+        positionFee;
 
         if (liquidity > 0) {
             positionManager.decreaseLiquidity(
@@ -319,7 +327,10 @@ contract TomanGovernedLiquidityVault is IERC721Receiver {
         if (managedPositions[tokenId]) revert PositionAlreadyManaged(tokenId);
         if (positionManager.ownerOf(tokenId) != address(this)) revert PositionNotOwnedByVault(tokenId);
 
-        (, , address token0, address token1, , , , , , , , ,) = positionManager.positions(tokenId);
+        (address token0, address token1, uint24 positionFee, uint128 positionLiquidity) =
+            _positionState(tokenId);
+        positionFee;
+        positionLiquidity;
         address toman = marketRegistry.tomanToken();
         address quoteAsset = token0 == toman ? token1 : (token1 == toman ? token0 : address(0));
         if (quoteAsset == address(0) || !marketRegistry.isKnownQuoteAsset(quoteAsset)) {
@@ -331,36 +342,43 @@ contract TomanGovernedLiquidityVault is IERC721Receiver {
         emit ExistingPositionAdopted(tokenId, quoteAsset);
     }
 
-    function _positionCore(uint256 tokenId)
+    function _positionState(uint256 tokenId)
         private
         view
-        returns (
-            address token0,
-            address token1,
-            uint24 fee,
-            int24 tickLower,
-            int24 tickUpper,
-            uint128 liquidity,
-            uint256 feeGrowth0,
-            uint256 feeGrowth1,
-            uint128 tokensOwed0,
-            uint128 tokensOwed1
-        )
+        returns (address token0, address token1, uint24 fee, uint128 liquidity)
     {
+        uint96 ignoredNonce;
+        address ignoredOperator;
+        int24 ignoredTickLower;
+        int24 ignoredTickUpper;
+        uint256 ignoredFeeGrowth0;
+        uint256 ignoredFeeGrowth1;
+        uint128 ignoredTokensOwed0;
+        uint128 ignoredTokensOwed1;
+
         (
-            ,
-            ,
+            ignoredNonce,
+            ignoredOperator,
             token0,
             token1,
             fee,
-            tickLower,
-            tickUpper,
+            ignoredTickLower,
+            ignoredTickUpper,
             liquidity,
-            feeGrowth0,
-            feeGrowth1,
-            tokensOwed0,
-            tokensOwed1
+            ignoredFeeGrowth0,
+            ignoredFeeGrowth1,
+            ignoredTokensOwed0,
+            ignoredTokensOwed1
         ) = positionManager.positions(tokenId);
+
+        ignoredNonce;
+        ignoredOperator;
+        ignoredTickLower;
+        ignoredTickUpper;
+        ignoredFeeGrowth0;
+        ignoredFeeGrowth1;
+        ignoredTokensOwed0;
+        ignoredTokensOwed1;
     }
 
     function _checkManagedPosition(uint256 tokenId) private view {
