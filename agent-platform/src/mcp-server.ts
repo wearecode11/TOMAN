@@ -33,6 +33,9 @@ export function mountMcp(
   if (!config.resourceUrl || !config.oauthMetadataJson) return false;
   const resourceUrl = new URL(config.resourceUrl);
   const oauthMetadata = JSON.parse(config.oauthMetadataJson) as OAuthMetadata;
+  if (process.env.NODE_ENV === "production" && (resourceUrl.protocol !== "https:" || !oauthMetadata.issuer.startsWith("https:"))) {
+    throw new Error("Production MCP resource and OAuth issuer URLs must use HTTPS");
+  }
   if (!oauthMetadata.issuer || !oauthMetadata.authorization_endpoint || !oauthMetadata.token_endpoint) {
     throw new Error("AGENT_OAUTH_METADATA_JSON is incomplete");
   }
