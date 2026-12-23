@@ -8,6 +8,13 @@ import {IssuanceController} from "../src/IssuanceController.sol";
 import {RedemptionController} from "../src/RedemptionController.sol";
 
 contract TomanCoreTest is Test {
+    bytes32 internal constant IRR_ID = keccak256("IRR");
+    bytes32 internal constant USDT_ID = keccak256("USDT");
+    bytes32 internal constant DAI_ID = keccak256("DAI");
+    bytes32 internal constant DOTO_ID = keccak256("DOTO");
+    bytes32 internal constant IRR_PER_USDT_ID = keccak256("IRR_PER_USDT");
+    bytes32 internal constant IRR_PER_DAI_ID = keccak256("IRR_PER_DAI");
+    bytes32 internal constant USDT_PER_DOTO_ID = keccak256("USDT_PER_DOTO");
     TomanToken internal token;
     ReserveRegistry internal reserves;
     IssuanceController internal issuance;
