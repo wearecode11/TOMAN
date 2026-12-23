@@ -6,11 +6,11 @@ This document defines the required implementation and operating model for TOMAN'
 
 **This is an implementation specification, not evidence that a pool, bank account, reserve, payment integration, or redemption service is live.** The current repository contains the TOMAN ERC-20, ReserveRegistry, IssuanceController, and RedemptionController. It does not yet contain a DotOne Swap V3 integration, LP-position custody flow, bank integration, or production payout attestation service.
 
-## 1. Market design: TOMAN / DOTO
+## 1. Market design: TOMAN / USDT first; DAI and W-DOTO later
 
-DotOne's published Swap product describes concentrated-liquidity positions with selectable fee tiers and price ranges. The intended first market is displayed to users as **TOMAN/DOTO**.
+The approved rollout is TOMAN/USDT as the first market, followed by TOMAN/DAI and then TOMAN/W-DOTO only when each token mapping, route, contract, liquidity budget, and operational risk has been verified. This is a rollout priority, not a claim that any market is deployed or liquid.
 
-A V3-style pool is an ERC-20-to-ERC-20 pool. DOTO is the chain's native gas asset, so the implementation must identify and verify the official wrapped-DOTO ERC-20 contract (W-DOTO) used by the DotOne Swap periphery. Do not invent or copy a wrapped-token address from another chain. The user-facing pair may be labelled TOMAN/DOTO, while the actual pool pair is expected to be TOMAN/W-DOTO.
+A V3-style pool is an ERC-20-to-ERC-20 pool. DOTO is the chain's native gas asset, so any future TOMAN/DOTO market must identify and verify the official wrapped-DOTO ERC-20 contract (W-DOTO) used by the DotOne Swap periphery. Do not invent or copy a wrapped-token address from another chain.
 
 Before any transaction, verify on DotOne chain ID 505:
 
@@ -106,7 +106,7 @@ The required issuance sequence is:
 
 The existing \`ReserveRegistry\` is an accounting and audit-reference contract. Its report hash does **not** independently prove a bank balance. Production issuance therefore depends on genuine custody, a reconciled source record, independent signers, and an audit trail outside the chain.
 
-Before launch, publish the legal denomination precisely (including whether a TOMAN unit means one toman or another rial conversion), eligible reserve assets, fees, cutoff times, redemption limits, and customer eligibility. Do not infer the legal peg from the token ticker or decimals.
+Before launch, publish the canonical denomination (**1 TOMAN = 10 IRR**), eligible reserve assets, fees, cutoff times, redemption limits, payout assets, and customer eligibility. Do not infer live market value or guaranteed redemption from the token ticker or decimals.
 
 ## 6. Fiat redemption flow
 
@@ -173,4 +173,4 @@ DotOne's developer guide currently labels its dedicated testnet as coming soon. 
 | Production oracle/price feeds and reserve dashboard | Not implemented |
 | Audit and legal authorization | Not completed |
 
-The first engineering milestone is to verify the exact DotOne V3 periphery and W-DOTO deployments, then implement the redemption attestation/state-machine upgrade and fork-tested liquidity tooling. No contract in this document has been deployed or funded by this change.
+The first engineering milestones are the canonical denomination and reserve model, a separately implemented price oracle, multi-asset reserve accounting, and threshold-based redemption settlement. Only after these foundations pass review should the team verify DotOne V3 periphery and implement fork-tested market tooling. No contract in this document has been deployed or funded by this change.
