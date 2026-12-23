@@ -166,6 +166,23 @@ export class AttachmentService {
     };
   }
 
+  async listForConversation(actor: Principal, conversationId: string): Promise<AttachmentMetadata[]> {
+    const conversation = conversationIdSchema.parse(conversationId);
+    const records = await this.store.list<AttachmentRecord>(actor.tenantId, actor.subject, "attachment");
+    return records
+      .filter((record) => record.conversationId === conversation)
+      .map((record) => ({
+        id: record.id,
+        fileName: record.fileName,
+        mimeType: record.mimeType,
+        sizeBytes: record.sizeBytes,
+        sha256: record.sha256,
+        extractionStatus: record.extractionStatus,
+        extractedCharacters: record.extractedText.length,
+        createdAt: record.createdAt
+      }));
+  }
+
   async loadForConversation(actor: Principal, conversationId: string, ids: string[]): Promise<{
     attachments: AttachmentMetadata[];
     context: string;
