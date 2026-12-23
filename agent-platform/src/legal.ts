@@ -23,6 +23,7 @@ const sourceInputSchema = z.object({
   "effectiveTo must not be before effectiveFrom");
 
 export type LegalSourceInput = z.input<typeof sourceInputSchema>;
+const LEGAL_CORPUS_OWNER = "__tenant_legal_corpus__";
 
 export interface LegalSourceSearchResult {
   sourceId: string;
@@ -53,7 +54,7 @@ export class LegalKnowledgeService {
       retrievedAt: new Date().toISOString(),
       verifiedBy: actor.subject
     };
-    await this.store.put(actor.tenantId, actor.subject, "legal-source", record.id, record);
+    await this.store.put(actor.tenantId, LEGAL_CORPUS_OWNER, "legal-source", record.id, record);
     return record;
   }
 
@@ -61,7 +62,7 @@ export class LegalKnowledgeService {
     const normalized = query.trim().toLocaleLowerCase();
     if (normalized.length < 2) throw new Error("QUERY_TOO_SHORT");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(asOf)) throw new Error("INVALID_AS_OF_DATE");
-    const records = await this.store.list<LegalSourceRecord>(actor.tenantId, actor.subject, "legal-source");
+    const records = await this.store.list<LegalSourceRecord>(actor.tenantId, LEGAL_CORPUS_OWNER, "legal-source");
     return records
       .filter((record) => record.jurisdiction.toLowerCase() === jurisdiction.toLowerCase())
       .filter((record) => record.publicationDate <= asOf)
