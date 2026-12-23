@@ -61,7 +61,7 @@ For production:
 - Use at least two genuinely independent market-data sources for spot valuation where available.
 - For leveraged trading and liquidations, require multiple independent sources; never use one exchange feed as the sole trigger.
 - A quorum of several signers for one exchange is signer redundancy, **not** multiple independent price sources.
-- Do not reuse the same signer across multiple sources in a single update.
+- Each signer is permanently bound to one source for a given pair; signer rotation uses a new key. This prevents a single key from being presented as independent corroboration across sources.
 - Source IDs, signer quorums, pair configuration, and admin roles must be governed and timelocked.
 - A stale, missing, divergent, or circuit-broken price must halt issuance and new risk-increasing actions.
 
