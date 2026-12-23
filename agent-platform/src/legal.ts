@@ -46,13 +46,16 @@ export class LegalKnowledgeService {
 
   async ingest(actor: Principal, input: unknown): Promise<LegalSourceRecord> {
     const value = sourceInputSchema.parse(input);
+    if (value.status === "active" && !actor.scopes.includes("legal:sources:verify")) {
+      throw new Error("LEGAL_SOURCE_VERIFICATION_SCOPE_REQUIRED");
+    }
     const record: LegalSourceRecord = {
       ...value,
       id: randomUUID(),
       tenantId: actor.tenantId,
       sourceSha256: createHash("sha256").update(value.content, "utf8").digest("hex"),
       retrievedAt: new Date().toISOString(),
-      verifiedBy: actor.subject
+      verifiedBy: value.status === "active" ? actor.subject : "unverified"
     };
     await this.store.put(actor.tenantId, LEGAL_CORPUS_OWNER, "legal-source", record.id, record);
     return record;
@@ -68,7 +71,7 @@ export class LegalKnowledgeService {
       .filter((record) => record.publicationDate <= asOf)
       .filter((record) => !record.effectiveFrom || record.effectiveFrom <= asOf)
       .filter((record) => !record.effectiveTo || record.effectiveTo >= asOf)
-      .filter((record) => record.status === "active" || record.status === "unverified")
+      .filter((record) => record.status === "active")
       .map((record) => {
         const haystack = (record.title + "\n" + record.officialIdentifier + "\n" + record.content).toLocaleLowerCase();
         const score = normalized.split(/\s+/).filter((term) => haystack.includes(term)).length;
