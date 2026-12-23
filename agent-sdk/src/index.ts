@@ -65,6 +65,17 @@ export interface AgentAttachmentMetadata {
   createdAt: string;
 }
 
+export interface AgentAttachmentMetadata {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  sha256: string;
+  extractionStatus: "extracted" | "no_text";
+  extractedCharacters: number;
+  createdAt: string;
+}
+
 export interface AgentChatResponse {
   conversationId: string;
   message: string;
@@ -75,6 +86,7 @@ export interface AgentChatResponse {
   requiresHumanReview: boolean;
   citations: AgentCitation[];
   artifacts: AgentArtifactMetadata[];
+  attachments: AgentAttachmentMetadata[];
   attachments: AgentAttachmentMetadata[];
 }
 
@@ -183,6 +195,42 @@ export class TomanAgentClient {
 
   async getArtifact(id: string): Promise<AgentArtifact> {
     return this.request(`/v1/artifacts/${encodeURIComponent(id)}`);
+  }
+
+  async uploadAttachment(input: {
+    conversationId: string;
+    fileName: string;
+    mimeType: string;
+    bytes: Uint8Array;
+  }): Promise<{ attachment: AgentAttachmentMetadata }> {
+    const token = await this.getAccessToken();
+    if (!token) throw new Error("ACCESS_TOKEN_REQUIRED");
+    const params = new URLSearchParams({ fileName: input.fileName });
+    const response = await this.fetchImpl(
+      `${this.baseUrl}/v1/conversations/${encodeURIComponent(input.conversationId)}/attachments?${params.toString()}`,
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${token}`,
+          accept: "application/json",
+          "content-type": "application/octet-stream",
+          "x-file-mime": input.mimeType
+        },
+        body: input.bytes as BodyInit,
+        cache: "no-store"
+      }
+    );
+    const body: unknown = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const code = body && typeof body === "object" && "error" in body && typeof body.error === "string"
+        ? body.error : "ATTACHMENT_UPLOAD_FAILED";
+      throw new TomanAgentApiError(response.status, code);
+    }
+    return body as { attachment: AgentAttachmentMetadata };
+  }
+
+  async listAttachments(conversationId: string): Promise<{ attachments: AgentAttachmentMetadata[] }> {
+    return this.request(`/v1/conversations/${encodeURIComponent(conversationId)}/attachments`);
   }
 
   async uploadAttachment(input: {
