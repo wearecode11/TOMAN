@@ -148,9 +148,11 @@ contract TomanPriceOracleTest is Test {
     }
 
     function testReportExpiryMustFollowObservationTime() external {
+        vm.warp(1_000);
         (TomanPriceOracle.PriceReport[] memory reports, address[][] memory signers, bytes[][] memory signatures) =
             _twoSourceBatch(1_000_000e18, 1_002_000e18, 1);
-        reports[0].validUntil = reports[0].observedAt - 1;
+        reports[0].observedAt = 1_010;
+        reports[0].validUntil = 1_005;
         signatures[0][0] = _signature(reports[0], PK_A);
 
         vm.expectRevert(TomanPriceOracle.InvalidReport.selector);
