@@ -111,14 +111,22 @@ function deviationBps(next: bigint, previous: bigint): bigint {
  */
 export class TomanPriceGateway {
   private readonly signerSets = new Map<Hex, PriceSignerSet>();
+  private readonly config: PriceGatewayConfig;
+  private readonly adapters: readonly PriceSourceAdapter[];
+  private readonly nonces: PriceNonceReservationStore;
+  private readonly now: () => number;
 
   constructor(
-    private readonly config: PriceGatewayConfig,
-    private readonly adapters: readonly PriceSourceAdapter[],
+    config: PriceGatewayConfig,
+    adapters: readonly PriceSourceAdapter[],
     signerSets: readonly PriceSignerSet[],
-    private readonly nonces: PriceNonceReservationStore,
-    private readonly now: () => number = () => Math.floor(Date.now() / 1000),
+    nonces: PriceNonceReservationStore,
+    now: () => number = () => Math.floor(Date.now() / 1000),
   ) {
+    this.config = config;
+    this.adapters = adapters;
+    this.nonces = nonces;
+    this.now = now;
     if (!isBytes32(config.pairId)) throw new PriceGatewayError("INVALID_PAIR", "pairId must be bytes32");
     if (!isAddress(config.verifyingContract)) {
       throw new PriceGatewayError("INVALID_VERIFIER", "verifyingContract must be an EVM address");
