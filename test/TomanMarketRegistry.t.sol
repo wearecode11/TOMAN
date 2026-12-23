@@ -103,6 +103,10 @@ contract MockMarketPositionManager {
     mapping(uint256 => int24) private _tickLower;
     mapping(uint256 => int24) private _tickUpper;
     mapping(uint256 => uint128) private _liquidity;
+    mapping(uint256 => uint256) private _positionAmount0;
+    mapping(uint256 => uint256) private _positionAmount1;
+    mapping(uint256 => uint256) private _tokensOwed0;
+    mapping(uint256 => uint256) private _tokensOwed1;
 
     constructor(address factory_, address pool_) {
         factory = factory_;
@@ -142,36 +146,80 @@ contract MockMarketPositionManager {
         _tickLower[tokenId] = params.tickLower;
         _tickUpper[tokenId] = params.tickUpper;
         _liquidity[tokenId] = liquidity;
+        _positionAmount0[tokenId] = amount0;
+        _positionAmount1[tokenId] = amount1;
 
         IERC721Receiver(params.recipient).onERC721Received(msg.sender, address(0), tokenId, "");
     }
 
-    function increaseLiquidity(IDotOneV3PositionManager.IncreaseLiquidityParams calldata)
+    function increaseLiquidity(IDotOneV3PositionManager.IncreaseLiquidityParams calldata params)
         external
-        pure
-        returns (uint128, uint256, uint256)
+        returns (uint128 liquidity, uint256 amount0, uint256 amount1)
     {
-        revert("not implemented in mock");
+        require(_owners[params.tokenId] == msg.sender, "not position owner");
+        IERC20(_token0[params.tokenId]).transferFrom(msg.sender, address(this), params.amount0Desired);
+        IERC20(_token1[params.tokenId]).transferFrom(msg.sender, address(this), params.amount1Desired);
+        liquidity = uint128(params.amount0Desired + params.amount1Desired);
+        amount0 = params.amount0Desired;
+        amount1 = params.amount1Desired;
+        _liquidity[params.tokenId] += liquidity;
+        _positionAmount0[params.tokenId] += amount0;
+        _positionAmount1[params.tokenId] += amount1;
     }
 
-    function decreaseLiquidity(IDotOneV3PositionManager.DecreaseLiquidityParams calldata)
+    function decreaseLiquidity(IDotOneV3PositionManager.DecreaseLiquidityParams calldata params)
         external
-        pure
-        returns (uint256, uint256)
+        returns (uint256 amount0, uint256 amount1)
     {
-        revert("not implemented in mock");
+        require(_owners[params.tokenId] == msg.sender, "not position owner");
+        uint128 currentLiquidity = _liquidity[params.tokenId];
+        require(params.liquidity > 0 && params.liquidity <= currentLiquidity, "invalid liquidity");
+        amount0 = _positionAmount0[params.tokenId] * params.liquidity / currentLiquidity;
+        amount1 = _positionAmount1[params.tokenId] * params.liquidity / currentLiquidity;
+        require(amount0 >= params.amount0Min && amount1 >= params.amount1Min, "slippage");
+        _liquidity[params.tokenId] = currentLiquidity - params.liquidity;
+        _positionAmount0[params.tokenId] -= amount0;
+        _positionAmount1[params.tokenId] -= amount1;
+        _tokensOwed0[params.tokenId] += amount0;
+        _tokensOwed1[params.tokenId] += amount1;
     }
 
-    function collect(IDotOneV3PositionManager.CollectParams calldata)
+    function collect(IDotOneV3PositionManager.CollectParams calldata params)
         external
-        pure
-        returns (uint256, uint256)
+        returns (uint256 amount0, uint256 amount1)
     {
-        revert("not implemented in mock");
+        require(_owners[params.tokenId] == msg.sender, "not position owner");
+        amount0 = _tokensOwed0[params.tokenId] > params.amount0Max
+            ? params.amount0Max
+            : _tokensOwed0[params.tokenId];
+        amount1 = _tokensOwed1[params.tokenId] > params.amount1Max
+            ? params.amount1Max
+            : _tokensOwed1[params.tokenId];
+        _tokensOwed0[params.tokenId] -= amount0;
+        _tokensOwed1[params.tokenId] -= amount1;
+        IERC20(_token0[params.tokenId]).transfer(params.recipient, amount0);
+        IERC20(_token1[params.tokenId]).transfer(params.recipient, amount1);
     }
 
-    function burn(uint256) external pure {
-        revert("not implemented in mock");
+    function burn(uint256 tokenId) external {
+        require(_owners[tokenId] == msg.sender, "not position owner");
+        require(
+            _liquidity[tokenId] == 0 &&
+            _tokensOwed0[tokenId] == 0 &&
+            _tokensOwed1[tokenId] == 0,
+            "position not cleared"
+        );
+        delete _owners[tokenId];
+        delete _token0[tokenId];
+        delete _token1[tokenId];
+        delete _fee[tokenId];
+        delete _tickLower[tokenId];
+        delete _tickUpper[tokenId];
+        delete _liquidity[tokenId];
+        delete _positionAmount0[tokenId];
+        delete _positionAmount1[tokenId];
+        delete _tokensOwed0[tokenId];
+        delete _tokensOwed1[tokenId];
     }
 
     function positions(uint256 tokenId)
@@ -422,6 +470,115 @@ contract TomanMarketRegistryTest is Test {
         assertTrue(vault.managedPositions(tokenId));
         assertEq(vault.positionQuoteAsset(tokenId), address(usdt));
         assertEq(manager.ownerOf(tokenId), address(vault));
+    }
+
+    function testOnlyGovernanceCanManageAnExistingPosition() public {
+        (uint256 tokenId,,,,) = _createPosition();
+        address outsider = address(0xBEEF);
+
+        vm.startPrank(outsider);
+        vm.expectRevert(
+            abi.encodeWithSelector(TomanGovernedLiquidityVault.UnauthorizedGovernance.selector, outsider)
+        );
+        vault.increaseLiquidity(tokenId, 100, 100, 1, 1, block.timestamp + 5 minutes);
+        vm.expectRevert(
+            abi.encodeWithSelector(TomanGovernedLiquidityVault.UnauthorizedGovernance.selector, outsider)
+        );
+        vault.decreaseLiquidity(tokenId, 100, 1, 1, block.timestamp + 5 minutes);
+        vm.expectRevert(
+            abi.encodeWithSelector(TomanGovernedLiquidityVault.UnauthorizedGovernance.selector, outsider)
+        );
+        vault.collectFees(tokenId, type(uint128).max, type(uint128).max);
+        vm.expectRevert(
+            abi.encodeWithSelector(TomanGovernedLiquidityVault.UnauthorizedGovernance.selector, outsider)
+        );
+        vault.closePosition(tokenId, 1, 1, block.timestamp + 5 minutes);
+        vm.stopPrank();
+    }
+
+    function testIncreaseLiquidityUsesExactTemporaryApprovals() public {
+        (uint256 tokenId,,,) = _createPosition();
+        address token0 = address(toman) < address(usdt) ? address(toman) : address(usdt);
+        address token1 = address(toman) < address(usdt) ? address(usdt) : address(toman);
+        MockMarketERC20(token0).mint(address(vault), 500);
+        MockMarketERC20(token1).mint(address(vault), 700);
+
+        (uint128 increased, uint256 amount0, uint256 amount1) =
+            vault.increaseLiquidity(tokenId, 500, 700, 1, 1, block.timestamp + 5 minutes);
+
+        assertEq(increased, 1_200);
+        assertEq(amount0, 500);
+        assertEq(amount1, 700);
+        assertEq(MockMarketERC20(token0).allowance(address(vault), address(manager)), 0);
+        assertEq(MockMarketERC20(token1).allowance(address(vault), address(manager)), 0);
+    }
+
+    function testDecreaseAndCollectReturnsAssetsOnlyToTimelock() public {
+        (uint256 tokenId,,,) = _createPosition();
+        (uint256 amount0, uint256 amount1) =
+            vault.decreaseLiquidity(tokenId, 1_500, 1, 1, block.timestamp + 5 minutes);
+        assertEq(amount0, 500);
+        assertEq(amount1, 1_000);
+
+        (uint256 collected0, uint256 collected1) =
+            vault.collectFees(tokenId, type(uint128).max, type(uint128).max);
+        assertEq(collected0, 500);
+        assertEq(collected1, 1_000);
+
+        address token0 = address(toman) < address(usdt) ? address(toman) : address(usdt);
+        address token1 = address(toman) < address(usdt) ? address(usdt) : address(toman);
+        assertEq(MockMarketERC20(token0).balanceOf(address(this)), 500);
+        assertEq(MockMarketERC20(token1).balanceOf(address(this)), 1_000);
+    }
+
+    function testClosePositionUnwindsCollectsToTimelockAndBurnsNft() public {
+        (uint256 tokenId,,,) = _createPosition();
+        (uint256 collected0, uint256 collected1) =
+            vault.closePosition(tokenId, 1, 1, block.timestamp + 5 minutes);
+        assertEq(collected0, 1_000);
+        assertEq(collected1, 2_000);
+        assertFalse(vault.managedPositions(tokenId));
+        assertEq(MockMarketERC20(address(toman)).balanceOf(address(this)) +
+            MockMarketERC20(address(usdt)).balanceOf(address(this)), 3_000);
+    }
+
+    function testDisablingQuotePreventsAddingLiquidityButAllowsExit() public {
+        (uint256 tokenId,,,) = _createPosition();
+        registry.setQuoteAssetEnabled(TomanMarketRegistry.QuoteAssetKind.USDT, false);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                TomanGovernedLiquidityVault.UnsupportedMarket.selector,
+                address(toman) < address(usdt) ? address(toman) : address(usdt),
+                address(toman) < address(usdt) ? address(usdt) : address(toman),
+                500
+            )
+        );
+        vault.increaseLiquidity(tokenId, 1, 1, 0, 0, block.timestamp + 5 minutes);
+
+        // A disabled quote prevents new exposure, but withdrawal/collection remains possible.
+        vault.closePosition(tokenId, 0, 0, block.timestamp + 5 minutes);
+        assertFalse(vault.managedPositions(tokenId));
+    }
+
+    function _createPosition()
+        internal
+        returns (uint256 tokenId, uint128 liquidity, uint256 amount0, uint256 amount1)
+    {
+        address token0 = address(toman) < address(usdt) ? address(toman) : address(usdt);
+        address token1 = address(toman) < address(usdt) ? address(usdt) : address(toman);
+        MockMarketERC20(token0).mint(address(vault), 1_000);
+        MockMarketERC20(token1).mint(address(vault), 2_000);
+        (tokenId, liquidity, amount0, amount1,) = vault.createPosition(
+            address(usdt),
+            500,
+            -100,
+            100,
+            1_000,
+            2_000,
+            1,
+            1,
+            block.timestamp + 5 minutes
+        );
     }
 
     function testExistingPoolPriceMustBeWithinGovernedDeviation() public {
