@@ -8,10 +8,11 @@ A Foundry/Solidity codebase for a proposed reserve-backed TOMAN token on an EVM-
 
 ### Reserve-backed token core
 
-- **TomanToken** — ERC-20 named `Iranian Toman`, symbol `TOMAN`, 18 decimals, Permit, Votes checkpoints, holder burn, and emergency pause. Pausing and unpausing are separate roles. The mint controller is configured exactly once.
+- **TomanToken** — ERC-20 named `Iranian Toman`, symbol `TOMAN`, 18 decimals, Permit, Votes checkpoints, holder burn, emergency global pause, temporary per-account freeze (maximum 72 hours), appeal records, and governance-only long-term freeze. Normal transfers remain permissionless unless the token is globally paused or one endpoint is frozen.
 - **ReserveRegistry (multi-asset ledger)** — records separate IRR/USDT/DAI/DOTO quantities, values priced assets through the source-aware oracle, applies haircuts, per-asset quantity/value caps, concentration limits and a global reserve cap, then exposes unused backing in TOMAN base units. It can quote, lock, release and consume exact per-asset quantities for redemption. Quantities remain off-chain custody attestations, not on-chain proof of bank or custodian balances.
 - **IssuanceController** — only authorized issuers can mint, and each issuance is capped by `verifiedBacking - totalSupply`. Each issuance ID is single-use.
 - **RedemptionController (request-bound threshold settlement)** — fixes the selected payout asset, oracle quote, exact payout quantity, beneficiary commitment and expiry at request time; locks the matching reserve amount; requires 3-of-5 EIP-712 approvals to start processing and a separate 3-of-5 attestation after the external payout; supports requester cancellation, rejection, disputes and expiry; then atomically burns TOMAN and consumes the exact reserved asset quantity. The signature quorum attests to an off-chain payment and does not independently prove a bank transfer. The signed payout timestamp must fall before the request deadline; it may be submitted later with a fresh quorum attestation. Only Pending requests can be auto-refunded on expiry; Processing/Disputed requests require threshold resolution.
+- **TomanEmergencyCouncil** — separate from the redemption signer group. Exactly five configured signers, fixed 3-of-5 EIP-712 threshold, fresh action deadlines and replay-protected nonces. It can pause/unpause the token, temporarily freeze one account for at most 72 hours and resolve appeals. It cannot mint, seize, transfer or withdraw assets. Signer rotation belongs to the governance timelock.
 
 ### Dual-chamber governance
 
@@ -19,7 +20,7 @@ A Foundry/Solidity codebase for a proposed reserve-backed TOMAN token on an EVM-
 - **HolderAssembly** — gives each verified identity one checkpointed human vote. Members can delegate only to another currently verified member, directly or by EIP-712 signature. Direct delegation, revocation, and wallet recovery invalidate stale signed delegations. Delegation changes are checkpointed, so a proposal uses the delegation state at its snapshot.
 - **CoalitionManager** — lets verified members create and join coalitions and select a representative. Coalition membership itself does not create votes or move votes; every member must separately delegate their HolderAssembly vote to the representative.
 - **DualChamberGovernor** — uses historical TOMAN voting power and historical verified-human voting power. Both chambers must independently reach quorum and a two-thirds supermajority. Token quorum is 10% of historical supply; Holder Assembly quorum is 20% of historical verified members. Abstentions count toward quorum but not the decisive-vote denominator. Voting lasts seven days.
-- **TomanTimelock** — enforces at least 72 hours between scheduling and execution. Every governance proposal is subject to the delay.
+- **TomanTimelock** — enforces at least 72 hours between scheduling and execution. Every governance proposal is subject to the delay. It also holds delayed pause/unpause recovery rights and the administration of the Emergency Council.
 
 ## Governance rules in this release
 
@@ -29,7 +30,9 @@ A Foundry/Solidity codebase for a proposed reserve-backed TOMAN token on an EVM-
 4. **Dual approval:** failure to reach quorum or the two-thirds approval threshold in either chamber defeats the proposal.
 5. **Coalitions:** a coalition is an organizing tool, not a voting entity. It cannot manufacture or multiply voting units.
 6. **Execution:** a successful proposal must be queued and executed through the timelock. Execution is permissionless after the minimum delay.
-7. **Administration:** the deployment script transfers token, reserve, issuance, redemption, and identity-registry administration to the timelock. The temporary deployer renounces admin roles.
+7. **Administration:** the deployment script transfers token, Emergency Council, reserve, issuance, redemption, and identity-registry administration to the timelock. The temporary deployer renounces admin and bootstrap pause roles.
+
+Long-term account restrictions can be set only by the two-chamber Governor through the 72-hour Timelock. An accepted emergency appeal releases only the temporary emergency freeze; it cannot bypass a separate governance freeze. A frozen account can submit an evidence commitment on-chain, but the actual case evidence and personal data must stay off-chain. See [docs/EMERGENCY_COUNCIL.md](docs/EMERGENCY_COUNCIL.md).
 
 ## Identity and privacy limitations
 
@@ -52,7 +55,8 @@ forge test -vvv
 
 Canonical economic rules and Phase 1 status: [docs/TOMAN_ECONOMIC_SPEC.md](docs/TOMAN_ECONOMIC_SPEC.md).  
 Liquidity, multi-asset reserve, and redemption design: [docs/LIQUIDITY_AND_FIAT_SETTLEMENT.md](docs/LIQUIDITY_AND_FIAT_SETTLEMENT.md).  
-Redemption contract and settlement runbook: [docs/REDEMPTION_SETTLEMENT.md](docs/REDEMPTION_SETTLEMENT.md).
+Redemption contract and settlement runbook: [docs/REDEMPTION_SETTLEMENT.md](docs/REDEMPTION_SETTLEMENT.md).  
+Emergency council, temporary freezes and appeals: [docs/EMERGENCY_COUNCIL.md](docs/EMERGENCY_COUNCIL.md).
 Delivery plan: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 The preferred path for a MetaMask account is the local browser deployer:
@@ -60,8 +64,8 @@ The preferred path for a MetaMask account is the local browser deployer:
 1. Read [MetaMask mainnet deployment instructions](docs/METAMASK_MAINNET_DEPLOYMENT.md).
 2. From PowerShell at the repository root, run `.\script\prepare-metamask-deploy.ps1`.
 3. Open `http://127.0.0.1:5173` in the same browser profile as MetaMask.
-4. Connect the intended deployer wallet, switch to DotOne (chain ID 505), and enter ten unique operational/settlement addresses: the six existing role addresses plus four additional redemption signers. The existing `REDEMPTION_OPERATOR` field is settlement signer 1; the deployment creates a 3-of-5 signer quorum.
-5. Run preflight, deploy the nine contracts with individual MetaMask confirmations, run the configuration/admin-transfer phase, verify on-chain permissions, and export the public deployment manifest.
+4. Connect the intended deployer wallet, switch to DotOne (chain ID 505), and enter thirteen unique addresses: reserve attestor, issuer, five redemption signers, identity attestor and five independent emergency signers. The existing `REDEMPTION_OPERATOR` field remains settlement signer 1; the two 3-of-5 groups are separate.
+5. Run preflight, deploy ten contracts with individual MetaMask confirmations, run the configuration/admin-transfer phase, verify on-chain permissions, and export the public deployment manifest.
 
 The local app never handles private keys. It stores public deployment addresses, transaction hashes and role addresses in browser local storage so a partially completed process can resume. Generated ABI/bytecode artifacts are copied from Foundry's `out/` directory and are ignored by Git.
 
@@ -74,7 +78,7 @@ The local app never handles private keys. It stores public deployment addresses,
 ## Still not implemented
 
 - A multi-provider or zero-knowledge identity credential system. Current uniqueness depends on trusted attestors.
-- A formal emergency council, selective freezing, appeals/dispute handling, and narrowly scoped emergency powers.
+- A staffed off-chain emergency case-management service, external evidence review portal, and operational incident-response team. The on-chain 3-of-5 council, 72-hour temporary freeze and appeal primitives are implemented; independent audit and legal review are still outstanding.
 - Cross-chain burn/mint bridge and replay-protected messaging. No bridge or destination-chain minting is enabled.
 - DotOne Swap V3 pool/LP-position integration and governed liquidity-NFT custody.
 - Live reserve custody integrations, independent threshold reserve attestation, authorized bank/payment APIs, production price-oracle polling/signing/submission, and production settlement signer key-management/payment operations.
