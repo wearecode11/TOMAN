@@ -27,7 +27,7 @@ test("builds verifier-compatible payload and sorts signer addresses",async()=>{
  assert.equal(result.signatures.length,2);assert.equal(result.signatures[0]!.signer,"0x0000000000000000000000000000000000000001");
  assert.equal(result.payload.consentId,request.consentId);assert.equal(result.payload.nonce,7);assert.equal(calls.consent,1);assert.equal(calls.evidence,2);assert.deepEqual(calls.audit,["attestation.issued"]);
 });
-test("rejects sensitive claims without explicit consent",async()=>{const {gateway,calls}=setup();await assert.rejects(()=>gateway.issue({...request,consentId:undefined}),{code:"CONSENT_REQUIRED"});assert.equal(calls.evidence,0);});
+test("rejects sensitive claims without explicit consent",async()=>{const {gateway,calls}=setup();const {consentId: _consentId,...withoutConsent}=request;await assert.rejects(()=>gateway.issue(withoutConsent),{code:"CONSENT_REQUIRED"});assert.equal(calls.evidence,0);});
 test("rejects conflicting provider values",async()=>{const {gateway,calls}=setup({conflict:true});await assert.rejects(()=>gateway.issue(request),{code:"SOURCE_CONFLICT"});assert.equal(calls.evidence,0);});
 test("rejects expired provider responses",async()=>{const {gateway}=setup({expired:true});await assert.rejects(()=>gateway.issue(request),{code:"INVALID_PROVIDER_RESPONSE"});});
 test("enforces claim-specific maximum lifetime",async()=>{const {gateway}=setup({maxLifetime:100});await assert.rejects(()=>gateway.issue(request),{code:"INVALID_PROVIDER_RESPONSE"});});
