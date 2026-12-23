@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { GatewayError, type AttestationEncoder, type AttestationPayload, type AuditSink, type ConsentService, type EncryptedEvidenceStore, type EvidenceCipher, type IdempotencyStore, type OracleRequest, type OracleSigner, type PolicyRegistry, type ProviderAdapter, type RateLimiter, type SignedAttestation } from "./types.js";
+import { GatewayError, type AttestationEncoder, type AttestationPayload, type AuditSink, type ConsentService, type EncryptedEvidenceStore, type EvidenceCipher, type IdempotencyStore, type OracleRequest, type OracleSigner, type PolicyRegistry, type ProviderAdapter, type RateLimiter, type SignedAttestation } from "./types.ts";
 
 const sha256 = (value: Uint8Array): `0x${string}` => `0x${createHash("sha256").update(value).digest("hex")}`;
 const stableJson = (value: unknown): string => {
