@@ -1,6 +1,6 @@
 # TOMAN Oracle & Verification Network
 
-**Status:** architecture specification; no live provider connection or oracle contract is claimed to exist yet.
+**Status:** Solidity registry, consent, and attestation primitives plus an initial off-chain TypeScript gateway core are implemented on the development branch. No live provider connection or production deployment is claimed.
 
 ## Accepted architecture decisions
 
@@ -114,6 +114,19 @@ Withdrawal blocks future requests. Previously issued attestations remain verifia
 5. Add one real provider only after formal access and technical validation; then add providers independently.
 6. Conduct privacy, security, legal, and independent smart-contract reviews before production use.
 
+## Implemented gateway core (development branch)
+
+The initial implementation lives in `oracle-gateway/` and is a provider-neutral service core, not a public HTTP server.
+
+- Consent is consumed before sensitive provider calls and the returned grant is checked against subject, requester, purpose, scopes, and expiry.
+- Claim policies define mandatory provider IDs, quorum, consent requirement, and maximum lifetime. Missing providers or conflicting source values fail closed.
+- Provider evidence is passed through an injected encryption interface and stored via an encrypted-evidence interface; only digests are included in the attestation.
+- The output payload mirrors the Solidity `AttestationVerifier.Attestation` field set. Signatures are sorted by signer address for `OracleRegistry.verifyQuorum`.
+- EIP-712 encoding, scope hashing, durable nonce allocation, signer key custody, encryption, storage, idempotency, rate limiting, and audit persistence are injected interfaces. Concrete production adapters and a chain-compatibility integration test remain outstanding.
+- Unit tests cover consent requirement, source disagreement, expiry, claim lifetime, payload fields, and signer ordering.
+
+Do not deploy the gateway as a public endpoint or issue production signatures until the injected adapters are implemented and independently reviewed.
+
 ## Explicit non-goals
 
 This design does not assert that TOMAN currently has access to Civil Registration, Central Bank, bank, tax, credit bureau, Etebarito, or other government/private databases. Access depends on provider availability, contracts, official authorization, user consent, and applicable law. A signed oracle statement is evidence from an issuer, not cryptographic proof that a bank balance or real-world fact is true.
@@ -121,6 +134,4 @@ This design does not assert that TOMAN currently has access to Civil Registratio
 
 ## Repository implementation status
 
-The first Solidity building block is now present at `src/oracle/OracleRegistry.sol`. It supports claim-scoped signer authorization, signer expiry/deactivation, per-claim quorum thresholds, and validation of distinct authorized signers. Its Foundry tests are in `test/OracleRegistry.t.sol`.
-
-This registry is not an attestation verifier by itself: it does not yet verify provider signatures over claim payloads, enforce consent on-chain, store/revoke attestations, or connect to external providers. Those are subsequent components. Treat this code as an initial registry primitive, not production-ready oracle infrastructure.
+The Solidity components now include `OracleRegistry.sol`, `ConsentRegistry.sol`, and `AttestationVerifier.sol`, with Foundry tests. The verifier enforces consent policy, claim-specific maximum lifetime, nonce/attestation replay protection, quorum signatures, and signer-specific revocation. These contracts and the gateway core remain development components and require deployment wiring, independent review, and production adapter implementations.
