@@ -395,6 +395,27 @@ contract TomanMarketRegistryTest is Test {
         );
     }
 
+    function testFactoryAddressCannotMasqueradeAsWrappedNativeToken() public {
+        MockMarketPositionManager badManager =
+            new MockMarketPositionManager(address(factory), address(pool), address(factory));
+        MockMarketRouter badRouter =
+            new MockMarketRouter(address(factory), address(factory));
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                TomanMarketRegistry.InvalidWrappedNativeToken.selector,
+                address(factory)
+            )
+        );
+        new TomanMarketRegistry(
+            address(this),
+            address(toman),
+            address(factory),
+            address(badManager),
+            address(badRouter)
+        );
+    }
+
     function testWDOTOQuoteAssetMustUseTheOfficialV3PeripheryWrapper() public {
         vm.expectRevert(
             abi.encodeWithSelector(
