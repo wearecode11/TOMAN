@@ -8,11 +8,11 @@ A Foundry/Solidity codebase for a proposed reserve-backed TOMAN token on an EVM-
 
 ### Reserve-backed token core
 
-- **TomanToken** — ERC-20 named `Iranian Toman`, symbol `TOMAN`, 18 decimals, Permit, Votes checkpoints, holder burn, emergency global pause, temporary per-account freeze (maximum 72 hours), appeal records, and governance-only long-term freeze. Normal transfers remain permissionless unless the token is globally paused or one endpoint is frozen.
+- **TomanToken** — ERC-20 named `Iranian Toman`, symbol `TOMAN`, 18 decimals, Permit, Votes checkpoints, holder burn, emergency global pause (maximum 72 hours per approval), temporary per-account freeze (maximum 72 hours), appeal records, and governance-only long-term freeze. Normal transfers remain permissionless unless the token is globally paused or one endpoint is frozen.
 - **ReserveRegistry (multi-asset ledger)** — records separate IRR/USDT/DAI/DOTO quantities, values priced assets through the source-aware oracle, applies haircuts, per-asset quantity/value caps, concentration limits and a global reserve cap, then exposes unused backing in TOMAN base units. It can quote, lock, release and consume exact per-asset quantities for redemption. Quantities remain off-chain custody attestations, not on-chain proof of bank or custodian balances.
 - **IssuanceController** — only authorized issuers can mint, and each issuance is capped by `verifiedBacking - totalSupply`. Each issuance ID is single-use.
 - **RedemptionController (request-bound threshold settlement)** — fixes the selected payout asset, oracle quote, exact payout quantity, beneficiary commitment and expiry at request time; locks the matching reserve amount; requires 3-of-5 EIP-712 approvals to start processing and a separate 3-of-5 attestation after the external payout; supports requester cancellation, rejection, disputes and expiry; then atomically burns TOMAN and consumes the exact reserved asset quantity. The signature quorum attests to an off-chain payment and does not independently prove a bank transfer. The signed payout timestamp must fall before the request deadline; it may be submitted later with a fresh quorum attestation. Only Pending requests can be auto-refunded on expiry; Processing/Disputed requests require threshold resolution.
-- **TomanEmergencyCouncil** — separate from the redemption signer group. Exactly five configured signers, fixed 3-of-5 EIP-712 threshold, fresh action deadlines and replay-protected nonces. It can pause/unpause the token, temporarily freeze one account for at most 72 hours and resolve appeals. It cannot mint, seize, transfer or withdraw assets. Signer rotation belongs to the governance timelock.
+- **TomanEmergencyCouncil** — separate from the redemption signer group. Exactly five configured signers, fixed 3-of-5 EIP-712 threshold, fresh action deadlines and replay-protected nonces. It can pause/unpause the token for a maximum of 72 hours per approval, temporarily freeze one account for at most 72 hours and resolve appeals. A new 3-of-5 approval is required to renew a global pause. It cannot mint, seize, transfer or withdraw assets. Signer rotation belongs to the governance timelock.
 
 ### Dual-chamber governance
 
@@ -78,7 +78,7 @@ The local app never handles private keys. It stores public deployment addresses,
 ## Still not implemented
 
 - A multi-provider or zero-knowledge identity credential system. Current uniqueness depends on trusted attestors.
-- A staffed off-chain emergency case-management service, external evidence review portal, and operational incident-response team. The on-chain 3-of-5 council, 72-hour temporary freeze and appeal primitives are implemented; independent audit and legal review are still outstanding.
+- A staffed off-chain emergency case-management service, external evidence review portal, and operational incident-response team. The on-chain 3-of-5 council, 72-hour bounded global pause, temporary freeze and appeal primitives are implemented; independent audit and legal review are still outstanding.
 - Cross-chain burn/mint bridge and replay-protected messaging. No bridge or destination-chain minting is enabled.
 - DotOne Swap V3 pool/LP-position integration and governed liquidity-NFT custody.
 - Live reserve custody integrations, independent threshold reserve attestation, authorized bank/payment APIs, production price-oracle polling/signing/submission, and production settlement signer key-management/payment operations.
