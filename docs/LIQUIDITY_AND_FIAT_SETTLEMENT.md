@@ -23,6 +23,24 @@ Before any transaction, verify on DotOne chain ID 505:
 
 The DotOne core repository's public broadcast record lists a V3 factory deployment at \`0x97dbc1528eba37d8c35ae54bd21f2c9fe08d6e5e\`. Treat this as a candidate reference only: a deployment record is not a substitute for checking \`eth_getCode\`, the live factory, and the explorer on chain 505. Do not hard-code it into production configuration until those checks pass.
 
+
+## 2A. Supported dollar-market assets: USDT and DAI
+
+The market design supports more than one dollar-denominated quote asset, while keeping fiat backing separate.
+
+- **Primary launch market:** TOMAN/USDT, subject to verified USDT contract mapping on DotOne and adequate initial market-making capital.
+- **Additional market:** TOMAN/DAI, enabled after the official bridged DAI contract, bridge route, token behavior, liquidity and redemption path are verified.
+- **Optional ecosystem market:** TOMAN/W-DOTO, funded from a separately approved DOTO budget and never counted as fiat reserve.
+- **Future compatibility:** keep token/market configuration extensible for Sky USDS, the successor stablecoin that can be converted to/from DAI at 1:1 under the Sky protocol's published mechanism.
+
+DotOne's official Bridge page lists USDT and DAI among the supported assets between DotOne Smart Chain and BNB Smart Chain. This is a route-level capability, not proof that a particular token contract or deep DEX pool is already deployed on DotOne. Resolve and verify the exact DotOne-side token addresses from the official bridge mapping and explorer before approving any pool.
+
+Do not split a small initial liquidity budget across three or four shallow pools. Start with one adequately funded TOMAN/USDT market; add TOMAN/DAI when there is separate capital and demonstrated demand. W-DOTO may be a later ecosystem pair or receive only a modest allocation.
+
+**Accounting rule:** USDT, DAI, USDS, and DOTO in a trading pool are quote/liquidity assets, not TOMAN's 1,000-IRR backing. They do not increase `ReserveRegistry.verifiedBacking` and cannot authorize new issuance. Only eligible, settled, independently reconciled fiat reserves count toward that backing.
+
+**Price reference:** the target is 1 TOMAN = 1,000 IRR. Its indicative dollar quote is calculated from a multi-source IRR-per-USD reference (for example, if 1 USDT = 1,000,000 IRR, then 1 TOMAN is approximately 0.001 USDT). USDT and DAI pools are market venues; they do not themselves guarantee this price. Redemption into 1,000 IRR and controlled issuance are the mechanisms that support convergence toward the target.
+
 ## 2. Initial liquidity: where each asset comes from
 
 The initial position requires two independently funded assets:
