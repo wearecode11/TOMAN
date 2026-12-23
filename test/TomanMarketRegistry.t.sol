@@ -729,6 +729,37 @@ contract TomanMarketRegistryTest is Test {
         assertEq(MockMarketERC20(token1).allowance(address(vault), address(manager)), 0);
     }
 
+    function testStaleOracleBlocksIncreasingExistingPosition() public {
+        (uint256 tokenId,,,) = _createPosition();
+        priceOracle.setStale(keccak256("IRR_PER_USDT"), true);
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                MockTomanMarketPriceOracle.MockPriceUnavailable.selector,
+                keccak256("IRR_PER_USDT")
+            )
+        );
+        vault.increaseLiquidity(tokenId, 100, 100, 1, 1, block.timestamp + 5 minutes);
+    }
+
+    function testPoolPriceOutsideLiveOracleRangeBlocksIncreasingPosition() public {
+        (uint256 tokenId,,,) = _createPosition();
+        (uint160 referenceSqrtPriceX96, uint16 maxDeviationBps,) =
+            registry.getCurrentMarketPrice(address(usdt));
+        uint160 actualSqrtPriceX96 = uint160(uint256(referenceSqrtPriceX96) * 2);
+        pool.setSqrtPrice(actualSqrtPriceX96);
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                TomanGovernedLiquidityVault.PoolPriceOutsideGovernedRange.selector,
+                actualSqrtPriceX96,
+                referenceSqrtPriceX96,
+                maxDeviationBps
+            )
+        );
+        vault.increaseLiquidity(tokenId, 100, 100, 1, 1, block.timestamp + 5 minutes);
+    }
+
     function testDecreaseAndCollectReturnsAssetsOnlyToTimelock() public {
         (uint256 tokenId,,,) = _createPosition();
         (uint256 amount0, uint256 amount1) =
