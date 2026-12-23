@@ -447,6 +447,31 @@ contract TomanMarketRegistryTest is Test {
         );
     }
 
+    function testNewRegistryStartsWithAllQuoteAssetsUnconfigured() public {
+        TomanMarketRegistry freshRegistry = new TomanMarketRegistry(
+            address(this),
+            address(toman),
+            address(factory),
+            address(manager),
+            address(router)
+        );
+
+        for (uint8 kind; kind < 3; ++kind) {
+            (address quoteToken, bytes32 codeHash, uint8 decimals, bool enabled) =
+                freshRegistry.quoteAsset(TomanMarketRegistry.QuoteAssetKind(kind));
+            (uint160 referencePrice, uint16 maxDeviation, bool configured) =
+                freshRegistry.marketPriceConfig(TomanMarketRegistry.QuoteAssetKind(kind));
+
+            assertEq(quoteToken, address(0));
+            assertEq(codeHash, bytes32(0));
+            assertEq(decimals, 0);
+            assertFalse(enabled);
+            assertEq(referencePrice, 0);
+            assertEq(maxDeviation, 0);
+            assertFalse(configured);
+        }
+    }
+
     function testQuoteAssetCodeHashAndDecimalsAreRecorded() public view {
         (address configured, bytes32 codeHash, uint8 decimals, bool enabled) =
             registry.quoteAsset(TomanMarketRegistry.QuoteAssetKind.USDT);
