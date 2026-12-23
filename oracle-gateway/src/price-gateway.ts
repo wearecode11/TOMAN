@@ -131,7 +131,7 @@ export class TomanPriceGateway {
       config.minSources > 16 || !Number.isSafeInteger(config.maxAgeSeconds) || config.maxAgeSeconds <= 0 ||
       !Number.isSafeInteger(config.maxFutureSkewSeconds) || config.maxFutureSkewSeconds < 0 ||
       config.maxFutureSkewSeconds > config.maxAgeSeconds ||
-      config.maxDeviationBps < 0 || config.maxDeviationBps > 10_000
+      !Number.isSafeInteger(config.maxDeviationBps) || config.maxDeviationBps < 0 || config.maxDeviationBps > 10_000
     ) {
       throw new PriceGatewayError("INVALID_CONFIG", "invalid price-gateway pair configuration");
     }
