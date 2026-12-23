@@ -31,6 +31,16 @@ type AgentApproval = {
   status: "pending" | "approved" | "rejected" | "expired";
   expiresAt: string;
 };
+type AgentAttachmentMetadata = {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  sha256: string;
+  extractionStatus: "extracted" | "no_text";
+  extractedCharacters: number;
+  createdAt: string;
+};
 type SpecialistReport = {
   agentId: string;
   name: string;
@@ -47,6 +57,7 @@ type AgentChatResponse = {
   requiresHumanReview: boolean;
   citations: AgentCitation[];
   artifacts: AgentArtifactMetadata[];
+  attachments: AgentAttachmentMetadata[];
 };
 
 const apiBaseUrl = (window.TOMAN_AGENT_CONFIG?.apiBaseUrl ?? "").replace(/\/$/, "");
@@ -55,6 +66,8 @@ const auth = window.TOMAN_AGENT_AUTH;
 const storageKey = "toman-agent-conversation";
 let conversationId = sessionStorage.getItem(storageKey) ?? "";
 let busy = false;
+let selectedAttachments: AgentAttachmentMetadata[] = [];
+
 
 const specialistLabels: Record<string, string> = {
   "legal-research": "پژوهش حقوقی",
@@ -148,13 +161,26 @@ input.rows = 1;
 input.maxLength = 12_000;
 input.placeholder = "درخواستت را بنویس… مثلاً: قرارداد را بررسی کن و مراحل بعدی را مشخص کن.";
 input.setAttribute("aria-label", "پیام شما به دستیار TOMAN");
+const attachmentPanel = element("div", "attachment-panel");
+attachmentPanel.hidden = true;
+const attachmentPicker = element("input", "attachment-picker");
+attachmentPicker.type = "file";
+attachmentPicker.multiple = true;
+attachmentPicker.accept = ".pdf,.txt,.md,.csv,.json,application/pdf,text/plain,text/markdown,text/csv,application/json";
+attachmentPicker.setAttribute("aria-label", "انتخاب فایل برای پیوست");
+attachmentPicker.hidden = true;
+const attachmentButton = element("button", "attachment-button", "＋ پیوست فایل");
+attachmentButton.type = "button";
+attachmentButton.addEventListener("click", () => attachmentPicker.click());
 const composerBottom = element("div", "composer-bottom");
+const composerActions = element("div", "composer-actions");
 const composerHint = element("span", "composer-hint", "Enter برای ارسال · Shift + Enter برای خط جدید");
 const send = element("button", "send-button", "↑");
 send.type = "submit";
 send.setAttribute("aria-label", "ارسال پیام");
-composerBottom.append(composerHint, send);
-composer.append(input, composerBottom);
+composerActions.append(attachmentButton, composerHint);
+composerBottom.append(composerActions, send);
+composer.append(attachmentPicker, attachmentPanel, input, composerBottom);
 const composerNote = element("div", "composer-note", "اقدامات بیرونی و الزام‌آور پیش از اجرا به تأیید و اختیار قانونی نیاز دارند.");
 composerArea.append(composer, composerNote);
 
@@ -295,6 +321,72 @@ async function getToken(): Promise<string> {
   return token;
 }
 
+function renderAttachmentPanel(): void {
+  attachmentPanel.replaceChildren();
+  attachmentPanel.hidden = selectedAttachments.length === 0;
+  selectedAttachments.forEach((attachment) => {
+    const chip = element("div", "attachment-chip");
+    const title = element("span", "attachment-chip-title", attachment.fileName);
+    const status = element("span", attachment.extractionStatus === "extracted" ? "attachment-chip-status" : "attachment-chip-status warning",
+      attachment.extractionStatus === "extracted"
+        ? `${attachment.extractedCharacters.toLocaleString("fa-IR")} نویسه`
+        : "متن قابل استخراج نیست؛ احتمالاً نیازمند OCR");
+    const remove = element("button", "attachment-remove", "×");
+    remove.type = "button";
+    remove.setAttribute("aria-label", `حذف پیوست ${attachment.fileName}`);
+    remove.addEventListener("click", () => {
+      selectedAttachments = selectedAttachments.filter((item) => item.id !== attachment.id);
+      renderAttachmentPanel();
+    });
+    chip.append(title, status, remove);
+    attachmentPanel.append(chip);
+  });
+}
+
+async function uploadAttachment(file: File): Promise<void> {
+  const maxBytes = 8 * 1024 * 1024;
+  if (file.size < 1 || file.size > maxBytes) throw new Error("حجم فایل باید کمتر از ۸ مگابایت باشد.");
+  if (selectedAttachments.length >= 5) throw new Error("حداکثر ۵ فایل را می‌توانید به یک پیام پیوست کنید.");
+  const ext = file.name.toLowerCase().split(".").pop() ?? "";
+  const mimeByExtension: Record<string, string> = {
+    pdf: "application/pdf",
+    txt: "text/plain",
+    md: "text/markdown",
+    csv: "text/csv",
+    json: "application/json"
+  };
+  const mimeType = file.type || mimeByExtension[ext] || "";
+  if (!mimeType) throw new Error("فرمت فایل پشتیبانی نمی‌شود.");
+  if (!conversationId) {
+    conversationId = crypto.randomUUID();
+    sessionStorage.setItem(storageKey, conversationId);
+  }
+  const token = await getToken();
+  const params = new URLSearchParams({ fileName: file.name });
+  const response = await fetch(
+    `${apiBaseUrl}/v1/conversations/${encodeURIComponent(conversationId)}/attachments?${params.toString()}`,
+    {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/octet-stream",
+        "x-file-mime": mimeType
+      },
+      body: file,
+      cache: "no-store"
+    }
+  );
+  const body: unknown = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const reason = body && typeof body === "object" && "error" in body && typeof body.error === "string"
+      ? body.error : `HTTP_${response.status}`;
+    throw new Error(reason);
+  }
+  const result = body as { attachment: AgentAttachmentMetadata };
+  selectedAttachments.push(result.attachment);
+  renderAttachmentPanel();
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!apiBaseUrl) throw new Error("نشانی API ایجنت در تنظیمات محیط میزبان تعریف نشده است.");
   const token = await getToken();
@@ -316,15 +408,23 @@ function setBusy(next: boolean): void {
   busy = next;
   send.disabled = next;
   input.disabled = next;
+  attachmentButton.disabled = next;
+  attachmentPicker.disabled = next;
   send.textContent = next ? "…" : "↑";
   composer.classList.toggle("is-busy", next);
 }
 
 async function sendMessage(): Promise<void> {
-  const message = input.value.trim();
-  if (!message || busy) return;
+  const typedMessage = input.value.trim();
+  if ((!typedMessage && selectedAttachments.length === 0) || busy) return;
+  const message = typedMessage || "لطفاً فایل‌های پیوست‌شده را بررسی و نکات مهم را استخراج کن.";
+  const attachmentIds = selectedAttachments.map((item) => item.id);
+  if (!conversationId && attachmentIds.length) {
+    conversationId = crypto.randomUUID();
+    sessionStorage.setItem(storageKey, conversationId);
+  }
   input.value = "";
-  appendMessage("user", message);
+  appendMessage("user", message + (selectedAttachments.length ? "\\n\\nپیوست‌ها: " + selectedAttachments.map((item) => item.fileName).join("، ") : ""));
   setBusy(true);
   const loading = element("div", "assistant-thinking");
   loading.append(element("span", "thinking-dots"), element("span", "", "در حال تحلیل درخواست و انتخاب ابزارهای مجاز…"));
@@ -334,7 +434,11 @@ async function sendMessage(): Promise<void> {
   try {
     const result = await request<AgentChatResponse>("/v1/agent/chat", {
       method: "POST",
-      body: JSON.stringify({ message, ...(conversationId ? { conversationId } : {}) })
+      body: JSON.stringify({
+        message,
+        ...(conversationId ? { conversationId } : {}),
+        ...(attachmentIds.length ? { attachmentIds } : {})
+      })
     });
     conversationId = result.conversationId;
     sessionStorage.setItem(storageKey, conversationId);
@@ -343,6 +447,8 @@ async function sendMessage(): Promise<void> {
     appendApprovals(result.pendingApprovals);
     appendSpecialistReports(result.specialistReports ?? []);
     appendArtifacts(result.artifacts ?? []);
+    selectedAttachments = [];
+    renderAttachmentPanel();
   } catch (error) {
     loading.remove();
     const message = error instanceof Error ? error.message : "خطای نامشخص";
@@ -373,6 +479,23 @@ async function decideApproval(id: string, approved: boolean, card: HTMLElement, 
     approve.disabled = reject.disabled = false;
   }
 }
+
+attachmentPicker.addEventListener("change", async () => {
+  const files = Array.from(attachmentPicker.files ?? []);
+  attachmentPicker.value = "";
+  attachmentButton.disabled = true;
+  try {
+    for (const file of files) {
+      await uploadAttachment(file);
+    }
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "بارگذاری فایل ناموفق بود.";
+    appendMessage("assistant", `بارگذاری پیوست کامل نشد: ${detail}`);
+  } finally {
+    attachmentButton.disabled = false;
+    input.focus();
+  }
+});
 
 composer.addEventListener("submit", (event) => {
   event.preventDefault();
