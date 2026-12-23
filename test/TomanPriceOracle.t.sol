@@ -212,6 +212,21 @@ contract TomanPriceOracleTest is Test {
         assertEq(price, 1_201_000e18);
     }
 
+    function testSameSignerCannotRepresentTwoSourcesInOneUpdate() external {
+        registry.setOracle(signerA, oracle.sourceClaimType(PAIR, SOURCE_B), true, 0);
+        (TomanPriceOracle.PriceReport[] memory reports, address[][] memory signers, bytes[][] memory signatures) =
+            _twoSourceBatch(1_000_000e18, 1_002_000e18, 1);
+        signers[1][0] = signerA;
+        signatures[1][0] = _signature(reports[1], PK_A);
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                TomanPriceOracle.DuplicateSignerAcrossSources.selector, signerA
+            )
+        );
+        oracle.submitReports(PAIR, reports, signers, signatures);
+    }
+
     function testRejectsUnregisteredSourceSigner() external {
         (TomanPriceOracle.PriceReport[] memory reports, address[][] memory signers, bytes[][] memory signatures) =
             _twoSourceBatch(1_000_000e18, 1_002_000e18, 1);
