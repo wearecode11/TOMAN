@@ -421,10 +421,10 @@ contract TomanMarketRegistryTest is Test {
     }
 
     function testOnlyGovernanceCanCreateGovernedPosition() public {
-        vm.prank(address(0xBEEF));
         vm.expectRevert(
             abi.encodeWithSelector(TomanGovernedLiquidityVault.UnauthorizedGovernance.selector, address(0xBEEF))
         );
+        vm.prank(address(0xBEEF));
         vault.createPosition(
             address(usdt),
             500,
@@ -473,7 +473,7 @@ contract TomanMarketRegistryTest is Test {
     }
 
     function testOnlyGovernanceCanManageAnExistingPosition() public {
-        (uint256 tokenId,,,,) = _createPosition();
+        (uint256 tokenId,,,) = _createPosition();
         address outsider = address(0xBEEF);
 
         vm.startPrank(outsider);
