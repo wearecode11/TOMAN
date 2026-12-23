@@ -25,20 +25,20 @@ npm run typecheck
 
 Implement and independently review concrete implementations for:
 
-1. `ConsentService`: durable consent storage with atomic use consumption, revocation, requester/purpose/scope/subject matching, expiry, and replay protection.
+1. `ConsentService`: read-only consent preflight that reads the authoritative ConsentRegistry state and checks requester/purpose/scope/subject matching, expiry, revocation, and remaining uses. Do not consume off-chain; `AttestationVerifier` consumes exactly once on-chain.
 2. `PolicyRegistry`: signed/controlled claim policy and provider-independence metadata.
 3. `ProviderAdapter`: one adapter per officially authorized provider; no scraping or access-control bypass.
 4. `EvidenceCipher`: envelope encryption using KMS/HSM-managed keys and authenticated encryption (for example AES-256-GCM); never store plaintext evidence.
 5. `EncryptedEvidenceStore`: private object storage, strict IAM, retention/deletion policy, and auditable retrieval.
-6. `NonceReservationStore`: a durable, atomic reservation store (e.g. Redis with Lua or a serializable Postgres transaction). The included on-chain nonce source checks the verifier mapping before reservation; do not use an in-memory counter in production.
-7. `NonceSource`: durable, concurrency-safe nonce allocation that checks `usedNonce(keccak256(abi.encode(subjectCommitment, claimType)), nonce)` on the target verifier.
-8. `AttestationEncoder`: configured with the exact chain ID and verifier address; its EIP-712 struct and domain match `AttestationVerifier.digest`. Scope hashes use `keccak256(abi.encode(string[]))`; encrypted evidence bytes and canonical claim JSON use Keccak-256.
+6. `NonceReservationStore`: durable, atomic reservation storage (e.g. Redis Lua or a serializable Postgres transaction). The included `VerifierNonceSource` checks the contract's `usedNonce` mapping before reservation; do not use an in-memory counter in production.
+7. `ViemAttestationEncoder`: configured with the exact chain ID and verifier address; its EIP-712 struct/domain match `AttestationVerifier.digest`. Scope hashes use `keccak256(abi.encode(string[]))`; evidence bytes and canonical claim JSON use Keccak-256.
+8. `AttestationVerifierClient`: re-reads the deployed verifier's digest, refuses a mismatch, requires the requester wallet, and submits `verifyAndStore` with sorted signers.
 9. `OracleSigner`: KMS/HSM-backed signing with rotation, revocation, and signer/claim authorization.
 10. `RateLimiter`, `IdempotencyStore`, and `AuditSink`: durable shared infrastructure (e.g. Redis/Postgres/WORM audit storage), not process-local memory.
 
 ## Important integration boundary
 
-The payload now mirrors the Solidity `Attestation` struct field-for-field, including consent ID, scopes hash, nonce, and integer widths. The encoder must still implement the exact EIP-712 type hash/domain (name `TOMAN Attestation Verifier`, version `1`, chain ID, verifier address), `keccak256(abi.encode(scopes))` compatibility with ConsentRegistry, and a durable nonce allocator. Signatures are sorted by signer address for OracleRegistry quorum validation. A concrete encoder/chain compatibility test is still required before production signing.
+The payload mirrors the Solidity `Attestation` struct field-for-field. The concrete viem encoder builds the EIP-712 digest using domain name `TOMAN Attestation Verifier`, version `1`, the configured chain ID, and verifier address. The verifier client independently reads `digest(a)` from the target contract and refuses submission if it differs from the signed digest. The nonce source reads `usedNonce(keccak256(abi.encode(subjectCommitment, claimType)), nonce)` and delegates atomic reservation to an injected durable store. A local chain integration test and production adapters are still required before production signing.
 
 The gateway core is not a production-ready public HTTP service. Put it behind authenticated service-to-service transport, mTLS, network policy, request-size limits, schema validation, and operational monitoring. Never expose provider credentials or signer APIs to browsers.
 
