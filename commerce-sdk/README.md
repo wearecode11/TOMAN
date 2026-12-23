@@ -54,7 +54,7 @@ The example shows the client boundary only. For a real user wallet, use the appl
 6. A participant can upload evidence with uploadEvidence(...); the API only receives the signature and bytes, never wallet keys.
 7. For disputes, buyer/seller opens the on-chain dispute, then signs an evidence docket registration with raiseDispute(...).
 8. Buyer, seller, arbitrator or delivery attestor can retrieve the docket/decision with readArbitrationCase(...) after signing an access request.
-9. The named arbitrator signs and submits a decision with submitArbitrationDecision(...); the SDK records it with the API and submits resolveDispute from the arbitrator's wallet.
+9. The named arbitrator signs and submits a decision with submitArbitrationDecision(...); the SDK records it with the API and submits resolveDispute from the arbitrator's wallet. If wallet submission fails after the decision is saved, executeRecordedDecision(...) retrieves the signed docket with a fresh access signature and resubmits that same split from the arbitrator wallet.
 
 Every write requires the connected wallet to have the matching on-chain role. SDK functions never hold keys or silently substitute another account. The application should wait for transaction receipts and refresh state after finality.
 
