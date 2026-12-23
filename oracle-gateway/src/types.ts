@@ -74,5 +74,6 @@ export interface SignedAttestation {
   signatures: readonly { signer: string; signature: Hex }[];
 }
 export class GatewayError extends Error {
-  constructor(readonly code: string, message: string) { super(message); this.name = "GatewayError"; }
+  readonly code: string;
+  constructor(code: string, message: string) { super(message); this.code = code; this.name = "GatewayError"; }
 }
