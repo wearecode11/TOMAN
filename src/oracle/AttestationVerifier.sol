@@ -57,7 +57,7 @@ contract AttestationVerifier is AccessControl {
     error AttestationAlreadyConsumed(bytes32 attestationId);
     error AttestationExpired(bytes32 attestationId);
     error AttestationNotFound(bytes32 attestationId);
-    error AttestationRevoked(bytes32 attestationId);
+    error AttestationIsRevoked(bytes32 attestationId);
     error SignatureCountMismatch();
     error InvalidOracleSignature(address expected, address recovered);
     error NonceAlreadyUsed(bytes32 subjectAndClaim, uint64 nonce);
