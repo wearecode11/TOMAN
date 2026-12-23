@@ -9,9 +9,9 @@ A Foundry/Solidity codebase for a proposed reserve-backed TOMAN token on an EVM-
 ### Reserve-backed token core
 
 - **TomanToken** — ERC-20 named `Iranian Toman`, symbol `TOMAN`, 18 decimals, Permit, Votes checkpoints, holder burn, and emergency pause. Pausing and unpausing are separate roles. The mint controller is configured exactly once.
-- **ReserveRegistry (multi-asset ledger)** — records separate IRR/USDT/DAI/DOTO quantities, values priced assets through the source-aware oracle, applies haircuts, per-asset quantity/value caps, concentration limits and a global reserve cap, then exposes unused backing in TOMAN base units. Quantities remain off-chain custody attestations, not on-chain proof of bank or custodian balances. Legacy redemption backing consumption is fail-closed until Stage 4 identifies the exact payout asset and quantity.
+- **ReserveRegistry (multi-asset ledger)** — records separate IRR/USDT/DAI/DOTO quantities, values priced assets through the source-aware oracle, applies haircuts, per-asset quantity/value caps, concentration limits and a global reserve cap, then exposes unused backing in TOMAN base units. It can quote, lock, release and consume exact per-asset quantities for redemption. Quantities remain off-chain custody attestations, not on-chain proof of bank or custodian balances.
 - **IssuanceController** — only authorized issuers can mint, and each issuance is capped by `verifiedBacking - totalSupply`. Each issuance ID is single-use.
-- **RedemptionController (current limited flow)** — escrows holder tokens; the requester may cancel, an operator may reject and return them, or a single operator may complete using a non-zero payout-reference hash. The hash is not proof of payment and this flow is not production-ready.
+- **RedemptionController (request-bound threshold settlement)** — fixes the selected payout asset, oracle quote, exact payout quantity, beneficiary commitment and expiry at request time; locks the matching reserve amount; requires 3-of-5 EIP-712 approvals to start processing and a separate 3-of-5 attestation after the external payout; supports requester cancellation, rejection, disputes and expiry; then atomically burns TOMAN and consumes the exact reserved asset quantity. The signature quorum attests to an off-chain payment and does not independently prove a bank transfer.
 
 ### Dual-chamber governance
 
@@ -52,6 +52,7 @@ forge test -vvv
 
 Canonical economic rules and Phase 1 status: [docs/TOMAN_ECONOMIC_SPEC.md](docs/TOMAN_ECONOMIC_SPEC.md).  
 Liquidity, multi-asset reserve, and redemption design: [docs/LIQUIDITY_AND_FIAT_SETTLEMENT.md](docs/LIQUIDITY_AND_FIAT_SETTLEMENT.md).  
+Redemption contract and settlement runbook: [docs/REDEMPTION_SETTLEMENT.md](docs/REDEMPTION_SETTLEMENT.md).
 Delivery plan: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 The preferred path for a MetaMask account is the local browser deployer:
@@ -59,7 +60,7 @@ The preferred path for a MetaMask account is the local browser deployer:
 1. Read [MetaMask mainnet deployment instructions](docs/METAMASK_MAINNET_DEPLOYMENT.md).
 2. From PowerShell at the repository root, run `.\script\prepare-metamask-deploy.ps1`.
 3. Open `http://127.0.0.1:5173` in the same browser profile as MetaMask.
-4. Connect the intended deployer wallet, switch to DotOne (chain ID 505), and enter six separately controlled operational role addresses.
+4. Connect the intended deployer wallet, switch to DotOne (chain ID 505), and enter ten unique operational/settlement addresses: the six existing role addresses plus four additional redemption signers. The existing `REDEMPTION_OPERATOR` field is settlement signer 1; the deployment creates a 3-of-5 signer quorum.
 5. Run preflight, deploy the nine contracts with individual MetaMask confirmations, run the configuration/admin-transfer phase, verify on-chain permissions, and export the public deployment manifest.
 
 The local app never handles private keys. It stores public deployment addresses, transaction hashes and role addresses in browser local storage so a partially completed process can resume. Generated ABI/bytecode artifacts are copied from Foundry's `out/` directory and are ignored by Git.
@@ -76,7 +77,7 @@ The local app never handles private keys. It stores public deployment addresses,
 - A formal emergency council, selective freezing, appeals/dispute handling, and narrowly scoped emergency powers.
 - Cross-chain burn/mint bridge and replay-protected messaging. No bridge or destination-chain minting is enabled.
 - DotOne Swap V3 pool/LP-position integration and governed liquidity-NFT custody.
-- Live reserve custody integrations, bank APIs, production price-oracle polling/signing/submission, and production threshold-based asset-specific redemption settlement.
+- Live reserve custody integrations, independent threshold reserve attestation, authorized bank/payment APIs, production price-oracle polling/signing/submission, and production settlement signer key-management/payment operations.
 - Management dashboard and public holder/governance UI.
 - Legal assessment, independent audits, and testnet/mainnet launch procedures.
 
@@ -105,8 +106,17 @@ Cross-chain support must not be enabled until the canonical supply model and bri
 - Each asset has a configurable haircut, maximum quantity, maximum eligible IRR value, maximum portfolio concentration, price-age limit and explicit asset identity. A global aggregate IRR cap bounds the amount counted for issuance.
 - `IssuanceController` consumes `availableBacking()` from the new multi-asset calculation. A stale/missing required price or breached concentration limit fails closed.
 - Asset reports remain authorized-attestor statements with evidence hashes; on-chain code does not independently prove a bank balance or custodian control. No actual custody provider or live price feed is connected.
-- The old redemption callback without an asset identifier now reverts. Stage 4 must bind redemption to a selected payout asset and exact reserve quantity before a redemption can complete.
+- Stage 4 redemption is implemented in the development branch: requests bind the selected asset and exact payout amount, lock those reserve units, require threshold-signed processing and payout attestations, and atomically burn TOMAN with the matching reserve reduction. The off-chain payment itself is not atomic with the EVM transaction.
 - Each current reserve quantity report is submitted by one authorized `ATTESTOR_ROLE` account. Independent threshold reserve attestations and custody reconciliation remain production requirements; the report hash is not proof of custody.
+
+## Phase 4 request-bound redemption
+
+- `RedemptionController` creates a request bound to a payout asset, current oracle quote, exact payout quantity, beneficiary commitment, minimum payout and expiry.
+- `ReserveRegistry` locks the quoted asset amount so several pending requests cannot overbook the same reserve units. Reserve attestors cannot reduce locked quantities.
+- The deployment path configures five unique settlement signers with a 3-of-5 threshold. EIP-712 approvals are required to start processing before the payment service sends funds; a second threshold attestation binds the exact completed payout and a globally unique payout-reference hash.
+- Successful completion burns the escrowed TOMAN and consumes the exact locked asset amount in one atomic EVM transaction. Rejection, requester cancellation before processing, dispute, and expiry/refund paths release the reserve lock.
+- Off-chain payment remains a trust boundary: the signer quorum attests to payment-provider/bank evidence; the EVM cannot independently prove a bank transfer. No payment rail, production signer service, bank API or custodian is connected.
+- Implementation and runbook: [docs/REDEMPTION_SETTLEMENT.md](docs/REDEMPTION_SETTLEMENT.md).
 
 ## Unit conventions
 
