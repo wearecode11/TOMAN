@@ -56,6 +56,7 @@ contract TomanPriceOracle is AccessControl, EIP712 {
     mapping(bytes32 pairId => bool active) public circuitBroken;
     mapping(bytes32 reportId => bool used) public consumedReportIds;
     mapping(bytes32 pairId => mapping(bytes32 sourceId => uint64 nonce)) public lastSourceNonce;
+    mapping(bytes32 pairId => mapping(address signer => bytes32 sourceId)) public signerSourceBinding;
     mapping(bytes32 pairId => mapping(bytes32 sourceId => SourceObservation observation))
         public latestSourceObservation;
 
@@ -74,6 +75,7 @@ contract TomanPriceOracle is AccessControl, EIP712 {
     error SignatureCountMismatch();
     error InvalidPriceSignature(address expected, address recovered);
     error DuplicateSignerAcrossSources(address signer);
+    error SignerBoundToDifferentSource(address signer, bytes32 existingSource, bytes32 submittedSource);
     error PriceStale(bytes32 pairId, uint64 observedAt);
     error PriceNotAvailable(bytes32 pairId);
     error PriceDeviationExceeded(uint256 deviationBps, uint256 maximumBps);
@@ -211,6 +213,10 @@ contract TomanPriceOracle is AccessControl, EIP712 {
             if (signers[i].length != signatures[i].length) revert SignatureCountMismatch();
             bytes32 reportDigest = digest(report);
             for (uint256 j; j < signers[i].length; ++j) {
+                bytes32 boundSource = signerSourceBinding[pairId][signers[i][j]];
+                if (boundSource != bytes32(0) && boundSource != report.sourceId) {
+                    revert SignerBoundToDifferentSource(signers[i][j], boundSource, report.sourceId);
+                }
                 for (uint256 priorSource; priorSource < i; ++priorSource) {
                     for (uint256 priorSigner; priorSigner < signers[priorSource].length; ++priorSigner) {
                         if (signers[i][j] == signers[priorSource][priorSigner]) {
@@ -226,6 +232,9 @@ contract TomanPriceOracle is AccessControl, EIP712 {
             oracleRegistry.verifyQuorum(
                 sourceClaimType(pairId, report.sourceId), signers[i]
             );
+            for (uint256 j; j < signers[i].length; ++j) {
+                signerSourceBinding[pairId][signers[i][j]] = report.sourceId;
+            }
 
             consumedReportIds[report.reportId] = true;
             lastSourceNonce[pairId][report.sourceId] = report.nonce;
