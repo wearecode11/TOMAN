@@ -3,6 +3,17 @@ $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 Push-Location $repoRoot
 try {
+    if (-not (Test-Path (Join-Path $repoRoot "lib/openzeppelin-contracts"))) {
+        Write-Host "Installing pinned OpenZeppelin contracts..."
+        forge install OpenZeppelin/openzeppelin-contracts@v5.6.0 --no-commit
+        if ($LASTEXITCODE -ne 0) { throw "OpenZeppelin installation failed." }
+    }
+    if (-not (Test-Path (Join-Path $repoRoot "lib/forge-std"))) {
+        Write-Host "Installing pinned Foundry standard library..."
+        forge install foundry-rs/forge-std@v1.9.7 --no-commit
+        if ($LASTEXITCODE -ne 0) { throw "forge-std installation failed." }
+    }
+
     Write-Host "Building TOMAN contracts with Foundry..."
     forge build --sizes
     if ($LASTEXITCODE -ne 0) { throw "forge build failed." }
