@@ -40,10 +40,18 @@ export interface AgentArtifact extends AgentArtifactMetadata {
   content: string;
 }
 
+export interface SpecialistReport {
+  agentId: string;
+  name: string;
+  summary: string;
+  status: "completed" | "unavailable";
+}
+
 export interface AgentChatResponse {
   conversationId: string;
   message: string;
   specialistAgents: string[];
+  specialistReports: SpecialistReport[];
   toolResults: Array<{ name: string; result: unknown }>;
   pendingApprovals: AgentApproval[];
   requiresHumanReview: boolean;
