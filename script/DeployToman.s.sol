@@ -12,6 +12,8 @@ import {HolderAssembly} from "../src/HolderAssembly.sol";
 import {CoalitionManager} from "../src/CoalitionManager.sol";
 import {TomanTimelock} from "../src/TomanTimelock.sol";
 import {DualChamberGovernor} from "../src/DualChamberGovernor.sol";
+import {TomanMarketRegistry} from "../src/markets/TomanMarketRegistry.sol";
+import {TomanGovernedLiquidityVault} from "../src/markets/TomanGovernedLiquidityVault.sol";
 
 /// @notice Full-system deployment bootstrap. Admin control ends at the governance timelock.
 contract DeployToman is Script {
@@ -25,7 +27,9 @@ contract DeployToman is Script {
         address holderAssembly,
         address coalitionManager,
         address governor,
-        address timelock
+        address timelock,
+        address marketRegistry,
+        address governedLiquidityVault
     );
 
     function run() external {
@@ -48,6 +52,14 @@ contract DeployToman is Script {
         address emergencySigner3 = vm.envAddress("EMERGENCY_SIGNER_3");
         address emergencySigner4 = vm.envAddress("EMERGENCY_SIGNER_4");
         address emergencySigner5 = vm.envAddress("EMERGENCY_SIGNER_5");
+
+        // Official DotOne V3 candidate deployments. Constructors verify code and factory linkage on chain 505.
+        address dotOneV3Factory = vm.envAddress("DOTONE_V3_FACTORY");
+        address dotOneV3PositionManager = vm.envAddress("DOTONE_V3_POSITION_MANAGER");
+        address dotOneV3SwapRouter = vm.envAddress("DOTONE_V3_SWAP_ROUTER");
+        require(dotOneV3Factory.code.length != 0, "DOTONE_V3_FACTORY_HAS_NO_CODE");
+        require(dotOneV3PositionManager.code.length != 0, "DOTONE_V3_POSITION_MANAGER_HAS_NO_CODE");
+        require(dotOneV3SwapRouter.code.length != 0, "DOTONE_V3_SWAP_ROUTER_HAS_NO_CODE");
 
         address[] memory controlledAddresses = new address[](13);
         controlledAddresses[0] = reserveAttestor;
@@ -120,6 +132,23 @@ contract DeployToman is Script {
         token.grantRole(token.FROZEN_REFUND_ROLE(), address(redemption));
 
         TomanTimelock timelock = new TomanTimelock(deployer);
+
+        // These contracts are bound to the existing dual-chamber timelock from construction.
+        // Market tokens (USDT/DAI/W-DOTO) remain unconfigured until their official DotOne token
+        // addresses and runtime code hashes have been independently verified and approved.
+        TomanMarketRegistry marketRegistry = new TomanMarketRegistry(
+            address(timelock),
+            address(token),
+            dotOneV3Factory,
+            dotOneV3PositionManager,
+            dotOneV3SwapRouter
+        );
+        TomanGovernedLiquidityVault governedLiquidityVault = new TomanGovernedLiquidityVault(
+            address(timelock),
+            address(marketRegistry),
+            dotOneV3PositionManager
+        );
+
         IdentityRegistry identities = new IdentityRegistry(deployer, identityAttestor);
         HolderAssembly holderAssembly = new HolderAssembly(address(identities));
         identities.setHolderAssembly(address(holderAssembly));
@@ -175,7 +204,9 @@ contract DeployToman is Script {
             address(holderAssembly),
             address(coalitions),
             address(governor),
-            address(timelock)
+            address(timelock),
+            address(marketRegistry),
+            address(governedLiquidityVault)
         );
     }
 }
