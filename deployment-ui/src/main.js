@@ -39,9 +39,23 @@ let busy = false;
 let artifacts = {};
 let state = loadState();
 
+let legacyDeploymentStateDetected = false;
+
 function loadState() {
   try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+    const current = localStorage.getItem(STORAGE_KEY);
+    if (current) return JSON.parse(current);
+
+    // v3 deploys a new contract set. Never silently discard an older v2 deployment
+    // record, because retrying without inspecting it could create duplicate contracts.
+    const legacy = localStorage.getItem("toman-dotone-deployment-v2");
+    if (legacy) {
+      const previous = JSON.parse(legacy);
+      const hasContracts = previous?.addresses && Object.keys(previous.addresses).length > 0;
+      const hasPending = Array.isArray(previous?.pendingTransactions) && previous.pendingTransactions.length > 0;
+      if (hasContracts || hasPending) legacyDeploymentStateDetected = true;
+    }
+    return {};
   } catch {
     return {};
   }
@@ -95,6 +109,11 @@ function readRoles() {
 }
 
 async function ensureWallet() {
+  if (legacyDeploymentStateDetected) {
+    throw new Error(
+      "This browser contains a previous v2 TOMAN deployment record. This version deploys a new contract set and cannot safely resume or migrate that record. Export and inspect the old deployment manifest/transactions first; do not clear browser storage or deploy again until the previous on-chain state is understood."
+    );
+  }
   if (!provider || !signer) await connectWallet();
   const network = await provider.getNetwork();
   if (network.chainId !== CHAIN_ID) {
