@@ -70,6 +70,18 @@ test("unverified sources are not returned as authoritative search results", asyn
     status: "active",
     content: "This attempt must fail because the principal lacks reviewer scope."
   }), /LEGAL_SOURCE_VERIFICATION_SCOPE_REQUIRED/);
+
+  const withScopeButNoVerifierRole = { ...actor, roles: ["legal_editor"] };
+  await assert.rejects(() => legal.ingest(withScopeButNoVerifierRole, {
+    jurisdiction: "IR",
+    issuingAuthority: "Attempted unapproved activation",
+    title: "Active without verifier role",
+    documentType: "regulation",
+    sourceUrl: "https://example.com/role-check",
+    publicationDate: "2026-01-01",
+    status: "active",
+    content: "An active source requires both a verification scope and verifier role."
+  }), /LEGAL_SOURCE_VERIFICATION_SCOPE_REQUIRED/);
 });
 
 test("non-HTTPS legal source URLs are rejected", async () => {
