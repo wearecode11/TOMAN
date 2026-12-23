@@ -33,7 +33,7 @@ The Council holds the immediate 3-of-5 pause and unpause roles. TomanTimelock al
 
 Three signatures can freeze an address for a maximum of 72 hours. The action binds the account, a non-zero reason hash, the exact expiry and the short signature deadline.
 
-While the freeze is active, the account cannot send or receive TOMAN. Transfers into and out of the frozen address revert. Minting to and burning from the frozen address also revert. The freeze expires automatically when the timestamp passes; no keeper transaction is needed.
+While the freeze is active, the account cannot send or receive TOMAN through ordinary user, issuer or third-party contract flows. Transfers into and out of the frozen address revert, and minting to or burning from the frozen address is blocked. There is one narrow exception: the designated `RedemptionController` contract may return TOMAN it already holds in escrow to the frozen requester when a redemption is cancelled or rejected. This exception is granted to the contract address only, not to an operator wallet, and is required to avoid trapping a customer's escrow refund. The frozen requester still cannot spend or transfer those returned tokens until the freeze is lifted or expires. The freeze expires automatically when the timestamp passes; no keeper transaction is needed.
 
 An account cannot be emergency-frozen again while its current emergency freeze remains active. An address with a long-term governance freeze cannot have that restriction removed by the Emergency Council.
 
