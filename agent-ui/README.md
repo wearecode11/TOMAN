@@ -1,0 +1,32 @@
+# TOMAN Agent UI
+
+ChatGPT-style conversational frontend for the TOMAN Agent Platform.
+
+## Runtime integration
+
+The host application must load `/agent-runtime-config.js` before the Vite bundle and inject:
+
+```js
+window.TOMAN_AGENT_CONFIG = {
+  apiBaseUrl: "https://agent-api.example.com",
+  productName: "TOMAN AI"
+};
+
+window.TOMAN_AGENT_AUTH = {
+  getAccessToken: async () => authSession.getAccessToken()
+};
+```
+
+The token must be short-lived and scoped for the Agent API. It is not stored in localStorage or sessionStorage. The browser only stores the conversation ID in sessionStorage. The host application owns login, consent, refresh and logout.
+
+## Local development
+
+```sh
+cd agent-ui
+npm install
+npm run dev
+```
+
+Provide the runtime config script through the local development host or a proxy. The page remains in a disconnected state and disables sending until the host injects an API URL and token provider.
+
+The UI currently supports text conversation, retrieved-source citations, specialist labels and the approval-request display. File upload, streaming tokens, full artifact editor and external actions are subsequent work items; they are not simulated by this build.
