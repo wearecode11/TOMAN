@@ -327,8 +327,12 @@ async function signDelivery() {
   const evidenceHash = $("evidenceHash").value.trim();
   if (!/^0x[0-9a-fA-F]{64}$/.test(evidenceHash)) throw new Error("Upload evidence or enter its bytes32 hash first.");
   const milestoneId = BigInt($("evidenceMilestone").value);
-  const deliveredAt = BigInt(Math.floor(Date.now()/1000));
-  const validUntil = deliveredAt + 24n*60n*60n;
+  const now = BigInt(Math.floor(Date.now()/1000));
+  const deliveredAt = $("deliveredAt").value.trim() ? BigInt($("deliveredAt").value.trim()) : now;
+  const validUntil = $("validUntil").value.trim() ? BigInt($("validUntil").value.trim()) : now + 24n*60n*60n;
+  if (deliveredAt > now || now-deliveredAt > 30n*24n*60n*60n || validUntil < now || validUntil > now+7n*24n*60n*60n) {
+    throw new Error("Delivery time must be within 30 days and signature expiry must be within the next 7 days.");
+  }
   const network = await provider.getNetwork();
   const domain = { name:"TOMAN Trade Escrow", version:"1", chainId:Number(network.chainId), verifyingContract:loadedEscrow };
   const signed = await signer.signTypedData(domain, DELIVERY_TYPES, {
