@@ -61,7 +61,7 @@ Each configured asset has:
 | `pricePairId` | Exact pair ID for the price-oracle contract |
 | `enabled` | Whether the asset contributes to backing and can accept new reports |
 
-The policy is configured through `configureAsset`. Asset identity (kind, token address, decimals, and price pair) cannot change while a balance is recorded. Haircuts, risk caps, price age, and enabled status can be adjusted by the admin; on mainnet that admin is intended to be the governance timelock.
+The policy is configured through `configureAsset`. For ERC-20 assets, the contract requires deployed bytecode and reads `decimals()` from the token; the configured decimal count must match the on-chain value. This check prevents an incorrect decimal setting from artificially inflating or shrinking reserve valuation. Asset identity (kind, token address, decimals, and price pair) cannot change while a balance is recorded. Haircuts, risk caps, price age, and enabled status can be adjusted by the admin; on mainnet that admin is intended to be the governance timelock.
 
 The global `aggregateReserveCapIrrWad` is set separately by `setAggregateReserveCap`. A zero global cap is invalid and prevents backing/issuance calculation.
 
@@ -113,7 +113,7 @@ No real-value redemption should use the current legacy flow.
 ## 7. Required operational steps before enabling an asset
 
 1. Confirm legal rights and the exact custody arrangement for that asset.
-2. Verify its chain/network and token contract, including decimals and bridge/custody mapping for ERC-20 assets.
+2. Verify its chain/network and token contract, including the on-chain ERC-20 `decimals()` value and bridge/custody mapping.
 3. Establish an independent reconciliation process and reserve evidence retention.
 4. Configure the matching oracle pair, source quorum, price-age and deviation policy.
 5. Approve haircut, quantity cap, eligible-value cap and concentration limit through governance.
