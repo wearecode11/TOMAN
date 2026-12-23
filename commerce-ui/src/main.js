@@ -1,0 +1,365 @@
+import {
+  BrowserProvider, Contract, AbiCoder, parseUnits, formatUnits, keccak256, toUtf8Bytes,
+  getAddress, isAddress
+} from "ethers";
+
+const CHAIN_ID = 505n;
+const FACTORY_ABI = [
+  "function nextTradeId() view returns (uint256)",
+  "function tradeEscrow(uint256) view returns (address)",
+  "function tradeAgreementDigest(uint256,address,(address seller,address arbitrator,address deliveryAttestor,uint128 totalAmount,uint64 fundingDeadline,uint64 refundAfter,bytes32 agreementHash,uint128[] milestoneAmounts,uint64 signatureDeadline)) view returns (bytes32)",
+  "function createTrade((address seller,address arbitrator,address deliveryAttestor,uint128 totalAmount,uint64 fundingDeadline,uint64 refundAfter,bytes32 agreementHash,uint128[] milestoneAmounts,uint64 signatureDeadline),bytes) returns (uint256,address)"
+];
+const ESCROW_ABI = [
+  "function buyer() view returns (address)", "function seller() view returns (address)",
+  "function arbitrator() view returns (address)", "function deliveryAttestor() view returns (address)",
+  "function tomanToken() view returns (address)", "function totalAmount() view returns (uint128)",
+  "function totalFunded() view returns (uint128)", "function remainingBalance() view returns (uint128)",
+  "function fundingDeadline() view returns (uint64)", "function refundAfter() view returns (uint64)",
+  "function state() view returns (uint8)", "function milestoneCount() view returns (uint256)",
+  "function milestone(uint256) view returns (tuple(uint128 amount,uint64 releaseAt,bytes32 deliveryEvidenceHash,bytes32 deliveryAttestationDigest,uint64 deliveredAt,bytes32 buyerConfirmationHash,uint8 status,bool buyerConfirmed))",
+  "function fund()", "function requestMilestoneRelease(uint256,bytes32,uint64,uint64,bytes)",
+  "function confirmMilestoneDelivery(uint256,bytes32)", "function finalizeMilestoneRelease(uint256)",
+  "function raiseDispute(bytes32)", "function resolveDispute(uint128,uint128,bytes32)",
+  "function finalizeDisputeResolution()", "function requestRefund(bytes32)",
+  "function finalizeRefund()", "function claim()"
+];
+const TOKEN_ABI = ["function approve(address,uint256) returns (bool)"];
+const TRADE_TYPES = {
+  TradeAgreement: [
+    { name:"tradeId",type:"uint256" },{ name:"buyer",type:"address" },
+    { name:"seller",type:"address" },{ name:"arbitrator",type:"address" },
+    { name:"deliveryAttestor",type:"address" },{ name:"totalAmount",type:"uint128" },
+    { name:"fundingDeadline",type:"uint64" },{ name:"refundAfter",type:"uint64" },
+    { name:"agreementHash",type:"bytes32" },{ name:"milestoneAmountsHash",type:"bytes32" },
+    { name:"signatureDeadline",type:"uint64" }
+  ]
+};
+const EVIDENCE_TYPES = {
+  EvidenceUpload: [
+    {name:"tradeId",type:"uint256"},{name:"milestoneId",type:"uint256"},
+    {name:"uploader",type:"address"},{name:"evidenceHash",type:"bytes32"},
+    {name:"contentTypeHash",type:"bytes32"},{name:"deadline",type:"uint64"},{name:"nonce",type:"uint256"}
+  ]
+};
+let provider, signer, account, loadedTrade, loadedEscrow;
+const $ = (id) => document.getElementById(id);
+function log(message) { $("log").textContent += "\n" + message; $("log").scrollTop = $("log").scrollHeight; }
+function fail(error) { const message = error?.shortMessage || error?.reason || error?.message || String(error); log("ERROR: " + message); }
+function getFactoryAddress() {
+  const value = $("factory").value.trim();
+  if (!isAddress(value)) throw new Error("Enter a valid TradeFactory address.");
+  return getAddress(value);
+}
+function getApiUrl() {
+  const value = $("api").value.trim().replace(/\/$/, "");
+  if (!/^https?:\/\//i.test(value)) throw new Error("Commerce API URL must be HTTP(S).");
+  return value;
+}
+async function connect() {
+  if (!window.ethereum) throw new Error("MetaMask or an EIP-1193 wallet is required.");
+  provider = new BrowserProvider(window.ethereum);
+  signer = await provider.getSigner();
+  account = getAddress(await signer.getAddress());
+  const network = await provider.getNetwork();
+  $("wallet").textContent = account;
+  $("network").textContent = "Chain " + network.chainId.toString();
+  if (network.chainId !== CHAIN_ID) throw new Error("Switch MetaMask to DotOne Smart Chain (chain ID 505).");
+  log("Connected wallet " + account);
+}
+async function requireWallet() {
+  if (!signer) await connect();
+  const network = await provider.getNetwork();
+  if (network.chainId !== CHAIN_ID) throw new Error("Wrong network. Expected chain ID 505.");
+}
+function factoryContract() { return new Contract(getFactoryAddress(), FACTORY_ABI, provider); }
+function factoryWithSigner() { return new Contract(getFactoryAddress(), FACTORY_ABI, signer); }
+function escrowContract() {
+  if (!loadedEscrow) throw new Error("Load a trade first.");
+  return new Contract(loadedEscrow, ESCROW_ABI, provider);
+}
+function escrowWithSigner() {
+  if (!loadedEscrow) throw new Error("Load a trade first.");
+  return new Contract(loadedEscrow, ESCROW_ABI, signer);
+}
+function parseAmount(value) {
+  const amount = String(value).trim();
+  if (!/^(?:0|[1-9][0-9]*)(?:\.[0-9]{1,18})?$/.test(amount)) throw new Error("Invalid TOMAN amount.");
+  return parseUnits(amount, 18);
+}
+function hashBytes(bytes) { return keccak256(bytes); }
+async function buildTerms() {
+  const seller = getAddress($("seller").value.trim());
+  const arbitrator = getAddress($("arbitrator").value.trim());
+  const deliveryAttestor = getAddress($("attestor").value.trim());
+  const buyer = getAddress($("buyer").value.trim());
+  const totalAmount = parseAmount($("amount").value);
+  const milestoneAmounts = $("milestones").value.split(",").map((x) => parseAmount(x));
+  if (!milestoneAmounts.length || milestoneAmounts.length > 32) throw new Error("Define 1 to 32 milestones.");
+  if (milestoneAmounts.reduce((a,b) => a+b, 0n) !== totalAmount) throw new Error("Milestone total must equal the trade total.");
+  if (new Set([buyer,seller,arbitrator,deliveryAttestor].map(x => x.toLowerCase())).size !== 4) {
+    throw new Error("Buyer, seller, arbitrator and delivery attestor must be four distinct addresses.");
+  }
+  const now = Math.floor(Date.now()/1000);
+  const fundingDays = Number($("fundingDays").value);
+  const refundBufferDays = Number($("refundBufferDays").value);
+  const signatureDays = Number($("signatureDays").value);
+  if (![fundingDays,refundBufferDays,signatureDays].every(x => Number.isInteger(x) && x >= 1 && x <= 365)) {
+    throw new Error("Deadline day values must be integers between 1 and 365.");
+  }
+  const fundingDeadline = BigInt(now + fundingDays*86400);
+  const refundAfter = fundingDeadline + BigInt(refundBufferDays*86400);
+  const signatureDeadline = BigInt(now + signatureDays*86400);
+  const ref = $("agreementRef").value.trim();
+  if (!ref) throw new Error("Agreement reference is required.");
+  const agreementHash = hashBytes(toUtf8Bytes(ref));
+  return { seller, arbitrator, deliveryAttestor, totalAmount, fundingDeadline, refundAfter,
+    agreementHash, milestoneAmounts, signatureDeadline, buyer };
+}
+async function signTerms() {
+  await requireWallet();
+  const terms = await buildTerms();
+  if (account.toLowerCase() !== terms.seller.toLowerCase()) throw new Error("Connect the seller wallet to sign the agreement.");
+  const factory = factoryContract();
+  const tradeId = await factory.nextTradeId();
+  const network = await provider.getNetwork();
+  const coder = AbiCoder.defaultAbiCoder();
+  const milestoneAmountsHash = keccak256(coder.encode(["uint128[]"], [terms.milestoneAmounts]));
+  const domain = { name:"TOMAN Trade Factory", version:"1", chainId:Number(network.chainId), verifyingContract:getFactoryAddress() };
+  const message = { tradeId, buyer:terms.buyer, seller:terms.seller, arbitrator:terms.arbitrator,
+    deliveryAttestor:terms.deliveryAttestor, totalAmount:terms.totalAmount, fundingDeadline:terms.fundingDeadline,
+    refundAfter:terms.refundAfter, agreementHash:terms.agreementHash, milestoneAmountsHash, signatureDeadline:terms.signatureDeadline };
+  const digest = await factory.tradeAgreementDigest(tradeId, terms.buyer, {
+    seller:terms.seller, arbitrator:terms.arbitrator, deliveryAttestor:terms.deliveryAttestor,
+    totalAmount:terms.totalAmount, fundingDeadline:terms.fundingDeadline, refundAfter:terms.refundAfter,
+    agreementHash:terms.agreementHash, milestoneAmounts:terms.milestoneAmounts, signatureDeadline:terms.signatureDeadline
+  });
+  const signature = await signer.signTypedData(domain, TRADE_TYPES, message);
+  $("sellerSignature").value = signature;
+  log("Seller signature created for trade ID " + tradeId.toString() + "; EIP-712 digest " + digest);
+}
+async function createTrade() {
+  await requireWallet();
+  const terms = await buildTerms();
+  if (account.toLowerCase() !== terms.buyer.toLowerCase()) throw new Error("Connect the buyer wallet to create the trade.");
+  const signature = $("sellerSignature").value.trim();
+  if (!/^0x[0-9a-fA-F]{130}$/.test(signature)) throw new Error("Paste the seller EIP-712 signature.");
+  const factory = factoryWithSigner();
+  const value = {
+    seller:terms.seller, arbitrator:terms.arbitrator, deliveryAttestor:terms.deliveryAttestor,
+    totalAmount:terms.totalAmount, fundingDeadline:terms.fundingDeadline, refundAfter:terms.refundAfter,
+    agreementHash:terms.agreementHash, milestoneAmounts:terms.milestoneAmounts, signatureDeadline:terms.signatureDeadline
+  };
+  const tx = await factory.createTrade(value, signature);
+  log("Trade creation transaction " + tx.hash);
+  await tx.wait();
+  const id = (await factoryContract().nextTradeId()) - 1n;
+  $("tradeId").value = id.toString();
+  $("loadTradeId").value = id.toString();
+  log("Trade " + id.toString() + " created.");
+  await loadTrade();
+}
+async function loadTrade() {
+  const id = $("loadTradeId").value.trim() || $("tradeId").value.trim();
+  if (!/^[1-9][0-9]*$/.test(id)) throw new Error("Enter a valid trade ID.");
+  const factory = factoryContract();
+  const escrowAddress = await factory.tradeEscrow(BigInt(id));
+  if (escrowAddress === "0x0000000000000000000000000000000000000000") throw new Error("Trade not found.");
+  loadedTrade = id;
+  loadedEscrow = getAddress(escrowAddress);
+  $("tradeId").value = id;
+  const c = escrowContract();
+  const [buyer,seller,arbitrator,attestor,token,amount,funded,remaining,fundingDeadline,refundAfter,state,count] = await Promise.all([
+    c.buyer(),c.seller(),c.arbitrator(),c.deliveryAttestor(),c.tomanToken(),c.totalAmount(),
+    c.totalFunded(),c.remainingBalance(),c.fundingDeadline(),c.refundAfter(),c.state(),c.milestoneCount()
+  ]);
+  let text = "Trade ID: " + id + "\nEscrow: " + loadedEscrow + "\nState: " +
+    ["Uninitialized","Created","Funded","InProgress","Disputed","Settled","Refunded","Resolved","Cancelled"][Number(state)] +
+    "\nBuyer: " + buyer + "\nSeller: " + seller + "\nArbitrator: " + arbitrator +
+    "\nDelivery attestor: " + attestor + "\nTOMAN token: " + token +
+    "\nTotal: " + formatUnits(amount,18) + "\nFunded: " + formatUnits(funded,18) +
+    "\nRemaining: " + formatUnits(remaining,18) + "\nFunding deadline: " + new Date(Number(fundingDeadline)*1000).toISOString() +
+    "\nRefund after: " + new Date(Number(refundAfter)*1000).toISOString();
+  $("tradeSummary").textContent = text;
+  const list = $("milestoneList");
+  list.replaceChildren();
+  for (let i=1;i<=Number(count);i++) {
+    const item = await c.milestone(i);
+    const div = document.createElement("div");
+    div.className = "card";
+    div.textContent = "Milestone " + i + " — " + formatUnits(item.amount,18) + " TOMAN — " +
+      ["Pending","ReleasePending","Released"][Number(item.status)] +
+      "\nEvidence: " + item.deliveryEvidenceHash + "\nDelivered at: " + item.deliveredAt.toString() +
+      "\nRelease at: " + item.releaseAt.toString() + "\nBuyer confirmed: " + String(item.buyerConfirmed);
+    list.appendChild(div);
+  }
+  log("Loaded trade " + id + " from chain.");
+}
+async function refreshApi() {
+  if (!loadedTrade) throw new Error("Load a trade first.");
+  const response = await fetch(getApiUrl() + "/v1/trades/" + loadedTrade, { cache:"no-store" });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "API read failed.");
+  $("tradeSummary").textContent = JSON.stringify(result, null, 2);
+  log("Trade details refreshed from Commerce API.");
+}
+async function fundTrade() {
+  await requireWallet();
+  const c = escrowWithSigner();
+  if (account.toLowerCase() !== (await c.buyer()).toLowerCase()) throw new Error("Only the buyer may fund this escrow.");
+  const tokenAddress = await c.tomanToken();
+  const amount = await c.totalAmount();
+  const token = new Contract(tokenAddress, TOKEN_ABI, signer);
+  const tx1 = await token.approve(loadedEscrow, amount);
+  log("Exact TOMAN approval " + tx1.hash);
+  await tx1.wait();
+  const tx2 = await c.fund();
+  log("Funding " + tx2.hash);
+  await tx2.wait();
+  log("Trade funded.");
+  await loadTrade();
+}
+async function uploadEvidence() {
+  await requireWallet();
+  if (!loadedTrade) throw new Error("Load a trade first.");
+  const file = $("evidenceFile").files?.[0];
+  if (!file) throw new Error("Select an evidence file first.");
+  if (file.size > 10*1024*1024) throw new Error("Evidence must be 10 MB or smaller.");
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const data = "0x" + Array.from(bytes).map(x=>x.toString(16).padStart(2,"0")).join("");
+  const evidenceHash = keccak256(data);
+  const milestoneId = BigInt($("evidenceMilestone").value);
+  const deadline = BigInt(Math.floor(Date.now()/1000)+300);
+  const nonce = BigInt(Date.now()) * 1000000n + BigInt(Math.floor(Math.random()*1000000));
+  const contentType = file.type || "application/octet-stream";
+  const contentTypeHash = keccak256(toUtf8Bytes(contentType));
+  const network = await provider.getNetwork();
+  const domain = { name:"TOMAN Commerce Evidence", version:"1", chainId:Number(network.chainId), verifyingContract:loadedEscrow };
+  const signature = await signer.signTypedData(domain, EVIDENCE_TYPES, {
+    tradeId:BigInt(loadedTrade), milestoneId, uploader:account, evidenceHash,
+    contentTypeHash, deadline, nonce
+  });
+  const body = {
+    tradeId:loadedTrade, milestoneId:milestoneId.toString(), uploader:account, contentType,
+    dataBase64:btoa(String.fromCharCode(...bytes)), evidenceHash, deadline:deadline.toString(),
+    nonce:nonce.toString(), signature
+  };
+  const response = await fetch(getApiUrl()+"/v1/evidence", {
+    method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify(body)
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "Evidence upload failed.");
+  $("evidenceHash").value = result.evidenceHash;
+  log("Encrypted evidence stored. ID " + result.id + ", hash " + result.evidenceHash);
+}
+async function verifyDelivery() {
+  if (!loadedTrade) throw new Error("Load a trade first.");
+  const milestoneId = BigInt($("evidenceMilestone").value);
+  const evidenceHash = $("evidenceHash").value.trim();
+  const deliveredAt = BigInt(Math.floor(Date.now()/1000));
+  const validUntil = deliveredAt + 24n*60n*60n;
+  const attestorSignature = $("attestorSignature").value.trim();
+  const response = await fetch(getApiUrl()+"/v1/delivery/verify", {
+    method:"POST", headers:{"content-type":"application/json"},
+    body:JSON.stringify({
+      tradeId:loadedTrade,milestoneId:milestoneId.toString(),evidenceHash,
+      deliveredAt:deliveredAt.toString(),validUntil:validUntil.toString(),signature:attestorSignature
+    })
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "Delivery attestation not verified.");
+  $("tradeSummary").textContent = JSON.stringify(result,null,2);
+  log("Independent delivery attestor signature verified. The API does not independently prove physical delivery.");
+}
+async function requestRelease() {
+  await requireWallet();
+  const c = escrowWithSigner();
+  if (account.toLowerCase() !== (await c.seller()).toLowerCase()) throw new Error("Only the seller may request milestone release.");
+  const id = BigInt($("evidenceMilestone").value);
+  const evidenceHash = $("evidenceHash").value.trim();
+  const deliveredAt = BigInt(Math.floor(Date.now()/1000));
+  const validUntil = deliveredAt + 24n*60n*60n;
+  const sig = $("attestorSignature").value.trim();
+  if (!/^0x[0-9a-fA-F]{130}$/.test(sig)) throw new Error("Paste the delivery attestor EIP-712 signature.");
+  const tx = await c.requestMilestoneRelease(id,evidenceHash,deliveredAt,validUntil,sig);
+  log("Milestone release requested " + tx.hash);
+  await tx.wait();
+  await loadTrade();
+}
+async function confirmDelivery() {
+  await requireWallet();
+  const c = escrowWithSigner();
+  if (account.toLowerCase() !== (await c.buyer()).toLowerCase()) throw new Error("Only the buyer can confirm.");
+  const tx = await c.confirmMilestoneDelivery(BigInt($("actionMilestone").value),$("confirmationHash").value.trim());
+  log("Buyer confirmation " + tx.hash); await tx.wait(); await loadTrade();
+}
+async function finalizeRelease() {
+  await requireWallet();
+  const tx = await escrowWithSigner().finalizeMilestoneRelease(BigInt($("actionMilestone").value));
+  log("Milestone release finalized " + tx.hash); await tx.wait(); await loadTrade();
+}
+async function raiseDispute() {
+  await requireWallet();
+  const c = escrowWithSigner();
+  const buyer = await c.buyer(), seller = await c.seller();
+  if (account.toLowerCase() !== buyer.toLowerCase() && account.toLowerCase() !== seller.toLowerCase()) throw new Error("Only buyer or seller may open a dispute.");
+  const tx = await c.raiseDispute($("disputeHash").value.trim());
+  log("Dispute opened " + tx.hash); await tx.wait(); await loadTrade();
+}
+async function resolveDispute() {
+  await requireWallet();
+  const c = escrowWithSigner();
+  if (account.toLowerCase() !== (await c.arbitrator()).toLowerCase()) throw new Error("Connect the named arbitrator wallet.");
+  const sellerAward = parseAmount($("sellerAward").value);
+  const buyerRefund = parseAmount($("buyerRefund").value);
+  if (sellerAward > (1n<<128n)-1n || buyerRefund > (1n<<128n)-1n) throw new Error("Split amount too large.");
+  const tx = await c.resolveDispute(sellerAward,buyerRefund,$("decisionHash").value.trim());
+  log("Arbitrator decision submitted " + tx.hash); await tx.wait(); await loadTrade();
+}
+async function finalizeDispute() {
+  await requireWallet();
+  const tx = await escrowWithSigner().finalizeDisputeResolution();
+  log("Dispute resolution executed " + tx.hash); await tx.wait(); await loadTrade();
+}
+async function requestRefund() {
+  await requireWallet();
+  const c = escrowWithSigner();
+  if (account.toLowerCase() !== (await c.buyer()).toLowerCase()) throw new Error("Only the buyer may request refund.");
+  const tx = await c.requestRefund($("disputeHash").value.trim());
+  log("Refund requested " + tx.hash); await tx.wait(); await loadTrade();
+}
+async function finalizeRefund() {
+  await requireWallet();
+  const tx = await escrowWithSigner().finalizeRefund();
+  log("Refund finalized " + tx.hash); await tx.wait(); await loadTrade();
+}
+async function claim() {
+  await requireWallet();
+  const tx = await escrowWithSigner().claim();
+  log("Claim " + tx.hash); await tx.wait(); await loadTrade();
+}
+function guard(fn) { return async () => { try { await fn(); } catch (error) { fail(error); } }; }
+
+$("connect").addEventListener("click",guard(connect));
+$("saveConfig").addEventListener("click",guard(async()=>{getFactoryAddress();getApiUrl();localStorage.setItem("toman-commerce-config",JSON.stringify({factory:$("factory").value.trim(),api:$("api").value.trim()}));log("Configuration saved locally.");}));
+$("signTerms").addEventListener("click",guard(signTerms));
+$("createTrade").addEventListener("click",guard(createTrade));
+$("loadTrade").addEventListener("click",guard(loadTrade));
+$("refreshApi").addEventListener("click",guard(refreshApi));
+$("fund").addEventListener("click",guard(fundTrade));
+$("uploadEvidence").addEventListener("click",guard(uploadEvidence));
+$("verifyDelivery").addEventListener("click",guard(verifyDelivery));
+$("requestRelease").addEventListener("click",guard(requestRelease));
+$("confirmDelivery").addEventListener("click",guard(confirmDelivery));
+$("finalizeRelease").addEventListener("click",guard(finalizeRelease));
+$("raiseDispute").addEventListener("click",guard(raiseDispute));
+$("resolveDispute").addEventListener("click",guard(resolveDispute));
+$("finalizeDispute").addEventListener("click",guard(finalizeDispute));
+$("requestRefund").addEventListener("click",guard(requestRefund));
+$("finalizeRefund").addEventListener("click",guard(finalizeRefund));
+$("claim").addEventListener("click",guard(claim));
+try {
+  const saved = JSON.parse(localStorage.getItem("toman-commerce-config") || "{}");
+  if (saved.factory) $("factory").value = saved.factory;
+  if (saved.api) $("api").value = saved.api;
+} catch { /* ignore invalid UI preference storage */ }
