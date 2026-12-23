@@ -10,7 +10,7 @@ import {ERC20Votes} from "@openzeppelin/contracts/token/ERC20/extensions/ERC20Vo
 import {Nonces} from "@openzeppelin/contracts/utils/Nonces.sol";
 
 /// @title Iranian Toman (TOMAN)
-/// @notice ERC-20 settlement token. Minting must be assigned only to IssuanceController.
+/// @notice ERC-20 settlement token. Its one-time configured IssuanceController is the only minter.
 contract TomanToken is
     ERC20,
     ERC20Burnable,
@@ -19,11 +19,16 @@ contract TomanToken is
     ERC20Permit,
     ERC20Votes
 {
-    bytes32 public constant MINTER_ROLE = keccak256("MINTER_ROLE");
     bytes32 public constant PAUSER_ROLE = keccak256("PAUSER_ROLE");
     bytes32 public constant UNPAUSER_ROLE = keccak256("UNPAUSER_ROLE");
 
+    address public issuanceController;
+
     error ZeroAddress();
+    error IssuanceControllerAlreadySet();
+    error UnauthorizedMinter();
+
+    event IssuanceControllerConfigured(address indexed controller);
 
     constructor(address admin, address pauser, address unpauser)
         ERC20("Iranian Toman", "TOMAN")
@@ -38,10 +43,19 @@ contract TomanToken is
         _grantRole(UNPAUSER_ROLE, unpauser);
     }
 
-    /// @dev MINTER_ROLE is deliberately not granted in the constructor.
-    ///      After deployment, grant it only to the audited IssuanceController.
+    /// @notice Permanently binds mint authority to one IssuanceController contract.
+    function setIssuanceController(address controller) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        if (controller == address(0)) revert ZeroAddress();
+        if (issuanceController != address(0)) revert IssuanceControllerAlreadySet();
 
-    function mint(address to, uint256 amount) external onlyRole(MINTER_ROLE) {
+        issuanceController = controller;
+        emit IssuanceControllerConfigured(controller);
+    }
+
+    function mint(address to, uint256 amount) external {
+        if (msg.sender != issuanceController || issuanceController == address(0)) {
+            revert UnauthorizedMinter();
+        }
         _mint(to, amount);
     }
 

@@ -9,14 +9,6 @@ import {RedemptionController} from "../src/RedemptionController.sol";
 
 /// @notice Deployment bootstrap. The broadcaster is temporary admin and hands control to GOVERNANCE_ADMIN.
 contract DeployToman is Script {
-    event TomanSystemDeployed(
-        address token,
-        address reserveRegistry,
-        address issuanceController,
-        address redemptionController,
-        address governanceAdmin
-    );
-
     function run() external {
         uint256 privateKey = vm.envUint("PRIVATE_KEY");
         address deployer = vm.addr(privateKey);
@@ -42,7 +34,7 @@ contract DeployToman is Script {
         RedemptionController redemption =
             new RedemptionController(deployer, address(token), address(reserves), redemptionOperator);
 
-        token.grantRole(token.MINTER_ROLE(), address(issuance));
+        token.setIssuanceController(address(issuance));
         reserves.grantRole(reserves.REDEMPTION_CONTROLLER_ROLE(), address(redemption));
 
         bytes32 adminRole = token.DEFAULT_ADMIN_ROLE();
@@ -59,13 +51,5 @@ contract DeployToman is Script {
         redemption.renounceRole(redemption.DEFAULT_ADMIN_ROLE(), deployer);
 
         vm.stopBroadcast();
-
-        emit TomanSystemDeployed(
-            address(token),
-            address(reserves),
-            address(issuance),
-            address(redemption),
-            governanceAdmin
-        );
     }
 }

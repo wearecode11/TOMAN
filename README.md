@@ -6,7 +6,7 @@ A Foundry/Solidity codebase for a reserve-backed TOMAN token on an EVM-compatibl
 
 ## Current implementation
 
-- **TomanToken** — ERC-20 named `Iranian Toman`, symbol `TOMAN`, 18 decimals, Permit, Votes checkpoints, holder burn, and emergency pause. Pausing and unpausing are separate roles.
+- **TomanToken** — ERC-20 named `Iranian Toman`, symbol `TOMAN`, 18 decimals, Permit, Votes checkpoints, holder burn, and emergency pause. Pausing and unpausing are separate roles. The mint controller is configured exactly once.
 - **ReserveRegistry** — records unique, off-chain reserve report references and the attested backing amount in TOMAN base units. A reserve reduction is rejected if it would put reported backing below total token supply.
 - **IssuanceController** — only authorized issuers can mint, and each issuance is capped by `verifiedBacking - totalSupply`. Each issuance ID is single-use.
 - **RedemptionController** — escrows holder tokens; the requester may cancel, an operator may reject and return them, or an operator may complete after the fiat payout. Completion atomically burns escrowed TOMAN and reduces recorded backing by the same amount.
@@ -44,7 +44,7 @@ Run the deployment script only after the above checks, against a testnet first:
 forge script script/DeployToman.s.sol:DeployToman --rpc-url dotone --broadcast
 ```
 
-The deployment script checks the expected chain ID, deploys the four contracts, grants `MINTER_ROLE` only to `IssuanceController`, grants reserve-consumption authority only to `RedemptionController`, transfers admin roles to `GOVERNANCE_ADMIN`, and renounces the temporary deployer's admin roles.
+The deployment script checks the expected chain ID, deploys the four contracts, permanently binds mint authority to `IssuanceController`, grants reserve-consumption authority only to `RedemptionController`, transfers admin roles to `GOVERNANCE_ADMIN`, and renounces the temporary deployer's admin roles.
 
 ## Not implemented yet
 

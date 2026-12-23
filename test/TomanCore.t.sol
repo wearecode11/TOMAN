@@ -27,7 +27,7 @@ contract TomanCoreTest is Test {
         issuance = new IssuanceController(address(this), address(token), address(reserves), address(this));
         redemption = new RedemptionController(address(this), address(token), address(reserves), address(this));
 
-        token.grantRole(token.MINTER_ROLE(), address(issuance));
+        token.setIssuanceController(address(issuance));
         reserves.grantRole(reserves.REDEMPTION_CONTROLLER_ROLE(), address(redemption));
     }
 
@@ -40,9 +40,14 @@ contract TomanCoreTest is Test {
         issuance.issue(keccak256(abi.encode("issuance", amount)), alice, amount);
     }
 
-    function testCannotMintWithoutMinterRole() public {
-        vm.expectRevert();
+    function testCannotMintOutsideIssuanceController() public {
+        vm.expectRevert(TomanToken.UnauthorizedMinter.selector);
         token.mint(alice, 1 ether);
+    }
+
+    function testIssuanceControllerCanOnlyBeSetOnce() public {
+        vm.expectRevert(TomanToken.IssuanceControllerAlreadySet.selector);
+        token.setIssuanceController(address(0xBEEF));
     }
 
     function testIssuanceCannotExceedAvailableBacking() public {
