@@ -355,7 +355,7 @@ async function uploadAttachment(file: File): Promise<void> {
     csv: "text/csv",
     json: "application/json"
   };
-  const mimeType = file.type || mimeByExtension[ext] || "";
+  const mimeType = mimeByExtension[ext] || file.type || "";
   if (!mimeType) throw new Error("فرمت فایل پشتیبانی نمی‌شود.");
   if (!conversationId) {
     conversationId = crypto.randomUUID();
@@ -513,6 +513,9 @@ newChat.addEventListener("click", () => {
   transcript.replaceChildren();
   transcript.hidden = true;
   welcome.hidden = false;
+  selectedAttachments = [];
+  attachmentPicker.value = "";
+  renderAttachmentPanel();
   input.value = "";
   input.focus();
 });
