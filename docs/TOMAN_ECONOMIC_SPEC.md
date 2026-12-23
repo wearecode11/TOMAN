@@ -51,7 +51,7 @@ For each asset, calculate conservative eligible value in IRR:
 
 The Solidity helper `TomanPricing.eligibleReserveValueIrrWad` implements full-precision base-unit normalization for asset decimals from 0 through 36, rejects haircuts above 100%, and rounds down. `ReserveRegistry` now calls this helper for its multi-asset ledger and applies configured asset and aggregate caps, concentration limits, and price-age checks. It does not establish custody, bank settlement, or the truth of an off-chain attestation.
 
-The implementation must use full-precision arithmetic, explicit asset decimals, checked bounds, and a documented rounding direction that never overstates backing. The current arithmetic library is a calculation primitive only; the current ReserveRegistry does not yet call it or maintain per-asset balances.
+The implementation uses full-precision arithmetic, explicit asset decimals, checked bounds, and round-down behavior that never overstates backing. `ReserveRegistry` calls the arithmetic helper for each configured asset and verifies ERC-20 contract code plus the token's on-chain `decimals()` value before accepting the asset configuration. This is software enforcement of reported quantities and configured prices; it is not proof of off-chain custody.
 
 The aggregate eligible backing is the sum of eligible values across approved reserve assets, after concentration limits and any asset-specific caps. The liability represented by circulating TOMAN is:
 
@@ -61,7 +61,7 @@ Both sides must use consistent fixed-point units. The solvency invariant is:
 
 `aggregateEligibleBackingIRR >= totalSupply(TOMAN) × 10 IRR`
 
-The initial haircuts, caps, oracle quorum, and asset eligibility are configuration decisions for a later reviewed implementation; they must not be invented or silently hard-coded in Phase 1. DOTO is volatile and must have conservative haircut/caps and stress controls. USDT and DAI have depeg, issuer, bridge, custody, and chain risks. No asset is automatically eligible merely because it is accepted by a wallet or DEX.
+The contract now exposes the haircut, cap, concentration, price-age and asset-eligibility controls; their actual values must be approved and configured through the governance process before an asset is enabled. No default haircut or cap is silently hard-coded. DOTO is volatile and must have conservative haircut/caps and stress controls. USDT and DAI have depeg, issuer, bridge, custody, and chain risks. No asset is automatically eligible merely because it is accepted by a wallet or DEX.
 
 **Important distinction:** accepting USDT, DAI, or DOTO as reserve assets is a proposed collateral policy, not proof that the token is redeemable for those assets or that the IRR denomination is guaranteed. Actual custody, price feeds, legal rights, liquidity, and redemption operations are required.
 
@@ -79,7 +79,7 @@ Trading fees and treasury assets are also not reserve backing unless separately 
 
 - Issue only after the reserve asset is actually received, settled, reconciled, verified, and accepted under the reserve policy.
 - Calculate unused issuance capacity from aggregate eligible backing minus outstanding TOMAN liability, not from a manually entered untyped number.
-- Enforce asset eligibility, haircuts, caps, freshness, signer quorum, unique report IDs, and replay protection.
+- Enforce asset eligibility, haircuts, caps, freshness, price-source signer quorum, unique report IDs, and replay protection. Reserve quantity updates currently accept one authorized `ATTESTOR_ROLE` caller per report; a separate threshold multi-attestor reserve-report mechanism remains a production requirement.
 - Stop new issuance if reserve data is stale, disputed, over cap, insufficient, or the valuation service is unavailable.
 - A report hash is an audit reference; it is not cryptographic proof that a bank or custodian holds the stated asset.
 
