@@ -44,6 +44,7 @@ Requires [Foundry](https://getfoundry.sh/).
 ```bash
 forge install OpenZeppelin/openzeppelin-contracts@v5.6.0 --no-commit
 forge install foundry-rs/forge-std@v1.9.7 --no-commit
+forge build --sizes
 forge test -vvv
 ```
 
