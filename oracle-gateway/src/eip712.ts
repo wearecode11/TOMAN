@@ -45,15 +45,15 @@ const canonicalJson = (value: unknown): string => {
 
 export class ViemAttestationEncoder implements AttestationEncoder {
   private readonly verifier: Address;
+  private readonly chainId: number;
+  private readonly nonces: NonceSource;
 
-  constructor(
-    private readonly chainId: number,
-    verifierAddress: string,
-    private readonly nonces: NonceSource,
-  ) {
+  constructor(chainId: number, verifierAddress: string, nonces: NonceSource) {
     if (!Number.isSafeInteger(chainId) || chainId <= 0) throw new Error("Invalid EVM chain ID");
     if (!/^0x[0-9a-fA-F]{40}$/.test(verifierAddress)) throw new Error("Invalid verifier address");
+    this.chainId = chainId;
     this.verifier = verifierAddress as Address;
+    this.nonces = nonces;
   }
 
   async hashScopes(scopes: readonly string[]): Promise<Hex> {
