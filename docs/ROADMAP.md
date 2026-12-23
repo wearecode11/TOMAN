@@ -5,7 +5,7 @@ This roadmap follows the approved 11-stage delivery order. A phase is complete o
 | Phase | Scope | Exit criteria |
 | --- | --- | --- |
 | 1 | Canonical denomination, economic specification, price conversion primitives, reserve/liquidity/escrow accounting rules | One authoritative unit definition; fixed-point math tests; no conflicting denomination references |
-| 2 | Price Oracle and valuation infrastructure | Verified provider adapter, stale/outlier/circuit-breaker tests, independent sources for derivatives |
+| 2 | Price Oracle and valuation infrastructure | Verified provider adapters, stale/outlier/circuit-breaker tests, independent sources for derivatives |
 | 3 | Multi-asset reserve ledger and issuance | Separate IRR/USDT/DAI/DOTO balances, verified valuation, haircuts, caps, freshness and solvency invariants |
 | 4 | Redemption and actual settlement | Request-bound payout attestations, threshold signers, timeout/refund and replay/race tests |
 | 5 | Emergency security and dual-chamber governance completion | 3-of-5 emergency council, narrow pause/freeze powers, appeal/recovery and privilege-boundary tests |
@@ -22,7 +22,6 @@ This roadmap follows the approved 11-stage delivery order. A phase is complete o
 - Intended reserve asset classes are IRR, USDT, DAI, and DOTO, each with separate accounting, valuation, haircuts, caps, freshness rules, and eligibility. This is a target policy, not a claim that any reserve is currently held or verified.
 - Reserve backing, market liquidity, and per-trade escrow are three distinct ledgers. Only verified haircut-adjusted eligible reserve value can support issuance.
 
-
 - DotOne is the intended canonical chain; no live chain ID or RPC is assumed until verified.
 - TOMAN is the governance voting asset; Token Chamber and one-verified-human-one-vote Holder Assembly both approve governance proposals.
 - Multi-oracle, provider-independent adapters are mandatory for the verification network.
@@ -36,16 +35,20 @@ This roadmap follows the approved 11-stage delivery order. A phase is complete o
 
 **Phase 1:** canonical denomination and fixed-point calculation primitives are implemented. The latest full GitHub Actions validation for the Phase 1 baseline passed 65/65 Foundry tests and the MetaMask deployment UI build.
 
-**Phase 2:** the source-aware EIP-712 price aggregation contract and provider-neutral TypeScript collection/signing core are implemented. Their Foundry tests, gateway tests, and TypeScript type-check pass. The Bit3 public market-data adapter is not implemented because an official machine-readable API specification, endpoint schema, units, timestamps, and rate limits have not yet been verified. No live price feed is connected.
+**Phase 2:** the source-aware EIP-712 price aggregation contract and provider-neutral TypeScript collection/signing core are implemented. Temporary HTTP adapter implementations and tests now cover:
+- Nobitex public USDTIRT order-book midpoint, with provider `lastUpdate` in Unix milliseconds.
+- Wallex public USDTTMN recent trades, with timestamped trade prices converted from common toman to IRR using the fixed factor of 10.
+- DotOne Swap's DOTO/USDT data endpoint, isolated to a separate USDT_PER_DOTO pair and guarded by configured pool/wrapped-token address checks.
 
-The repository also contains a separate claims/identity oracle subsystem: Solidity OracleRegistry, ConsentRegistry, AttestationVerifier, and a provider-neutral TypeScript gateway under `oracle-gateway/`. It includes EIP-712 hashing, scope/evidence hashing, signer selection, and verifier-backed nonce checks. This subsystem is not a market-price oracle. Durable nonce reservations, consent/policy/idempotency/audit services, KMS/HSM signing, authenticated transport, encrypted evidence backend, local-chain end-to-end tests, and authorized provider adapters remain outstanding.
+The Nobitex and Wallex adapters are the proposed temporary two-source configuration for IRR_PER_USDT. DotOne Swap is a separate DOTO valuation observation and cannot replace the IRR/USDT feed. Bit3's official API remains pending; no Bit3 endpoint has been guessed. These adapters are tested code, not a connected live feed. Runtime configuration, production signing, monitoring, independent address verification, and on-chain submission remain outstanding.
+
+The repository also contains a separate claims/identity oracle subsystem: Solidity OracleRegistry, ConsentRegistry, AttestationVerifier, and a provider-neutral TypeScript gateway under `oracle-gateway/`. This subsystem is not a market-price oracle. Durable nonce reservations, consent/policy/idempotency/audit services, KMS/HSM signing, authenticated transport, encrypted evidence backend, local-chain end-to-end tests, and authorized provider adapters remain outstanding.
 
 Phase 2 price-oracle design and provider limitations: [PRICE_ORACLE.md](PRICE_ORACLE.md).
 
 ## Completion reporting
 
 For each phase, report: changed files, contract/service interfaces, test commands and results, unresolved risks, deployment status, and whether any external provider is actually connected. Never describe a mock adapter or a planned integration as a live connection.
-
 
 ## Liquidity and fiat settlement extension
 
