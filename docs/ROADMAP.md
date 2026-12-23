@@ -50,8 +50,8 @@ These work items are required before TOMAN can be presented as a live, reserve-b
 | --- | --- | --- |
 | DotOne Swap V3 market | Verify factory, position manager, wrapped DOTO, fee tiers, pool and source bytecode on chain 505; fork tests for pool creation and position lifecycle | Not implemented / external addresses not yet verified |
 | Governed LP custody | LP position NFT held by TomanTimelock or a dedicated vault controlled only by it; no individual operator withdrawal path | Not implemented |
-| Initial liquidity funding | TOMAN inventory issued only against eligible, reconciled fiat backing; DOTO from a separately approved market-making budget | Not funded |
-| Reserve operations | Segregated fiat custody, bank reconciliation, independent attestations and auditable reporting | Not operational |
+| Initial liquidity funding | TOMAN inventory issued only against eligible, reconciled multi-asset backing; market-making inventory held in a separate ledger | Not funded |
+| Reserve operations | Segregated custody per enabled reserve asset, reconciliation, independent valuations/attestations, haircuts, caps and auditable reporting | Not operational |
 | Redemption settlement | Request-bound threshold payout attestations, signer rotation/revocation, replay protection, timeout/refund and race-condition tests | Current operator/hash flow is insufficient for production |
 | Legal and security gates | Published denomination/terms, legal authorization, independent contract audit and controlled-launch procedure | Not completed |
 
@@ -63,4 +63,4 @@ The existing RedemptionController only accepts a non-zero payout-reference hash 
 
 ### Supported dollar-market assets
 
-The intended initial primary market is TOMAN/USDT. TOMAN/DAI is an additional supported market after the official DotOne-side DAI token mapping, bridge route, contract behavior, and pool liquidity are verified. Do not divide a small launch budget among several shallow pools. Keep future compatibility for Sky USDS. USDT, DAI, USDS and DOTO in pools are trading/liquidity assets, not fiat reserve backing; only eligible settled and independently reconciled fiat reserves support the 1 TOMAN = 10 IRR issuance ceiling.
+The intended initial primary market is TOMAN/USDT. TOMAN/DAI is an additional supported market after the official DotOne-side DAI token mapping, bridge route, contract behavior, and pool liquidity are verified. Do not divide a small launch budget among several shallow pools. Keep future compatibility for Sky USDS. USDT, DAI, USDS and DOTO in pools are trading/liquidity assets, not fiat reserve backing; only verified, haircut-adjusted eligible reserve value under the approved multi-asset policy supports issuance; TOMAN liability is 10 IRR per token.
