@@ -7,7 +7,7 @@ This package is the first executable backend foundation for the TOMAN Agent Plat
 - Authenticated REST API for listing specialist agents, sending chat requests, retrieving conversations, searching/ingesting legal sources and reviewing approval requests.
 - Provider adapter for an OpenAI-compatible chat-completions API with explicit tool calling and bounded request timeouts.
 - Central tool allowlist and specialist selection for legal research, contract drafting, tax/accounting preparation, commerce/logistics, dispute preparation and administrative workflows.
-- Draft-only contract generation and approval-request creation. The approval endpoint records a human decision only; it does not execute a carrier booking, bank transfer, government filing, escrow release or blockchain transaction.
+- Draft-only contract and general-document generation (letters, memos, reports, checklists, commercial offers, invoice drafts and meeting minutes). Generated Markdown artifacts are private per-user records encrypted in PostgreSQL at rest and retrievable through a scoped API. Approval-request creation records a human decision only; it does not execute a carrier booking, bank transfer, government filing, escrow release or blockchain transaction.
 - Tenant-owned conversation and private approval records.
 - PostgreSQL record storage with AES-256-GCM encrypted payloads, plus a non-persistent in-memory adapter for local development.
 - Tenant legal-source registry with publication/effective dates, document status, issuing authority, HTTPS source reference and SHA-256 content digest. Only sources explicitly marked active by a principal with `legal:sources:verify` are returned in legal search.
@@ -22,7 +22,7 @@ This package is the first executable backend foundation for the TOMAN Agent Plat
 - Outbound MCP client and A2A delegation client foundations are implemented for administrator-registered integrations. MCP execution is read-only-only; A2A task submission requires explicit per-request data-sharing consent. No external partner is preconfigured or connected.
 - A2A task storage currently uses the SDK's in-memory task store and is not durable across service restarts.
 - No real government, tax, bank, carrier, inspector or arbitration-provider integration is connected.
-- The Agent UI is a separate Vite client; file attachments, token streaming, rich artifact editor and production SSO host integration are still pending.
+- The Agent UI is a separate Vite client with a ChatGPT-style conversational workspace and downloadable private Markdown artifacts. File attachments, token streaming, a full rich artifact editor/version compare and production SSO host integration are still pending.
 - No legal advice, legal opinion, binding signature, official filing or binding arbitral decision is produced by the model.
 
 ## Environment configuration
@@ -130,12 +130,16 @@ Default development listener: `http://127.0.0.1:8790`.
 - `GET /v1/agents` — `agent:read`
 - `POST /v1/agent/chat` — `agent:chat`
 - `GET /v1/conversations/:id` — `agent:read`
-- `GET /v1/approvals` — `approval:read`
+- `GET /v1/artifacts/:id` — `artifacts:read`, private to the authenticated tenant/user\n- `GET /v1/approvals` — `approval:read`
 - `POST /v1/approvals/:id/approve` and `/reject` — `approval:decide`
 - `GET /v1/legal/sources/search?q=...` — `legal:read`
 - `POST /v1/legal/sources` — `legal:sources:write`; marking a source active additionally requires `legal:sources:verify`
 
 Every route requires a bearer token. Legal source search only queries this tenant's curated registry. A missing result means the current tenant corpus does not contain a matching approved record; it does not mean no law exists.
+
+## Private artifacts
+
+Contract and document draft tools return draft-only Markdown. The orchestrator validates the tool result, computes a SHA-256 digest and stores it in the tenant/user-scoped `artifact` record collection. In PostgreSQL mode the JSON payload (including content) is encrypted with AES-256-GCM. The API returns artifact metadata in the chat response and exposes the full text only through `GET /v1/artifacts/:id` after `artifacts:read` permission. The browser uses that endpoint to download a Markdown file; it does not render generated Markdown as trusted HTML. An artifact remains a draft and must be reviewed before signature, submission or issuance.
 
 ## Security model and known limitations
 
