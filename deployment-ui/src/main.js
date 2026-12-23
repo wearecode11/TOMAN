@@ -12,7 +12,7 @@ const CHAIN_ID = 505n;
 const CHAIN_HEX = "0x1f9";
 const RPC_URL = "https://rpc.dotone.online";
 const EXPLORER_URL = "https://dotscan.one";
-const STORAGE_KEY = "toman-dotone-deployment-v4";
+const STORAGE_KEY = "toman-dotone-deployment-v5";
 const MARKET_ADDRESS_FIELDS = {
   factory: "dotOneV3Factory",
   positionManager: "dotOneV3PositionManager",
@@ -65,7 +65,7 @@ function loadState() {
 
   // v4 adds the V3 market registry and governed LP vault. Never ignore an older
   // deployment record: doing so could create a second TOMAN system on the same chain.
-  for (const legacyKey of ["toman-dotone-deployment-v3", "toman-dotone-deployment-v2"]) {
+  for (const legacyKey of ["toman-dotone-deployment-v4", "toman-dotone-deployment-v3", "toman-dotone-deployment-v2"]) {
     const legacy = localStorage.getItem(legacyKey);
     if (!legacy) continue;
     try {
@@ -190,7 +190,7 @@ async function validateMarketContracts(contracts) {
 async function ensureWallet() {
   if (legacyDeploymentStateDetected) {
     throw new Error(
-      "This browser contains a previous v2/v3 TOMAN deployment record. This version adds V3 market contracts and cannot safely resume or migrate that record. Export and inspect the previous deployment manifest/transactions first; do not clear browser storage or deploy again until the previous on-chain state is understood."
+      "This browser contains a previous v2/v3/v4 TOMAN deployment record. This version adds OracleRegistry and the live TomanPriceOracle dependency to the V3 market registry and cannot safely resume that record. Export and inspect the previous deployment manifest/transactions first; do not clear browser storage or deploy again until the previous on-chain state is understood."
     );
   }
   if (!provider || !signer) await connectWallet();
