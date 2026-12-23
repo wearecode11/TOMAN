@@ -24,6 +24,10 @@ Before any public Smart Commerce launch or real TOMAN funding, qualified counsel
 ## Delivery attestor and evidence processing
 
 - Verify the legal identity, authority, insurance/liability and contractual commitments of each carrier/inspector.
+- Verify road-freight carrier/operator licenses, driver professional permits, vehicle registrations, technical inspections, cargo/compulsory insurance, route permissions and authority to issue each official waybill.
+- Obtain a written legal determination of whether TOMAN may create only an operational trip record, pre-fill a regulated document, or issue any class of official electronic waybill; verify issuer identity, mandatory fields, signature, QR/serial, revocation and correction requirements.
+- For live driver tracking, document the lawful basis and notice/consent process, exact start/stop conditions, access roles, location precision, retention/deletion, employee/contractor monitoring implications and incident response.
+- Review each provider adapter and any aggregator/subcontractor chain; verify data-controller/processor roles, data-sharing scope, cross-border transfers, API security and subprocessor obligations.
 - Define exactly which events the attestor is authorized to sign (pickup, handover, delivery, recipient confirmation, inspection, service completion).
 - Establish signer key ownership, security controls, rotation/revocation, breach notification, auditability and an outage replacement process.
 - Define acceptable evidence, chain of custody, retention, access, correction, authenticity and dispute-admissibility rules.
@@ -33,10 +37,16 @@ Before any public Smart Commerce launch or real TOMAN funding, qualified counsel
 ## Arbitration and dispute resolution
 
 - Appoint an independent arbitrator/provider and verify legal authority, professional credentials, independence, conflicts, insurance and enforceability of decisions.
+- Verify each TOMAN roster member's actual current license/professional authority with the issuing body, scope, jurisdiction, expiry, disciplinary status and authority to decide the intended dispute class. A TOMAN-created profile or wallet address is not proof of legal qualification.
+- Ensure the TOMAN default panel clause is expressly and separately accepted by both parties in the signed agreement when no individual arbitrator is named; disclose appointment rules, selection method, fees, conflict checks, objection period, recusal, replacement and the legal identity of the eventual appointee.
+- Review whether the panel operator may appoint an arbitrator after a dispute arises, whether institutional rules or mandatory consumer protections limit pre-dispute arbitration clauses, and what court/competent-authority route applies if a party does not consent or no eligible arbitrator is available.
+- Keep the decision with a qualified human arbitrator. Any AI tool may support administration or summarization only unless specific legal authorization and party consent are established; it must not silently issue the binding award.
 - Review arbitration clause incorporation, governing law, venue, language, fees, arbitrator appointment/removal, recusal, evidence procedure, standards of proof, hearing rights, deadlines, reasoned decisions, correction, appeal and enforcement.
 - Define what happens when arbitrator is unavailable, resigns, is compromised, or misses service-level deadlines. The current contract deliberately leaves the balance locked unless the named arbitrator acts or both parties sign a mutual resolution.
 - Confirm whether an on-chain wallet decision can legally bind the parties, and how the signed off-chain decision document relates to the on-chain split and evidence hashes.
 - Establish complaints, consumer escalation and court/tribunal access where mandatory rights cannot be waived.
+
+See [LOGISTICS_AND_ARBITRATION_ARCHITECTURE.md](LOGISTICS_AND_ARBITRATION_ARCHITECTURE.md) for the provider-neutral design and current Stage 7 contract limitations.
 
 ## Banking, tax and financial crime
 
