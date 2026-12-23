@@ -117,3 +117,10 @@ Withdrawal blocks future requests. Previously issued attestations remain verifia
 ## Explicit non-goals
 
 This design does not assert that TOMAN currently has access to Civil Registration, Central Bank, bank, tax, credit bureau, Etebarito, or other government/private databases. Access depends on provider availability, contracts, official authorization, user consent, and applicable law. A signed oracle statement is evidence from an issuer, not cryptographic proof that a bank balance or real-world fact is true.
+
+
+## Repository implementation status
+
+The first Solidity building block is now present at `src/oracle/OracleRegistry.sol`. It supports claim-scoped signer authorization, signer expiry/deactivation, per-claim quorum thresholds, and validation of distinct authorized signers. Its Foundry tests are in `test/OracleRegistry.t.sol`.
+
+This registry is not an attestation verifier by itself: it does not yet verify provider signatures over claim payloads, enforce consent on-chain, store/revoke attestations, or connect to external providers. Those are subsequent components. Treat this code as an initial registry primitive, not production-ready oracle infrastructure.
