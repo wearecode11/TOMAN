@@ -1,4 +1,4 @@
-# TOMAN liquidity, fiat reserves, and redemption
+# TOMAN liquidity, multi-asset reserves, and redemption
 
 ## Status
 
@@ -37,9 +37,9 @@ DotOne's official Bridge page lists USDT and DAI among the supported assets betw
 
 Do not split a small initial liquidity budget across three or four shallow pools. Start with one adequately funded TOMAN/USDT market; add TOMAN/DAI when there is separate capital and demonstrated demand. W-DOTO may be a later ecosystem pair or receive only a modest allocation.
 
-**Accounting rule:** USDT, DAI, USDS, and DOTO in a trading pool are quote/liquidity assets, not TOMAN's 1,000-IRR backing. They do not increase `ReserveRegistry.verifiedBacking` and cannot authorize new issuance. Only eligible, settled, independently reconciled fiat reserves count toward that backing.
+**Accounting rule:** USDT, DAI, USDS, and DOTO held in a trading pool are market-liquidity assets and do not count as reserve backing. Separately held USDT, DAI, and DOTO may be considered reserve assets only under the multi-asset policy in [TOMAN_ECONOMIC_SPEC.md](TOMAN_ECONOMIC_SPEC.md), with verified quantity, independent valuation, haircuts, concentration caps, custody evidence, and freshness controls. Pool balances never increase issuance capacity.
 
-**Price reference:** the target is 1 TOMAN = 1,000 IRR. Its indicative dollar quote is calculated from a multi-source IRR-per-USD reference (for example, if 1 USDT = 1,000,000 IRR, then 1 TOMAN is approximately 0.001 USDT). USDT and DAI pools are market venues; they do not themselves guarantee this price. Redemption into 1,000 IRR and controlled issuance are the mechanisms that support convergence toward the target.
+**Price reference:** the canonical denomination is **1 TOMAN = 10 IRR**. Its indicative dollar quote is calculated from a validated IRR-per-USDT reference (for example, if 1 USDT = 1,000,000 IRR, then 1 TOMAN is approximately 0.00001 USDT). USDT and DAI pools are market venues; they do not themselves guarantee this price. Redemption at the published denomination, reserve quality, and controlled issuance are mechanisms that may support convergence; they do not guarantee a market price.
 
 ## 2. Initial liquidity: where each asset comes from
 
