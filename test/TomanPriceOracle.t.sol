@@ -147,6 +147,16 @@ contract TomanPriceOracleTest is Test {
         oracle.submitReports(PAIR, reports, signers, signatures);
     }
 
+    function testReportExpiryMustFollowObservationTime() external {
+        (TomanPriceOracle.PriceReport[] memory reports, address[][] memory signers, bytes[][] memory signatures) =
+            _twoSourceBatch(1_000_000e18, 1_002_000e18, 1);
+        reports[0].validUntil = reports[0].observedAt - 1;
+        signatures[0][0] = _signature(reports[0], PK_A);
+
+        vm.expectRevert(TomanPriceOracle.InvalidReport.selector);
+        oracle.submitReports(PAIR, reports, signers, signatures);
+    }
+
     function testFutureReportBeyondAllowedSkewIsRejected() external {
         TomanPriceOracle.PriceReport[] memory reports = new TomanPriceOracle.PriceReport[](2);
         address[][] memory signers = new address[][](2);
