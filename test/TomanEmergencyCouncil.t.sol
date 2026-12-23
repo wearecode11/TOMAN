@@ -180,6 +180,32 @@ contract TomanEmergencyCouncilTest is Test {
         council.freezeAccount(alice, reasonHash, freezeUntil, validUntil, new bytes[](0));
     }
 
+    function testThreeOfFiveCanUnfreezeBeforeFreezeExpiry() public {
+        _freeze(alice, 48 hours);
+        bytes32 reasonHash = keccak256("review:freeze-not-required");
+        uint64 validUntil = uint64(block.timestamp + 30 minutes);
+        bytes[] memory signatures =
+            _threeSignatures(council.unfreezeDigest(alice, reasonHash, validUntil));
+
+        vm.prank(relayer);
+        council.unfreezeAccount(alice, reasonHash, validUntil, signatures);
+
+        assertFalse(token.isAccountFrozen(alice));
+    }
+
+    function testEmergencyActionSignatureCannotBeReplayed() public {
+        bytes32 reasonHash = keccak256("incident");
+        uint64 validUntil = uint64(block.timestamp + 30 minutes);
+        bytes[] memory signatures = _threeSignatures(council.pauseDigest(reasonHash, validUntil));
+
+        council.pauseToken(reasonHash, validUntil, signatures);
+        assertEq(council.nonce(), 1);
+
+        vm.expectRevert();
+        council.pauseToken(reasonHash, validUntil, signatures);
+        assertEq(council.nonce(), 1);
+    }
+
     function testAcceptedAppealReleasesEmergencyFreeze() public {
         _freeze(alice, 48 hours);
 
