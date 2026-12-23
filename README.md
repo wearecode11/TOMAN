@@ -91,7 +91,7 @@ Cross-chain support must not be enabled until the canonical supply model and bri
 
 ## Phase 2 price-oracle core
 
-- `TomanPriceOracle` accepts EIP-712 signed reports from source-scoped signer quorums, validates freshness and replay protection, aggregates source prices by median, and activates a circuit breaker on excessive deviation.
+- `TomanPriceOracle` accepts EIP-712 signed reports from source-scoped signer quorums, permanently binds each signer to one source per pair, validates freshness and replay protection, aggregates source prices by median, and activates a circuit breaker on excessive deviation.
 - It is a provider-neutral on-chain core, not a live feed. Bit3's official machine-readable market-data API contract has not been verified, so no Bit3 endpoint or adapter is claimed.
 - Details and operating boundaries: [docs/PRICE_ORACLE.md](docs/PRICE_ORACLE.md).
 
