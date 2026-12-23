@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { OracleGateway } from "../src/gateway.js";
-import type { AttestationEncoder, AuditSink, ConsentService, EncryptedEvidenceStore, EvidenceCipher, IdempotencyStore, OracleSigner, PolicyRegistry, ProviderAdapter, RateLimiter } from "../src/types.js";
+import { OracleGateway } from "../src/gateway.ts";
+import type { AttestationEncoder, AuditSink, ConsentService, EncryptedEvidenceStore, EvidenceCipher, IdempotencyStore, OracleSigner, PolicyRegistry, ProviderAdapter, RateLimiter } from "../src/types.ts";
 const hex = (c: string) => `0x${c.repeat(64)}` as `0x${string}`;
 const request = { requestId: "test-request-0001", subjectCommitment: hex("a"), requester: "0x0000000000000000000000000000000000000003", purposeHash: hex("b"), claimType: hex("c"), scopes: ["account:ownership"], consentId: hex("d") };
 function setup(o: { consentRequired?: boolean; conflict?: boolean; expired?: boolean; maxLifetime?: number } = {}) {
