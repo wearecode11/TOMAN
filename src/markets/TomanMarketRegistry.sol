@@ -343,7 +343,7 @@ contract TomanMarketRegistry is AccessControl {
     function getMarketPriceConfig(address quoteToken)
         external
         view
-        returns (uint160 referenceSqrtPriceX96, uint16 maxDeviationBps, bool enabled)
+        returns (uint16 maxDeviationBps, bool enabled)
     {
         if (!isKnownQuoteAsset[quoteToken]) revert UnknownQuoteAsset(quoteToken);
         QuoteAssetKind kind = _quoteKindByToken[quoteToken];
