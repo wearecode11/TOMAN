@@ -35,6 +35,18 @@ const TRADE_TYPES = {
     { name:"signatureDeadline",type:"uint64" }
   ]
 };
+const DELIVERY_TYPES = {
+  DeliveryAttestation: [
+    {name:"tradeId",type:"uint256"},{name:"milestoneId",type:"uint256"},
+    {name:"evidenceHash",type:"bytes32"},{name:"deliveredAt",type:"uint64"},{name:"validUntil",type:"uint64"}
+  ]
+};
+const EVIDENCE_ACCESS_TYPES = {
+  EvidenceAccess: [
+    {name:"evidenceIdHash",type:"bytes32"},{name:"reader",type:"address"},
+    {name:"deadline",type:"uint64"},{name:"nonce",type:"uint256"}
+  ]
+};
 const EVIDENCE_TYPES = {
   EvidenceUpload: [
     {name:"tradeId",type:"uint256"},{name:"milestoneId",type:"uint256"},
@@ -88,6 +100,14 @@ function parseAmount(value) {
   return parseUnits(amount, 18);
 }
 function hashBytes(bytes) { return keccak256(bytes); }
+function bytesToBase64(bytes) {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let offset=0; offset<bytes.length; offset+=chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset+chunkSize, bytes.length)));
+  }
+  return btoa(binary);
+}
 async function buildTerms() {
   const seller = getAddress($("seller").value.trim());
   const arbitrator = getAddress($("arbitrator").value.trim());
@@ -203,6 +223,36 @@ async function refreshApi() {
   $("tradeSummary").textContent = JSON.stringify(result, null, 2);
   log("Trade details refreshed from Commerce API.");
 }
+async function downloadEvidence() {
+  await requireWallet();
+  if (!loadedEscrow) throw new Error("Load a trade first.");
+  const id = $("evidenceId").value.trim();
+  if (!id) throw new Error("Enter an evidence ID first.");
+  const deadline = BigInt(Math.floor(Date.now()/1000)+300);
+  const nonce = BigInt(Date.now())*1000000n + BigInt(Math.floor(Math.random()*1000000));
+  const evidenceIdHash = keccak256(toUtf8Bytes(id));
+  const network = await provider.getNetwork();
+  const domain = { name:"TOMAN Commerce Evidence", version:"1", chainId:Number(network.chainId), verifyingContract:loadedEscrow };
+  const signed = await signer.signTypedData(domain, EVIDENCE_ACCESS_TYPES, {
+    evidenceIdHash, reader:account, deadline, nonce
+  });
+  const response = await fetch(getApiUrl()+"/v1/evidence/"+id+"/read", {
+    method:"POST", headers:{"content-type":"application/json"},
+    body:JSON.stringify({reader:account,deadline:deadline.toString(),nonce:nonce.toString(),signature:signed})
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "Evidence retrieval failed.");
+  const binary = atob(result.dataBase64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i=0;i<binary.length;i++) bytes[i] = binary.charCodeAt(i);
+  const blob = new Blob([bytes], {type:result.metadata.contentType});
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url; link.download = "toman-evidence-" + id; link.click();
+  URL.revokeObjectURL(url);
+  log("Encrypted evidence decrypted for this signed participant session.");
+}
+
 async function fundTrade() {
   await requireWallet();
   const c = escrowWithSigner();
@@ -241,7 +291,7 @@ async function uploadEvidence() {
   });
   const body = {
     tradeId:loadedTrade, milestoneId:milestoneId.toString(), uploader:account, contentType,
-    dataBase64:btoa(String.fromCharCode(...bytes)), evidenceHash, deadline:deadline.toString(),
+    dataBase64:bytesToBase64(bytes), evidenceHash, deadline:deadline.toString(),
     nonce:nonce.toString(), signature
   };
   const response = await fetch(getApiUrl()+"/v1/evidence", {
@@ -250,14 +300,38 @@ async function uploadEvidence() {
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || "Evidence upload failed.");
   $("evidenceHash").value = result.evidenceHash;
+  $("evidenceId").value = result.id;
   log("Encrypted evidence stored. ID " + result.id + ", hash " + result.evidenceHash);
 }
+async function signDelivery() {
+  await requireWallet();
+  if (!loadedTrade) throw new Error("Load a trade first.");
+  const c = escrowContract();
+  if (account.toLowerCase() !== (await c.deliveryAttestor()).toLowerCase()) {
+    throw new Error("Connect the delivery-attestor wallet named in the signed agreement.");
+  }
+  const evidenceHash = $("evidenceHash").value.trim();
+  if (!/^0x[0-9a-fA-F]{64}$/.test(evidenceHash)) throw new Error("Upload evidence or enter its bytes32 hash first.");
+  const milestoneId = BigInt($("evidenceMilestone").value);
+  const deliveredAt = BigInt(Math.floor(Date.now()/1000));
+  const validUntil = deliveredAt + 24n*60n*60n;
+  const network = await provider.getNetwork();
+  const domain = { name:"TOMAN Trade Escrow", version:"1", chainId:Number(network.chainId), verifyingContract:loadedEscrow };
+  const signed = await signer.signTypedData(domain, DELIVERY_TYPES, {
+    tradeId:BigInt(loadedTrade), milestoneId, evidenceHash, deliveredAt, validUntil
+  });
+  $("deliveredAt").value = deliveredAt.toString();
+  $("validUntil").value = validUntil.toString();
+  $("attestorSignature").value = signed;
+  log("Delivery attestation signed for trade " + loadedTrade + ", milestone " + milestoneId.toString() + ".");
+}
+
 async function verifyDelivery() {
   if (!loadedTrade) throw new Error("Load a trade first.");
   const milestoneId = BigInt($("evidenceMilestone").value);
   const evidenceHash = $("evidenceHash").value.trim();
-  const deliveredAt = BigInt(Math.floor(Date.now()/1000));
-  const validUntil = deliveredAt + 24n*60n*60n;
+  const deliveredAt = BigInt($("deliveredAt").value.trim());
+  const validUntil = BigInt($("validUntil").value.trim());
   const attestorSignature = $("attestorSignature").value.trim();
   const response = await fetch(getApiUrl()+"/v1/delivery/verify", {
     method:"POST", headers:{"content-type":"application/json"},
@@ -277,8 +351,8 @@ async function requestRelease() {
   if (account.toLowerCase() !== (await c.seller()).toLowerCase()) throw new Error("Only the seller may request milestone release.");
   const id = BigInt($("evidenceMilestone").value);
   const evidenceHash = $("evidenceHash").value.trim();
-  const deliveredAt = BigInt(Math.floor(Date.now()/1000));
-  const validUntil = deliveredAt + 24n*60n*60n;
+  const deliveredAt = BigInt($("deliveredAt").value.trim());
+  const validUntil = BigInt($("validUntil").value.trim());
   const sig = $("attestorSignature").value.trim();
   if (!/^0x[0-9a-fA-F]{130}$/.test(sig)) throw new Error("Paste the delivery attestor EIP-712 signature.");
   const tx = await c.requestMilestoneRelease(id,evidenceHash,deliveredAt,validUntil,sig);
@@ -348,6 +422,8 @@ $("loadTrade").addEventListener("click",guard(loadTrade));
 $("refreshApi").addEventListener("click",guard(refreshApi));
 $("fund").addEventListener("click",guard(fundTrade));
 $("uploadEvidence").addEventListener("click",guard(uploadEvidence));
+$("downloadEvidence").addEventListener("click",guard(downloadEvidence));
+$("signDelivery").addEventListener("click",guard(signDelivery));
 $("verifyDelivery").addEventListener("click",guard(verifyDelivery));
 $("requestRelease").addEventListener("click",guard(requestRelease));
 $("confirmDelivery").addEventListener("click",guard(confirmDelivery));
