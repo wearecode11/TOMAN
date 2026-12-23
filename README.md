@@ -100,7 +100,7 @@ Cross-chain support must not be enabled until the canonical supply model and bri
 
 ## Phase 3 multi-asset reserve ledger
 
-- `ReserveRegistry` maintains independent asset balances and evidence reports for IRR, USDT, DAI and DOTO.
+- `ReserveRegistry` maintains independent asset balances and evidence reports for IRR, USDT, DAI and DOTO; it verifies ERC-20 contract code and decimal metadata before accepting a token asset configuration.
 - IRR is valued at 1 IRR per IRR. USDT and DAI use their own IRR price pairs. DOTO is valued by composing USDT per DOTO with IRR per USDT.
 - Each asset has a configurable haircut, maximum quantity, maximum eligible IRR value, maximum portfolio concentration, price-age limit and explicit asset identity. A global aggregate IRR cap bounds the amount counted for issuance.
 - `IssuanceController` consumes `availableBacking()` from the new multi-asset calculation. A stale/missing required price or breached concentration limit fails closed.
