@@ -241,6 +241,25 @@ contract TradeEscrowTest is Test {
         assertEq(uint256(item.status), uint256(TradeEscrow.MilestoneStatus.ReleasePending));
     }
 
+    function testHistoricalDeliveryCanBeAttestedWithinThirtyDays() public {
+        TradeEscrow escrow = _createTrade();
+        _fund(escrow);
+        vm.warp(40 days);
+        uint64 deliveredAt = uint64(block.timestamp - 15 days);
+        uint64 validUntil = uint64(block.timestamp + 1 days);
+        bytes32 evidenceHash = keccak256("historical-carrier-proof");
+        bytes32 digest = escrow.deliveryAttestationDigest(1, evidenceHash, deliveredAt, validUntil);
+        bytes memory signature = _signature(DELIVERY_ATTESTOR_KEY, digest);
+
+        vm.prank(seller);
+        escrow.requestMilestoneRelease(1, evidenceHash, deliveredAt, validUntil, signature);
+
+        TradeEscrow.Milestone memory item = escrow.milestone(1);
+        assertEq(item.deliveredAt, deliveredAt);
+        assertEq(item.deliveryEvidenceHash, evidenceHash);
+        assertEq(uint256(item.status), uint256(TradeEscrow.MilestoneStatus.ReleasePending));
+    }
+
     function testDeliveryAttestationRejectsFutureStaleAndExpiredProofs() public {
         TradeEscrow escrow = _createTrade();
         _fund(escrow);
