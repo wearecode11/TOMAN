@@ -1,0 +1,556 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.27;
+
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {EIP712} from "@openzeppelin/contracts/utils/cryptography/EIP712.sol";
+import {SignatureChecker} from "@openzeppelin/contracts/utils/cryptography/SignatureChecker.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+
+/// @title TOMAN TradeEscrow
+/// @notice One trade's isolated TOMAN custody, milestone release, dispute and refund state machine.
+contract TradeEscrow is EIP712, ReentrancyGuard {
+    using SafeERC20 for IERC20;
+
+    uint64 public constant RELEASE_DELAY = 24 hours;
+    uint64 public constant REFUND_DELAY = 24 hours;
+    uint64 public constant RESOLUTION_DELAY = 24 hours;
+    uint256 public constant MAX_MILESTONES = 32;
+
+    bytes32 public constant MUTUAL_RESOLUTION_TYPEHASH = keccak256(
+        "MutualResolution(uint256 tradeId,uint128 sellerAward,uint128 buyerRefund,bytes32 decisionHash,uint256 nonce,uint64 deadline)"
+    );
+
+    address public immutable FACTORY;
+    bool private initialized;
+
+    enum State {
+        Uninitialized,
+        Created,
+        Funded,
+        InProgress,
+        Disputed,
+        Settled,
+        Refunded,
+        Resolved,
+        Cancelled
+    }
+
+    enum MilestoneStatus {
+        Pending,
+        ReleasePending,
+        Released
+    }
+
+    struct Milestone {
+        uint128 amount;
+        uint64 releaseAt;
+        bytes32 deliveryEvidenceHash;
+        bytes32 buyerConfirmationHash;
+        MilestoneStatus status;
+        bool buyerConfirmed;
+    }
+
+    IERC20 public tomanToken;
+    uint256 public tradeId;
+    address public factory;
+    address public buyer;
+    address public seller;
+    address public arbitrator;
+    uint128 public totalAmount;
+    uint128 public totalFunded;
+    uint128 public remainingBalance;
+    uint256 public totalAllocated;
+    uint256 public totalClaimable;
+    uint256 public totalClaimed;
+    uint64 public refundAfter;
+    bytes32 public agreementHash;
+    bytes32 public agreementDigest;
+    State public state;
+
+    Milestone[] private _milestones;
+    mapping(address account => uint256 amount) public claimable;
+
+    bool public refundPending;
+    uint64 public refundExecuteAt;
+    bytes32 public refundEvidenceHash;
+
+    bytes32 public disputeEvidenceHash;
+    bool public resolutionPending;
+    uint64 public resolutionExecuteAt;
+    uint128 public resolutionSellerAward;
+    uint128 public resolutionBuyerRefund;
+    bytes32 public resolutionDecisionHash;
+    uint256 public resolutionNonce;
+
+    error UnauthorizedFactory();
+    error AlreadyInitialized();
+    error InvalidInitialization();
+    error UnauthorizedParty();
+    error UnauthorizedArbitrator();
+    error InvalidState(State current);
+    error InvalidMilestone(uint256 milestoneId);
+    error InvalidEvidenceHash();
+    error ReleaseDelayActive(uint64 executeAt);
+    error RefundNotAvailable(uint64 availableAt);
+    error RefundDelayActive(uint64 executeAt);
+    error PendingMilestoneRelease();
+    error NoRefundPending();
+    error DisputeAlreadyOpen();
+    error NoDisputeOpen();
+    error InvalidDisputeResolution();
+    error ResolutionDelayActive(uint64 executeAt);
+    error MutualResolutionSignatureInvalid();
+    error MutualResolutionExpired(uint64 deadline);
+    error NothingToClaim();
+    error IncorrectFundingAmount(uint256 expected, uint256 received);
+    error AccountingInvariantBroken(uint256 expected, uint256 actual);
+
+    event TradeFunded(uint256 indexed tradeId, address indexed buyer, uint256 amount);
+    event TradeCancelled(uint256 indexed tradeId, address indexed by);
+    event MilestoneReleaseRequested(
+        uint256 indexed tradeId,
+        uint256 indexed milestoneId,
+        address indexed seller,
+        uint256 amount,
+        uint64 releaseAt,
+        bytes32 evidenceHash
+    );
+    event MilestoneBuyerConfirmed(
+        uint256 indexed tradeId,
+        uint256 indexed milestoneId,
+        bytes32 confirmationHash
+    );
+    event MilestoneReleased(
+        uint256 indexed tradeId,
+        uint256 indexed milestoneId,
+        uint256 amount,
+        address indexed beneficiary
+    );
+    event RefundRequested(
+        uint256 indexed tradeId,
+        uint256 amount,
+        uint64 executeAt,
+        bytes32 evidenceHash
+    );
+    event RefundFinalized(uint256 indexed tradeId, uint256 amount, address indexed beneficiary);
+    event DisputeOpened(uint256 indexed tradeId, address indexed openedBy, bytes32 evidenceHash);
+    event DisputeResolutionProposed(
+        uint256 indexed tradeId,
+        address indexed authority,
+        uint256 sellerAward,
+        uint256 buyerRefund,
+        uint64 executeAt,
+        bytes32 decisionHash,
+        bool mutualConsent
+    );
+    event DisputeResolved(
+        uint256 indexed tradeId,
+        uint256 sellerAward,
+        uint256 buyerRefund,
+        bytes32 decisionHash
+    );
+    event FundsClaimed(uint256 indexed tradeId, address indexed beneficiary, uint256 amount);
+
+    modifier onlyFactory() {
+        if (msg.sender != FACTORY) revert UnauthorizedFactory();
+        _;
+    }
+
+    modifier onlyBuyer() {
+        if (msg.sender != buyer) revert UnauthorizedParty();
+        _;
+    }
+
+    modifier onlyParty() {
+        if (msg.sender != buyer && msg.sender != seller) revert UnauthorizedParty();
+        _;
+    }
+
+    constructor() EIP712("TOMAN Trade Escrow", "1") {
+        FACTORY = msg.sender;
+        // The implementation itself cannot be initialized; clones have independent zeroed storage.
+        initialized = true;
+    }
+
+    /// @notice Called atomically by the canonical TradeFactory immediately after cloning.
+    function initialize(
+        address token,
+        uint256 tradeId_,
+        address buyer_,
+        address seller_,
+        address arbitrator_,
+        uint128 totalAmount_,
+        uint64 refundAfter_,
+        bytes32 agreementHash_,
+        bytes32 agreementDigest_,
+        uint128[] calldata milestoneAmounts
+    ) external onlyFactory {
+        if (initialized) revert AlreadyInitialized();
+        if (
+            token == address(0) ||
+            token.code.length == 0 ||
+            tradeId_ == 0 ||
+            buyer_ == address(0) ||
+            seller_ == address(0) ||
+            arbitrator_ == address(0) ||
+            buyer_ == seller_ ||
+            buyer_ == arbitrator_ ||
+            seller_ == arbitrator_ ||
+            totalAmount_ == 0 ||
+            refundAfter_ < block.timestamp + RELEASE_DELAY ||
+            agreementHash_ == bytes32(0) ||
+            agreementDigest_ == bytes32(0) ||
+            milestoneAmounts.length == 0 ||
+            milestoneAmounts.length > MAX_MILESTONES
+        ) revert InvalidInitialization();
+
+        uint256 totalMilestones;
+        for (uint256 i; i < milestoneAmounts.length; ++i) {
+            if (milestoneAmounts[i] == 0) revert InvalidInitialization();
+            totalMilestones += milestoneAmounts[i];
+            _milestones.push(
+                Milestone({
+                    amount: milestoneAmounts[i],
+                    releaseAt: 0,
+                    deliveryEvidenceHash: bytes32(0),
+                    buyerConfirmationHash: bytes32(0),
+                    status: MilestoneStatus.Pending,
+                    buyerConfirmed: false
+                })
+            );
+        }
+        if (totalMilestones != totalAmount_) revert InvalidInitialization();
+
+        initialized = true;
+        tomanToken = IERC20(token);
+        tradeId = tradeId_;
+        factory = msg.sender;
+        buyer = buyer_;
+        seller = seller_;
+        arbitrator = arbitrator_;
+        totalAmount = totalAmount_;
+        refundAfter = refundAfter_;
+        agreementHash = agreementHash_;
+        agreementDigest = agreementDigest_;
+        state = State.Created;
+    }
+
+    function milestoneCount() external view returns (uint256) {
+        return _milestones.length;
+    }
+
+    /// @notice Milestone IDs are 1-based for user-facing APIs.
+    function milestone(uint256 milestoneId) external view returns (Milestone memory) {
+        if (milestoneId == 0 || milestoneId > _milestones.length) {
+            revert InvalidMilestone(milestoneId);
+        }
+        return _milestones[milestoneId - 1];
+    }
+
+    function fund() external onlyBuyer nonReentrant {
+        if (state != State.Created) revert InvalidState(state);
+        state = State.Funded;
+        uint256 beforeBalance = tomanToken.balanceOf(address(this));
+        tomanToken.safeTransferFrom(buyer, address(this), totalAmount);
+        uint256 afterBalance = tomanToken.balanceOf(address(this));
+        uint256 received = afterBalance - beforeBalance;
+        if (received != totalAmount) revert IncorrectFundingAmount(totalAmount, received);
+
+        totalFunded = totalAmount;
+        remainingBalance = totalAmount;
+        _assertSolvent();
+        emit TradeFunded(tradeId, buyer, totalAmount);
+    }
+
+    /// @notice Either party may cancel while the escrow is unfunded.
+    function cancelUnfunded() external onlyParty {
+        if (state != State.Created) revert InvalidState(state);
+        state = State.Cancelled;
+        emit TradeCancelled(tradeId, msg.sender);
+    }
+
+    /// @notice Seller submits delivery evidence and starts the 24-hour buyer challenge window.
+    function requestMilestoneRelease(uint256 milestoneId, bytes32 evidenceHash) external {
+        if (msg.sender != seller) revert UnauthorizedParty();
+        if (state != State.Funded && state != State.InProgress) revert InvalidState(state);
+        if (refundPending) revert InvalidState(state);
+        if (evidenceHash == bytes32(0)) revert InvalidEvidenceHash();
+
+        Milestone storage item = _getMilestone(milestoneId);
+        if (item.status != MilestoneStatus.Pending) revert InvalidMilestone(milestoneId);
+
+        item.status = MilestoneStatus.ReleasePending;
+        item.releaseAt = uint64(block.timestamp + RELEASE_DELAY);
+        item.deliveryEvidenceHash = evidenceHash;
+        state = State.InProgress;
+
+        emit MilestoneReleaseRequested(
+            tradeId,
+            milestoneId,
+            seller,
+            item.amount,
+            item.releaseAt,
+            evidenceHash
+        );
+    }
+
+    /// @notice Buyer may add an explicit delivery confirmation during the same 24-hour window.
+    /// @dev Confirmation does not bypass the agreed challenge delay.
+    function confirmMilestoneDelivery(uint256 milestoneId, bytes32 confirmationHash) external onlyBuyer {
+        if (state != State.InProgress) revert InvalidState(state);
+        if (confirmationHash == bytes32(0)) revert InvalidEvidenceHash();
+
+        Milestone storage item = _getMilestone(milestoneId);
+        if (item.status != MilestoneStatus.ReleasePending || item.buyerConfirmed) {
+            revert InvalidMilestone(milestoneId);
+        }
+        item.buyerConfirmed = true;
+        item.buyerConfirmationHash = confirmationHash;
+        emit MilestoneBuyerConfirmed(tradeId, milestoneId, confirmationHash);
+    }
+
+    /// @notice Anyone may finalize after the signed terms' 24-hour challenge window.
+    /// @dev If the buyer remains silent, the pre-agreed timeout rule permits release; it is not proof of delivery.
+    function finalizeMilestoneRelease(uint256 milestoneId) external {
+        if (state != State.InProgress) revert InvalidState(state);
+        if (refundPending) revert InvalidState(state);
+
+        Milestone storage item = _getMilestone(milestoneId);
+        if (item.status != MilestoneStatus.ReleasePending) revert InvalidMilestone(milestoneId);
+        if (block.timestamp < item.releaseAt) revert ReleaseDelayActive(item.releaseAt);
+
+        uint128 amount = item.amount;
+        if (remainingBalance < amount) revert InvalidDisputeResolution();
+
+        item.status = MilestoneStatus.Released;
+        remainingBalance -= amount;
+        totalAllocated += amount;
+        _credit(seller, amount);
+
+        if (remainingBalance == 0) state = State.Settled;
+        _assertSolvent();
+        emit MilestoneReleased(tradeId, milestoneId, amount, seller);
+    }
+
+    /// @notice Buyer may start a refund of the unallocated balance after the agreed refundAfter time.
+    /// @dev Reaching refundAfter never proves non-delivery or triggers an automatic refund.
+    function requestRefund(bytes32 evidenceHash) external onlyBuyer {
+        if (state != State.Funded && state != State.InProgress) revert InvalidState(state);
+        if (block.timestamp < refundAfter) revert RefundNotAvailable(refundAfter);
+        if (remainingBalance == 0 || refundPending) revert NoRefundPending();
+        if (evidenceHash == bytes32(0)) revert InvalidEvidenceHash();
+        if (_hasPendingRelease()) revert PendingMilestoneRelease();
+
+        refundPending = true;
+        refundExecuteAt = uint64(block.timestamp + REFUND_DELAY);
+        refundEvidenceHash = evidenceHash;
+        emit RefundRequested(tradeId, remainingBalance, refundExecuteAt, evidenceHash);
+    }
+
+    /// @notice Finalizes a buyer refund only after the 24-hour seller challenge period.
+    function finalizeRefund() external {
+        if (state != State.Funded && state != State.InProgress) revert InvalidState(state);
+        if (!refundPending) revert NoRefundPending();
+        if (block.timestamp < refundExecuteAt) revert RefundDelayActive(refundExecuteAt);
+
+        uint128 amount = remainingBalance;
+        if (amount == 0) revert NoRefundPending();
+
+        refundPending = false;
+        remainingBalance = 0;
+        totalAllocated += amount;
+        _credit(buyer, amount);
+        state = State.Refunded;
+        _assertSolvent();
+        emit RefundFinalized(tradeId, amount, buyer);
+    }
+
+    /// @notice Either party may freeze this trade's settlement path by opening a dispute.
+    function raiseDispute(bytes32 evidenceHash) external onlyParty {
+        if (state != State.Funded && state != State.InProgress) revert InvalidState(state);
+        if (remainingBalance == 0) revert InvalidState(state);
+        if (evidenceHash == bytes32(0)) revert InvalidEvidenceHash();
+
+        state = State.Disputed;
+        refundPending = false;
+        disputeEvidenceHash = evidenceHash;
+        emit DisputeOpened(tradeId, msg.sender, evidenceHash);
+    }
+
+    /// @notice The named arbitrator proposes the final split of the remaining escrowed value.
+    /// @dev The result receives a further 24-hour delay before anyone can execute it.
+    function resolveDispute(
+        uint128 sellerAward,
+        uint128 buyerRefund,
+        bytes32 decisionHash
+    ) external {
+        if (msg.sender != arbitrator) revert UnauthorizedArbitrator();
+        if (state != State.Disputed || resolutionPending) revert NoDisputeOpen();
+        if (decisionHash == bytes32(0)) revert InvalidEvidenceHash();
+        if (uint256(sellerAward) + buyerRefund != remainingBalance) {
+            revert InvalidDisputeResolution();
+        }
+
+        _setResolution(sellerAward, buyerRefund, decisionHash, false);
+    }
+
+    /// @notice Buyer and seller can avoid a stalled arbitrator by signing the same split.
+    function submitMutualResolution(
+        uint128 sellerAward,
+        uint128 buyerRefund,
+        bytes32 decisionHash,
+        uint64 deadline,
+        bytes calldata buyerSignature,
+        bytes calldata sellerSignature
+    ) external {
+        if (state != State.Disputed || resolutionPending) revert NoDisputeOpen();
+        if (block.timestamp > deadline) revert MutualResolutionExpired(deadline);
+        if (decisionHash == bytes32(0)) revert InvalidEvidenceHash();
+        if (uint256(sellerAward) + buyerRefund != remainingBalance) {
+            revert InvalidDisputeResolution();
+        }
+
+        bytes32 digest = _mutualResolutionDigest(
+            sellerAward,
+            buyerRefund,
+            decisionHash,
+            resolutionNonce,
+            deadline
+        );
+        if (
+            !SignatureChecker.isValidSignatureNow(buyer, digest, buyerSignature) ||
+            !SignatureChecker.isValidSignatureNow(seller, digest, sellerSignature)
+        ) revert MutualResolutionSignatureInvalid();
+
+        resolutionNonce += 1;
+        _setResolution(sellerAward, buyerRefund, decisionHash, true);
+    }
+
+    /// @notice Anyone may execute the arbitration/mutual-consent split after 24 hours.
+    function finalizeDisputeResolution() external {
+        if (state != State.Disputed || !resolutionPending) revert NoDisputeOpen();
+        if (block.timestamp < resolutionExecuteAt) {
+            revert ResolutionDelayActive(resolutionExecuteAt);
+        }
+
+        uint128 sellerAward = resolutionSellerAward;
+        uint128 buyerRefund = resolutionBuyerRefund;
+        bytes32 decisionHash = resolutionDecisionHash;
+        if (uint256(sellerAward) + buyerRefund != remainingBalance) {
+            revert InvalidDisputeResolution();
+        }
+
+        resolutionPending = false;
+        remainingBalance = 0;
+        totalAllocated += uint256(sellerAward) + buyerRefund;
+        if (sellerAward != 0) _credit(seller, sellerAward);
+        if (buyerRefund != 0) _credit(buyer, buyerRefund);
+        state = State.Resolved;
+        _assertSolvent();
+
+        emit DisputeResolved(tradeId, sellerAward, buyerRefund, decisionHash);
+    }
+
+    /// @notice Pull-based payout to the claimant's own wallet. No third party can redirect a claim.
+    function claim() external nonReentrant returns (uint256 amount) {
+        amount = claimable[msg.sender];
+        if (amount == 0) revert NothingToClaim();
+
+        claimable[msg.sender] = 0;
+        totalClaimable -= amount;
+        totalClaimed += amount;
+        tomanToken.safeTransfer(msg.sender, amount);
+        _assertSolvent();
+        emit FundsClaimed(tradeId, msg.sender, amount);
+    }
+
+    function accountingInvariant()
+        external
+        view
+        returns (uint256 escrowLiabilities, uint256 tokenBalance, bool solvent)
+    {
+        escrowLiabilities = uint256(remainingBalance) + totalClaimable;
+        tokenBalance = tomanToken.balanceOf(address(this));
+        solvent = tokenBalance >= escrowLiabilities;
+    }
+
+    function mutualResolutionDigest(
+        uint128 sellerAward,
+        uint128 buyerRefund,
+        bytes32 decisionHash,
+        uint256 nonce,
+        uint64 deadline
+    ) external view returns (bytes32) {
+        return _mutualResolutionDigest(sellerAward, buyerRefund, decisionHash, nonce, deadline);
+    }
+
+    function _setResolution(
+        uint128 sellerAward,
+        uint128 buyerRefund,
+        bytes32 decisionHash,
+        bool mutualConsent
+    ) private {
+        resolutionPending = true;
+        resolutionSellerAward = sellerAward;
+        resolutionBuyerRefund = buyerRefund;
+        resolutionDecisionHash = decisionHash;
+        resolutionExecuteAt = uint64(block.timestamp + RESOLUTION_DELAY);
+        emit DisputeResolutionProposed(
+            tradeId,
+            msg.sender,
+            sellerAward,
+            buyerRefund,
+            resolutionExecuteAt,
+            decisionHash,
+            mutualConsent
+        );
+    }
+
+    function _mutualResolutionDigest(
+        uint128 sellerAward,
+        uint128 buyerRefund,
+        bytes32 decisionHash,
+        uint256 nonce,
+        uint64 deadline
+    ) private view returns (bytes32) {
+        bytes32 structHash = keccak256(
+            abi.encode(
+                MUTUAL_RESOLUTION_TYPEHASH,
+                tradeId,
+                sellerAward,
+                buyerRefund,
+                decisionHash,
+                nonce,
+                deadline
+            )
+        );
+        return _hashTypedDataV4(structHash);
+    }
+
+    function _getMilestone(uint256 milestoneId) private view returns (Milestone storage item) {
+        if (milestoneId == 0 || milestoneId > _milestones.length) {
+            revert InvalidMilestone(milestoneId);
+        }
+        item = _milestones[milestoneId - 1];
+    }
+
+    function _hasPendingRelease() private view returns (bool) {
+        for (uint256 i; i < _milestones.length; ++i) {
+            if (_milestones[i].status == MilestoneStatus.ReleasePending) return true;
+        }
+        return false;
+    }
+
+    function _credit(address beneficiary, uint256 amount) private {
+        if (amount == 0) return;
+        claimable[beneficiary] += amount;
+        totalClaimable += amount;
+    }
+
+    function _assertSolvent() private view {
+        uint256 expected = uint256(remainingBalance) + totalClaimable;
+        uint256 actual = tomanToken.balanceOf(address(this));
+        if (actual < expected) revert AccountingInvariantBroken(expected, actual);
+    }
+}
