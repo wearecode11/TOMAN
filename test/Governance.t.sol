@@ -282,7 +282,7 @@ contract GovernanceTest is Test {
                 deadline
             )
         );
-        bytes32 digest = keccak256(abi.encodePacked("\\x19\\x01", domainSeparator, structHash));
+        bytes32 digest = keccak256(abi.encodePacked("\x19\x01", domainSeparator, structHash));
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(privateKey, digest);
         bytes memory signature = abi.encodePacked(r, s, v);
 
