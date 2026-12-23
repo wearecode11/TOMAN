@@ -146,7 +146,7 @@ export class RemoteA2AService {
         : undefined;
       if (input.skillId && !selectedSkill) throw new Error("REMOTE_A2A_SKILL_NOT_PUBLISHED");
       const delegatedText = input.skillId
-        ? `Requested published skill: ${selectedSkill!.name} (id: ${selectedSkill!.id})\\n\\n${input.task}`
+        ? `Requested published skill: ${selectedSkill!.name} (id: ${selectedSkill!.id})\n\n${input.task}`
         : input.task;
     const message: SendMessageRequest = {
         tenant: "",
