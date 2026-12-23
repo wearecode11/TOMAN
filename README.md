@@ -9,9 +9,9 @@ A Foundry/Solidity codebase for a proposed reserve-backed TOMAN token on an EVM-
 ### Reserve-backed token core
 
 - **TomanToken** — ERC-20 named `Iranian Toman`, symbol `TOMAN`, 18 decimals, Permit, Votes checkpoints, holder burn, and emergency pause. Pausing and unpausing are separate roles. The mint controller is configured exactly once.
-- **ReserveRegistry** — records unique, off-chain reserve report references and the attested backing amount in TOMAN base units. A reserve reduction is rejected if it would put reported backing below total token supply.
+- **ReserveRegistry (legacy single-value model)** — records unique off-chain report references and one aggregate backing number denominated in TOMAN base units. It does not yet maintain separate IRR/USDT/DAI/DOTO balances, oracle valuations, haircuts, or concentration caps; it is not the final multi-asset reserve implementation.
 - **IssuanceController** — only authorized issuers can mint, and each issuance is capped by `verifiedBacking - totalSupply`. Each issuance ID is single-use.
-- **RedemptionController** — escrows holder tokens; the requester may cancel, an operator may reject and return them, or an operator may complete after the fiat payout. Completion atomically burns escrowed TOMAN and reduces recorded backing by the same amount.
+- **RedemptionController (current limited flow)** — escrows holder tokens; the requester may cancel, an operator may reject and return them, or a single operator may complete using a non-zero payout-reference hash. The hash is not proof of payment and this flow is not production-ready.
 
 ### Dual-chamber governance
 
@@ -50,7 +50,9 @@ forge test -vvv
 
 ## Deployment
 
-Liquidity, fiat reserve, and redemption design: [docs/LIQUIDITY_AND_FIAT_SETTLEMENT.md](docs/LIQUIDITY_AND_FIAT_SETTLEMENT.md).
+Canonical economic rules and Phase 1 status: [docs/TOMAN_ECONOMIC_SPEC.md](docs/TOMAN_ECONOMIC_SPEC.md).  
+Liquidity, multi-asset reserve, and redemption design: [docs/LIQUIDITY_AND_FIAT_SETTLEMENT.md](docs/LIQUIDITY_AND_FIAT_SETTLEMENT.md).  
+Delivery plan: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 The preferred path for a MetaMask account is the local browser deployer:
 
@@ -74,7 +76,7 @@ The local app never handles private keys. It stores public deployment addresses,
 - A formal emergency council, selective freezing, appeals/dispute handling, and narrowly scoped emergency powers.
 - Cross-chain burn/mint bridge and replay-protected messaging. No bridge or destination-chain minting is enabled.
 - DotOne Swap V3 pool/LP-position integration and governed liquidity-NFT custody.
-- Fiat custody integrations, bank APIs, reserve attestations with independent external cryptographic proof, and automated redemption settlement.
+- Per-asset IRR/USDT/DAI/DOTO reserve accounting, live custody integrations, bank APIs, price-oracle feeds, valuation/haircut enforcement, and production threshold-based redemption settlement.
 - Management dashboard and public holder/governance UI.
 - Legal assessment, independent audits, and testnet/mainnet launch procedures.
 
