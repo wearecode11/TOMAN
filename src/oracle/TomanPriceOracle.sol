@@ -23,6 +23,7 @@ contract TomanPriceOracle is AccessControl, EIP712 {
     bytes32 public constant IRR_PER_USDT = keccak256("IRR_PER_USDT");
     bytes32 public constant IRR_PER_DAI = keccak256("IRR_PER_DAI");
     bytes32 public constant IRR_PER_DOTO = keccak256("IRR_PER_DOTO");
+    bytes32 public constant USDT_PER_DOTO = keccak256("USDT_PER_DOTO");
 
     struct PairConfig {
         bool enabled;
