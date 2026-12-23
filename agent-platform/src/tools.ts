@@ -109,6 +109,78 @@ export class ToolRegistry {
         }
       },
       {
+        name: "document_draft_prepare",
+        description: "Create a structured non-binding document draft such as a business letter, memorandum, report, checklist, commercial offer or invoice draft. The document is saved as a private downloadable artifact; it is not an official filing or issued invoice.",
+        risk: "draft_only",
+        requiredScopes: ["documents:draft"],
+        parameters: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            title: { type: "string", minLength: 3, maxLength: 200 },
+            documentType: { type: "string", enum: ["business_letter","memo","report","checklist","commercial_offer","invoice_draft","policy","meeting_minutes","other"] },
+            audience: { type: "string", maxLength: 200 },
+            purpose: { type: "string", minLength: 5, maxLength: 2000 },
+            jurisdiction: { type: "string", maxLength: 100 },
+            sections: { type: "array", minItems: 1, maxItems: 30, items: {
+              type: "object", properties: {
+                heading: { type: "string", minLength: 2, maxLength: 160 },
+                body: { type: "string", minLength: 1, maxLength: 12000 }
+              }, required: ["heading","body"], additionalProperties: false
+            }}
+          },
+          required: ["title","documentType","purpose","sections"]
+        },
+        execute: async (_actor, input) => {
+          const args = z.object({
+            title: z.string().min(3).max(200),
+            documentType: z.enum(["business_letter","memo","report","checklist","commercial_offer","invoice_draft","policy","meeting_minutes","other"]),
+            audience: z.string().max(200).optional(),
+            purpose: z.string().min(5).max(2000),
+            jurisdiction: z.string().max(100).optional(),
+            sections: z.array(z.object({
+              heading: z.string().min(2).max(160),
+              body: z.string().min(1).max(12000)
+            })).min(1).max(30)
+          }).parse(input);
+          const createdAt = new Date().toISOString();
+          const typeLabels: Record<string, string> = {
+            business_letter: "نامه اداری/تجاری",
+            memo: "یادداشت",
+            report: "گزارش",
+            checklist: "چک‌لیست",
+            commercial_offer: "پیشنهاد تجاری",
+            invoice_draft: "پیش‌نویس صورتحساب",
+            policy: "سیاست‌نامه",
+            meeting_minutes: "صورت‌جلسه",
+            other: "سند عمومی"
+          };
+          const body = [
+            `# ${markdownEscape(args.title)}`,
+            "",
+            `**نوع سند:** ${typeLabels[args.documentType]}`,
+            args.audience ? `**مخاطب:** ${markdownEscape(args.audience)}` : "",
+            args.jurisdiction ? `**حوزه قضایی/اجرایی:** ${markdownEscape(args.jurisdiction)}` : "",
+            `**هدف:** ${markdownEscape(args.purpose)}`,
+            "",
+            ...args.sections.flatMap((section) => [`## ${markdownEscape(section.heading)}`, "", section.body.trim(), ""]),
+            "## وضعیت و محدودیت",
+            "این سند پیش‌نویس تولیدشده بر مبنای اطلاعات ورودی است. صحت اطلاعات، مبنای حقوقی/مالی، هویت و اختیار اشخاص، الزامات رسمی و مجوزهای لازم مستقلاً تأیید نشده‌اند. برای استفاده رسمی، صدور صورتحساب قانونی، ارسال به مرجع دولتی یا امضای الزام‌آور باید بررسی و تأیید شخص یا نماینده مجاز انجام شود.",
+            "",
+            `_ایجاد: ${createdAt}_`
+          ].filter((line) => line !== "").join("\\n");
+          return {
+            artifactId: randomUUID(),
+            artifactType: args.documentType,
+            title: args.title,
+            format: "text/markdown",
+            content: body,
+            status: "draft_only",
+            createdAt
+          };
+        }
+      },
+      {
         name: "request_external_action",
         description: "Create a reviewable approval request for a future external or legally/financially binding action. It never performs the external action.",
         risk: "external",
