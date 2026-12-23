@@ -48,6 +48,12 @@ const CASE_REGISTRATION_TYPES = {
     {name:"deadline",type:"uint64"},{name:"nonce",type:"uint256"}
   ]
 };
+const CASE_ACCESS_TYPES = {
+  ArbitrationCaseAccess: [
+    {name:"caseIdHash",type:"bytes32"},{name:"reader",type:"address"},
+    {name:"deadline",type:"uint64"},{name:"nonce",type:"uint256"}
+  ]
+};
 const ARBITRATION_DECISION_TYPES = {
   ArbitrationDecision: [
     {name:"tradeId",type:"uint256"},{name:"sellerAward",type:"uint128"},
@@ -439,6 +445,29 @@ async function raiseDispute() {
   await registerArbitrationCase();
   await loadTrade();
 }
+async function viewArbitrationCase() {
+  await requireWallet();
+  if(!loadedEscrow) throw new Error("Load a trade first.");
+  const caseId = $("caseId").value.trim();
+  if(!/^[0-9a-f-]{36}$/i.test(caseId)) throw new Error("Enter or register a valid case ID.");
+  const deadline = BigInt(Math.floor(Date.now()/1000)+300);
+  const nonce = BigInt($("caseNonce").value.trim());
+  const caseIdHash = keccak256(toUtf8Bytes(caseId));
+  const network = await provider.getNetwork();
+  const domain = {name:"TOMAN Arbitration Docket",version:"1",chainId:Number(network.chainId),verifyingContract:loadedEscrow};
+  const signature = await signer.signTypedData(domain,CASE_ACCESS_TYPES,{
+    caseIdHash,reader:account,deadline,nonce
+  });
+  const response = await fetch(getApiUrl()+"/v1/arbitration/cases/"+caseId+"/read",{
+    method:"POST",headers:{"content-type":"application/json"},
+    body:JSON.stringify({reader:account,deadline:deadline.toString(),nonce:nonce.toString(),signature})
+  });
+  const result = await response.json();
+  if(!response.ok) throw new Error(result.error||"Arbitration docket could not be loaded.");
+  $("tradeSummary").textContent = JSON.stringify(result,null,2);
+  log("Signed arbitration case docket loaded.");
+}
+
 async function resolveDispute() {
   await requireWallet();
   const c = escrowWithSigner();
@@ -511,6 +540,7 @@ $("confirmDelivery").addEventListener("click",guard(confirmDelivery));
 $("finalizeRelease").addEventListener("click",guard(finalizeRelease));
 $("raiseDispute").addEventListener("click",guard(raiseDispute));
 $("registerCase").addEventListener("click",guard(registerArbitrationCase));
+$("viewCase").addEventListener("click",guard(viewArbitrationCase));
 $("resolveDispute").addEventListener("click",guard(resolveDispute));
 $("finalizeDispute").addEventListener("click",guard(finalizeDispute));
 $("requestRefund").addEventListener("click",guard(requestRefund));
