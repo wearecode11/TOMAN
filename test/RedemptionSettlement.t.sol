@@ -265,6 +265,44 @@ contract RedemptionSettlementTest is Test {
         assertEq(uint256(status), uint256(RedemptionController.Status.Rejected));
     }
 
+    function testRequesterCanOpenDisputeAndQuorumCanRejectIt() public {
+        uint256 requestId = _request10Toman();
+        _startProcessing(requestId);
+
+        vm.prank(alice);
+        redemption.openDispute(requestId, keccak256("beneficiary-raised-dispute"));
+
+        (,,,,,,,,, RedemptionController.Status disputedStatus) = redemption.requests(requestId);
+        assertEq(uint256(disputedStatus), uint256(RedemptionController.Status.Disputed));
+
+        bytes32 reasonHash = keccak256("payout-not-executed");
+        uint64 nonce = redemption.nextAttestationNonce(requestId);
+        uint64 validUntil = uint64(block.timestamp + 1 hours);
+        bytes32 digest = redemption.rejectionAttestationDigest(requestId, reasonHash, validUntil, nonce);
+        bytes[] memory signatures = _signatures(digest, signerKeys[0], signerKeys[1]);
+        redemption.rejectRedemption(requestId, reasonHash, validUntil, nonce, signatures);
+
+        assertEq(token.balanceOf(alice), 100 ether);
+        assertEq(reserves.reservedRedemptionQuantity(IRR_ID), 0);
+        (,,,,,,,,, RedemptionController.Status finalStatus) = redemption.requests(requestId);
+        assertEq(uint256(finalStatus), uint256(RedemptionController.Status.Rejected));
+    }
+
+    function testDisputedRequestCanCompleteWithThresholdPayoutAttestation() public {
+        uint256 requestId = _request10Toman();
+        _startProcessing(requestId);
+
+        vm.prank(alice);
+        redemption.openDispute(requestId, keccak256("status-inquiry"));
+
+        bytes32 payoutHash = keccak256("verified-payout-after-dispute");
+        _complete(requestId, payoutHash);
+
+        assertEq(token.totalSupply(), 90 ether);
+        (,,,,,,,,, RedemptionController.Status finalStatus) = redemption.requests(requestId);
+        assertEq(uint256(finalStatus), uint256(RedemptionController.Status.Completed));
+    }
+
     function testRequesterCanCancelPendingRequestAndReleaseReservedPayout() public {
         uint256 requestId = _request10Toman();
 
