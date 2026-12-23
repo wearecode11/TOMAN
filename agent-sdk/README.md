@@ -21,3 +21,15 @@ console.log(result.message, result.citations);
 ```
 
 Approving an action changes the approval record only. It does not itself execute a bank, government, carrier or blockchain action. Those systems require a separate authorized executor and transaction-specific signature.
+
+## MCP and A2A integrations
+
+The SDK exposes:
+- `listRemoteMcpIntegrations()` and `listRemoteMcpTools(integrationId)`;
+- `callRemoteMcpReadOnlyTool({ integrationId, toolName, arguments })`;
+- `listRemoteA2AAgents()`;
+- `delegateToRemoteAgent({ integrationId, task, confirmExternalDataSharing: true, skillId? })`.
+
+Remote MCP calls are restricted by the server to allowlisted tools that explicitly declare `readOnlyHint=true` and do not declare `destructiveHint=true`. MCP output is untrusted external content.
+
+A2A delegation requires the dedicated `a2a:delegate` scope and explicit `confirmExternalDataSharing: true` on each request. The complete task text is sent to the configured external agent. Its response is untrusted content, not authority to execute a TOMAN action. Remote agent endpoints and credentials are configured by the tenant administrator, not by ordinary browser clients.
