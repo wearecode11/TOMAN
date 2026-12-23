@@ -52,9 +52,11 @@ contract DeployToman is Script {
         reserves.grantRole(reserves.REDEMPTION_CONTROLLER_ROLE(), address(redemption));
 
         TomanTimelock timelock = new TomanTimelock(deployer);
-        IdentityRegistry identities = new IdentityRegistry(address(timelock), identityAttestor);
+        IdentityRegistry identities = new IdentityRegistry(deployer, identityAttestor);
         HolderAssembly holderAssembly = new HolderAssembly(address(identities));
         identities.setHolderAssembly(address(holderAssembly));
+        identities.grantRole(identities.DEFAULT_ADMIN_ROLE(), address(timelock));
+        identities.renounceRole(identities.DEFAULT_ADMIN_ROLE(), deployer);
         CoalitionManager coalitions = new CoalitionManager(address(identities));
         DualChamberGovernor governor = new DualChamberGovernor(
             address(token),
