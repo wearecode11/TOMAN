@@ -59,6 +59,26 @@ test("rejects a delivery timestamp from the future", async () => {
   );
 });
 
+test("accepts a recently verified historical delivery while the signature remains current", async () => {
+  const historicalDeliveredAt = 1_700_000_000n;
+  const now = historicalDeliveredAt + 15n * 24n * 60n * 60n;
+  const currentExpiry = now + 24n * 60n * 60n;
+  const message = {
+    tradeId:7n, milestoneId:2n, evidenceHash, deliveredAt:historicalDeliveredAt, validUntil:currentExpiry
+  };
+  const signature = await attestor.signTypedData({
+    domain,
+    types: deliveryAttestationTypes,
+    primaryType: "DeliveryAttestation",
+    message
+  });
+  const result = await verifyDeliveryProof({
+    chainId:505, escrow, expectedAttestor:attestor.address,
+    proof:{...message,signature}, nowSeconds:now
+  });
+  assert.equal(result.valid,true);
+});
+
 test("rejects proofs older than thirty days", async () => {
   const proof = await proofFor(attestor);
   await assert.rejects(
