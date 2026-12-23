@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex,nofollow">
+  <title>TOMAN — DotOne MetaMask Deployer</title>
+  <style>
+    :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, sans-serif; background:#0b1020; color:#e8edf8; }
+    * { box-sizing:border-box; }
+    body { margin:0; padding:32px 16px 64px; }
+    main { max-width:980px; margin:0 auto; }
+    h1 { font-size:28px; margin:0 0 8px; }
+    h2 { font-size:18px; margin:0 0 14px; }
+    p, .muted { color:#aab5ca; line-height:1.55; }
+    .card { border:1px solid #29334b; border-radius:14px; background:#121a2d; padding:20px; margin:16px 0; }
+    .warning { border-color:#805d26; background:#271e12; color:#ffdfaa; }
+    .danger { color:#ffb6a8; }
+    .grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+    label { display:block; font-size:13px; color:#b9c5d9; margin-bottom:6px; }
+    input { width:100%; min-width:0; border:1px solid #35425e; background:#0b1222; color:#f4f7ff; border-radius:8px; padding:11px 12px; font:inherit; }
+    input:focus { outline:2px solid #6688d8; border-color:transparent; }
+    button { border:0; border-radius:9px; padding:11px 15px; font:inherit; font-weight:650; cursor:pointer; background:#6688d8; color:#07101f; margin:5px 8px 5px 0; }
+    button.secondary { background:#283550; color:#e8edf8; }
+    button:disabled { opacity:.45; cursor:not-allowed; }
+    .row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+    .pill { border:1px solid #35425e; border-radius:99px; display:inline-block; padding:5px 10px; font-size:12px; color:#bfd0ef; }
+    #log { white-space:pre-wrap; overflow-wrap:anywhere; max-height:320px; overflow:auto; background:#080d18; border-radius:9px; padding:14px; color:#c8d5eb; font:12px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; }
+    .step { display:flex; gap:10px; padding:8px 0; border-bottom:1px solid #26314a; }
+    .step:last-child { border-bottom:0; }
+    .step b { min-width:28px; color:#8eb1ff; }
+    .small { font-size:12px; }
+    a { color:#9fc0ff; overflow-wrap:anywhere; }
+    @media (max-width:680px) { .grid { grid-template-columns:1fr; } body { padding:18px 12px 40px; } .card { padding:15px; } }
+  </style>
+</head>
+<body>
+<main>
+  <h1>TOMAN — DotOne MetaMask Deployer</h1>
+  <p>Local-only deployment interface. Transactions are sent through MetaMask; this page never asks for or reads a seed phrase or private key.</p>
+  <section class="card warning">
+    <strong>Mainnet warning</strong>
+    <p class="danger">The repository states that these contracts have not received an independent security audit and that reserve custody, fiat redemption operations, legal approvals and banking integrations are not complete. Deploying contracts does not make TOMAN a backed or redeemable stablecoin. Mainnet deployment is public and irreversible.</p>
+    <label><input id="ack" type="checkbox" style="width:auto;margin-right:8px"> I understand that this deployment is unaudited and irreversible.</label>
+  </section>
+  <section class="card">
+    <h2>1. Wallet and network</h2>
+    <div class="row"><span class="pill">DotOne Smart Chain</span><span class="pill">Chain ID 505 / 0x1f9</span><span class="pill">Native gas: DOTO</span></div>
+    <p id="walletStatus">Wallet not connected.</p>
+    <div class="row">
+      <button id="connectBtn">Connect MetaMask</button>
+      <button id="networkBtn" class="secondary">Switch / Add DotOne</button>
+      <button id="preflightBtn" class="secondary">Run preflight checks</button>
+    </div>
+    <div class="grid">
+      <div><label for="expectedDeployer">Expected deployer address</label><input id="expectedDeployer" value="0x6B181C2ccE636b56bE8d690324399f5A7D150Dc2"></div>
+      <div><label>Live DOTO balance</label><input id="balance" readonly placeholder="Connect wallet to read balance"></div>
+    </div>
+  </section>
+  <section class="card">
+    <h2>2. Separate operational wallets</h2>
+    <p>Use six controlled addresses. This deployer UI requires all six role addresses to be non-zero, different from the deployer, and different from one another. Role wallets do not need DOTO merely to receive their roles.</p>
+    <div class="grid">
+      <div><label for="pauser">PAUSER</label><input id="pauser" placeholder="0x..."></div>
+      <div><label for="unpauser">UNPAUSER</label><input id="unpauser" placeholder="0x..."></div>
+      <div><label for="reserveAttestor">RESERVE_ATTESTOR</label><input id="reserveAttestor" placeholder="0x..."></div>
+      <div><label for="issuerOperator">ISSUER_OPERATOR</label><input id="issuerOperator" placeholder="0x..."></div>
+      <div><label for="redemptionOperator">REDEMPTION_OPERATOR</label><input id="redemptionOperator" placeholder="0x..."></div>
+      <div><label for="identityAttestor">IDENTITY_ATTESTOR</label><input id="identityAttestor" placeholder="0x..."></div>
+    </div>
+  </section>
+  <section class="card">
+    <h2>3. Deploy the nine core contracts</h2>
+    <div class="step"><b>1</b><span>TomanToken</span></div><div class="step"><b>2</b><span>ReserveRegistry</span></div>
+    <div class="step"><b>3</b><span>IssuanceController</span></div><div class="step"><b>4</b><span>RedemptionController</span></div>
+    <div class="step"><b>5</b><span>TomanTimelock (72-hour minimum; open executor)</span></div><div class="step"><b>6</b><span>IdentityRegistry</span></div>
+    <div class="step"><b>7</b><span>HolderAssembly</span></div><div class="step"><b>8</b><span>CoalitionManager</span></div>
+    <div class="step"><b>9</b><span>DualChamberGovernor</span></div>
+    <button id="deployBtn" disabled>Deploy / resume core contracts</button>
+    <p class="small">Each deployment is a separate MetaMask transaction. The tool records each confirmed address locally and can resume after an interrupted deployment. Do not close this browser tab while a wallet confirmation is pending.</p>
+  </section>
+  <section class="card">
+    <h2>4. Wire contracts and transfer administration</h2>
+    <p>This stage sets the token minter, redemption-controller permission and HolderAssembly; grants Governor proposer/canceller permissions; grants Timelock the admin role for the core contracts; then removes the deployer admin role. It skips already-completed actions when resuming.</p>
+    <button id="configureBtn" disabled>Configure roles and transfer admin</button>
+    <button id="verifyBtn" class="secondary" disabled>Verify on-chain configuration</button>
+  </section>
+  <section class="card">
+    <h2>5. Deployment record</h2>
+    <button id="exportBtn" class="secondary" disabled>Export deployment manifest (JSON)</button>
+    <p class="small">Keep the exported manifest, deployment transaction hashes and contract addresses. It contains public addresses only, never private keys.</p>
+    <div id="addresses" class="small"></div>
+  </section>
+  <section class="card"><h2>Activity log</h2><div id="log">Waiting for wallet connection.</div></section>
+</main>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>

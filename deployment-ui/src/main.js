@@ -1,0 +1,580 @@
+import {
+  BrowserProvider,
+  Contract,
+  ContractFactory,
+  ZeroAddress,
+  getAddress,
+  isAddress,
+  formatEther
+} from "ethers";
+
+const CHAIN_ID = 505n;
+const CHAIN_HEX = "0x1f9";
+const RPC_URL = "https://rpc.dotone.online";
+const EXPLORER_URL = "https://dotscan.one";
+const STORAGE_KEY = "toman-dotone-deployment-v1";
+const ZERO = ZeroAddress;
+
+const $ = (id) => document.getElementById(id);
+const roleFields = {
+  pauser: "pauser",
+  unpauser: "unpauser",
+  reserveAttestor: "reserveAttestor",
+  issuerOperator: "issuerOperator",
+  redemptionOperator: "redemptionOperator",
+  identityAttestor: "identityAttestor"
+};
+
+let provider;
+let signer;
+let deployer;
+let busy = false;
+let artifacts = {};
+let state = loadState();
+
+function loadState() {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+
+function persist() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  renderAddresses();
+  $("exportBtn").disabled = !state.addresses || Object.keys(state.addresses).length === 0;
+}
+
+function log(message) {
+  const el = $("log");
+  el.textContent += (el.textContent ? "\n" : "") + message;
+  el.scrollTop = el.scrollHeight;
+}
+
+function setBusy(value) {
+  busy = value;
+  for (const id of ["connectBtn", "networkBtn", "preflightBtn", "deployBtn", "configureBtn", "verifyBtn"]) {
+    $(id).disabled = value || (id === "deployBtn" && !provider) ||
+      ((id === "configureBtn" || id === "verifyBtn") && (!state.addresses || Object.keys(state.addresses).length === 0));
+  }
+  $("exportBtn").disabled = value || !state.addresses || Object.keys(state.addresses).length === 0;
+}
+
+function requireAck() {
+  if (!$("ack").checked) throw new Error("Confirm the mainnet warning before continuing.");
+}
+
+function normalizeAddress(value, label) {
+  if (!isAddress(value)) throw new Error(label + " is not a valid EVM address.");
+  const address = getAddress(value);
+  if (address === ZERO) throw new Error(label + " cannot be the zero address.");
+  return address;
+}
+
+function readRoles() {
+  const roles = {};
+  for (const [key, id] of Object.entries(roleFields)) {
+    roles[key] = normalizeAddress($(id).value.trim(), id.toUpperCase());
+  }
+  const lower = Object.values(roles).map((a) => a.toLowerCase());
+  if (new Set(lower).size !== lower.length) throw new Error("All six operational role addresses must be different.");
+  for (const address of Object.values(roles)) {
+    if (address.toLowerCase() === deployer.toLowerCase()) {
+      throw new Error("The deployer wallet cannot also hold an operational role.");
+    }
+  }
+  return roles;
+}
+
+async function ensureWallet() {
+  if (!provider || !signer) await connectWallet();
+  const network = await provider.getNetwork();
+  if (network.chainId !== CHAIN_ID) {
+    throw new Error("Wrong network. Switch MetaMask to DotOne Smart Chain (chain ID 505).");
+  }
+  const current = getAddress(await signer.getAddress());
+  const expected = normalizeAddress($("expectedDeployer").value.trim(), "Expected deployer");
+  if (current !== expected) {
+    throw new Error("Connected MetaMask account " + current + " does not match expected deployer " + expected + ".");
+  }
+  deployer = current;
+  if (state.deployer && state.deployer.toLowerCase() !== deployer.toLowerCase()) {
+    throw new Error("This browser has a saved deployment for a different deployer address. Do not mix deployment sessions.");
+  }
+  state.deployer = deployer;
+  state.chainId = Number(CHAIN_ID);
+  const enteredRoles = readRoles();
+  if (state.addresses && Object.keys(state.addresses).length > 0 && state.roles) {
+    for (const key of Object.keys(enteredRoles)) {
+      if (enteredRoles[key].toLowerCase() !== state.roles[key].toLowerCase()) {
+        throw new Error("Operational role addresses are locked after the first deployment. Restore the originally saved role addresses to resume.");
+      }
+    }
+  } else {
+    state.roles = enteredRoles;
+  }
+  persist();
+  await reconcilePendingTransactions();
+}
+
+async function connectWallet() {
+  if (!window.ethereum) throw new Error("MetaMask was not detected. Open this page in a browser with MetaMask enabled.");
+  provider = new BrowserProvider(window.ethereum);
+  await provider.send("eth_requestAccounts", []);
+  signer = await provider.getSigner();
+  const address = getAddress(await signer.getAddress());
+  const network = await provider.getNetwork();
+  const balance = await provider.getBalance(address);
+  $("balance").value = formatEther(balance) + " DOTO";
+  $("walletStatus").textContent = "Connected: " + address + " | Chain ID: " + network.chainId.toString();
+  deployer = address;
+  if (network.chainId === CHAIN_ID) log("Wallet connected on DotOne: " + address);
+  else log("Wallet connected on chain " + network.chainId.toString() + ". Switch to DotOne before sending any transaction.");
+}
+
+async function switchNetwork() {
+  if (!window.ethereum) throw new Error("MetaMask was not detected.");
+  try {
+    await window.ethereum.request({
+      method: "wallet_switchEthereumChain",
+      params: [{ chainId: CHAIN_HEX }]
+    });
+  } catch (error) {
+    if (error && (error.code === 4902 || String(error.message || "").includes("4902"))) {
+      await window.ethereum.request({
+        method: "wallet_addEthereumChain",
+        params: [{
+          chainId: CHAIN_HEX,
+          chainName: "DotOne Smart Chain",
+          nativeCurrency: { name: "DOTO", symbol: "DOTO", decimals: 18 },
+          rpcUrls: [RPC_URL],
+          blockExplorerUrls: [EXPLORER_URL]
+        }]
+      });
+    } else {
+      throw error;
+    }
+  }
+  await connectWallet();
+}
+
+async function loadArtifact(name) {
+  if (artifacts[name]) return artifacts[name];
+  const response = await fetch("/artifacts/" + name + ".json", { cache: "no-store" });
+  if (!response.ok) {
+    throw new Error("Missing " + name + " artifact. Run forge build and npm run artifacts:copy inside deployment-ui.");
+  }
+  const artifact = await response.json();
+  if (!Array.isArray(artifact.abi) || typeof artifact.bytecode !== "string" || !artifact.bytecode.startsWith("0x")) {
+    throw new Error("Invalid deployment artifact for " + name + ".");
+  }
+  artifacts[name] = artifact;
+  return artifact;
+}
+
+async function contractAt(name, address, runner = signer) {
+  const artifact = await loadArtifact(name);
+  return new Contract(address, artifact.abi, runner);
+}
+
+async function preflight() {
+  requireAck();
+  await ensureWallet();
+  const balance = await provider.getBalance(deployer);
+  $("balance").value = formatEther(balance) + " DOTO";
+  const names = [
+    "TomanToken", "ReserveRegistry", "IssuanceController", "RedemptionController",
+    "TomanTimelock", "IdentityRegistry", "HolderAssembly", "CoalitionManager", "DualChamberGovernor"
+  ];
+  for (const name of names) await loadArtifact(name);
+  log("Preflight passed: chain ID, deployer account, six role wallets and nine compiled artifacts are present.");
+  log("DOTO balance: " + formatEther(balance) + ". Exact cost depends on live gas and bytecode; this tool does not promise that a fixed balance is sufficient.");
+  return { roles: state.roles, balance };
+}
+
+async function waitTx(tx, label, onConfirmed, metadata = {}) {
+  log(label + " — submitted: " + tx.hash);
+  state.pendingTransactions = state.pendingTransactions || [];
+  state.pendingTransactions.push({
+    hash: tx.hash,
+    label,
+    contractName: metadata.contractName || null
+  });
+  persist();
+
+  const receipt = await tx.wait(2);
+  if (!receipt || receipt.status !== 1) {
+    state.pendingTransactions = state.pendingTransactions.filter((item) => item.hash !== tx.hash);
+    persist();
+    throw new Error(label + " failed or was reverted. Tx: " + tx.hash);
+  }
+
+  if (onConfirmed) await onConfirmed(receipt);
+  state.transactions = state.transactions || [];
+  if (!state.transactions.some((item) => item.hash === tx.hash)) {
+    state.transactions.push({
+      label,
+      hash: tx.hash,
+      blockNumber: Number(receipt.blockNumber),
+      gasUsed: receipt.gasUsed.toString()
+    });
+  }
+  state.pendingTransactions = state.pendingTransactions.filter((item) => item.hash !== tx.hash);
+  persist();
+  log(label + " — confirmed in block " + receipt.blockNumber + ".");
+  return receipt;
+}
+
+async function reconcilePendingTransactions() {
+  const pending = Array.isArray(state.pendingTransactions) ? [...state.pendingTransactions] : [];
+  for (const item of pending) {
+    const receipt = await provider.getTransactionReceipt(item.hash);
+    if (!receipt) {
+      const transaction = await provider.getTransaction(item.hash);
+      if (transaction) {
+        throw new Error("Transaction " + item.hash + " is still pending. Wait for it to be mined; do not retry or redeploy yet.");
+      }
+      throw new Error("RPC cannot find saved transaction " + item.hash + ". Check this hash in DotScan before doing anything else.");
+    }
+
+    const latestBlock = await provider.getBlockNumber();
+    const confirmations = latestBlock - Number(receipt.blockNumber) + 1;
+    if (confirmations < 2) {
+      throw new Error("Saved transaction " + item.hash + " has " + confirmations + "/2 confirmations. Wait before resuming.");
+    }
+
+    if (receipt.status !== 1) {
+      state.pendingTransactions = state.pendingTransactions.filter((entry) => entry.hash !== item.hash);
+      persist();
+      log("Previously pending transaction reverted: " + item.hash + ". Inspect it, then retry the incomplete step.");
+      continue;
+    }
+
+    if (item.contractName) {
+      if (!receipt.contractAddress) throw new Error("Confirmed deployment receipt has no contract address: " + item.hash);
+      const address = getAddress(receipt.contractAddress);
+      const code = await provider.getCode(address);
+      if (!code || code === "0x") throw new Error("Confirmed deployment has no runtime code at " + address + ".");
+      state.addresses = state.addresses || {};
+      state.addresses[item.contractName] = address;
+    }
+
+    state.transactions = state.transactions || [];
+    if (!state.transactions.some((entry) => entry.hash === item.hash)) {
+      state.transactions.push({
+        label: item.label,
+        hash: item.hash,
+        blockNumber: Number(receipt.blockNumber),
+        gasUsed: receipt.gasUsed.toString()
+      });
+    }
+    state.pendingTransactions = state.pendingTransactions.filter((entry) => entry.hash !== item.hash);
+    persist();
+    log("Recovered confirmed transaction " + item.hash + (item.contractName ? "; " + item.contractName + " at " + receipt.contractAddress : "") + ".");
+  }
+}
+
+async function estimateDeploymentCost(factory, name, args) {
+  try {
+    const request = await factory.getDeployTransaction(...args);
+    const gasLimit = await signer.estimateGas(request);
+    const feeData = await provider.getFeeData();
+    const gasPrice = feeData.maxFeePerGas ?? feeData.gasPrice;
+    if (!gasPrice) {
+      log("Gas price estimate unavailable for " + name + "; MetaMask will show the network fee before approval.");
+      return;
+    }
+    const estimatedCost = gasLimit * gasPrice;
+    const withBuffer = estimatedCost * 125n / 100n;
+    const balance = await provider.getBalance(deployer);
+    log(name + " gas estimate: " + formatEther(estimatedCost) + " DOTO; 25% buffer: " + formatEther(withBuffer) + " DOTO.");
+    if (balance < withBuffer) {
+      throw new Error("BALANCE_TOO_LOW: current balance " + formatEther(balance) + " DOTO is below the estimated cost plus 25% buffer for " + name + ".");
+    }
+  } catch (error) {
+    if (String(error?.message || error).startsWith("BALANCE_TOO_LOW:")) throw error;
+    log("RPC gas estimate unavailable for " + name + ": " + (error?.shortMessage || error?.message || String(error)) + ". MetaMask will calculate the fee before you approve.");
+  }
+}
+
+async function deployOne(name, args) {
+  state.addresses = state.addresses || {};
+  if (state.addresses[name]) {
+    const code = await provider.getCode(state.addresses[name]);
+    if (code && code !== "0x") {
+      log(name + " already recorded at " + state.addresses[name] + "; reusing.");
+      return state.addresses[name];
+    }
+    throw new Error("Saved address for " + name + " has no contract code. Export the manifest and inspect before continuing.");
+  }
+
+  const artifact = await loadArtifact(name);
+  const factory = new ContractFactory(artifact.abi, artifact.bytecode, signer);
+  await estimateDeploymentCost(factory, name, args);
+  log("Deploying " + name + ". Confirm the contract creation transaction in MetaMask.");
+  const instance = await factory.deploy(...args);
+  const deploymentTx = instance.deploymentTransaction();
+  if (!deploymentTx) throw new Error("MetaMask did not return a deployment transaction for " + name + ".");
+  await waitTx(deploymentTx, "Deploy " + name, async (receipt) => {
+    const deployedAddress = getAddress(receipt.contractAddress || await instance.getAddress());
+    const code = await provider.getCode(deployedAddress);
+    if (!code || code === "0x") throw new Error(name + " deployment returned no runtime bytecode at " + deployedAddress);
+    state.addresses[name] = deployedAddress;
+  }, { contractName: name });
+  log(name + " deployed at " + state.addresses[name] + " — " + EXPLORER_URL + "/address/" + state.addresses[name]);
+  return state.addresses[name];
+}
+
+async function deployCore() {
+  requireAck();
+  await ensureWallet();
+  await preflight();
+  state.addresses = state.addresses || {};
+  persist();
+
+  const token = await deployOne("TomanToken", [deployer, state.roles.pauser, state.roles.unpauser]);
+  const reserves = await deployOne("ReserveRegistry", [deployer, token, state.roles.reserveAttestor]);
+  await deployOne("IssuanceController", [deployer, token, reserves, state.roles.issuerOperator]);
+  const redemption = await deployOne("RedemptionController", [deployer, token, reserves, state.roles.redemptionOperator]);
+  const timelock = await deployOne("TomanTimelock", [deployer]);
+  const identities = await deployOne("IdentityRegistry", [deployer, state.roles.identityAttestor]);
+  const holderAssembly = await deployOne("HolderAssembly", [identities]);
+  await deployOne("CoalitionManager", [identities]);
+  await deployOne("DualChamberGovernor", [token, identities, holderAssembly, timelock]);
+
+  log("All nine core contracts are deployed. Next run the configuration and admin-transfer stage.");
+}
+
+async function sendContractTx(contract, method, args, label) {
+  const tx = await contract[method](...args);
+  await waitTx(tx, label);
+}
+
+async function ensureRole(contract, role, account, label) {
+  if (!(await contract.hasRole(role, account))) {
+    await sendContractTx(contract, "grantRole", [role, account], "Grant " + label);
+  } else {
+    log(label + " already granted; skipping.");
+  }
+}
+
+async function renounceIfHeld(contract, role, account, label) {
+  if (await contract.hasRole(role, account)) {
+    await sendContractTx(contract, "renounceRole", [role, account], "Renounce deployer " + label);
+  } else {
+    log("Deployer no longer holds " + label + "; skipping.");
+  }
+}
+
+async function configureSystem() {
+  requireAck();
+  await ensureWallet();
+  const a = state.addresses || {};
+  const required = [
+    "TomanToken", "ReserveRegistry", "IssuanceController", "RedemptionController",
+    "TomanTimelock", "IdentityRegistry", "HolderAssembly", "CoalitionManager", "DualChamberGovernor"
+  ];
+  for (const name of required) {
+    if (!a[name]) throw new Error("Missing deployment address for " + name + ". Complete or resume the core deployment first.");
+    const code = await provider.getCode(a[name]);
+    if (!code || code === "0x") throw new Error("No code found at " + name + " address " + a[name]);
+  }
+
+  const token = await contractAt("TomanToken", a.TomanToken);
+  const reserves = await contractAt("ReserveRegistry", a.ReserveRegistry);
+  const issuance = await contractAt("IssuanceController", a.IssuanceController);
+  const redemption = await contractAt("RedemptionController", a.RedemptionController);
+  const timelock = await contractAt("TomanTimelock", a.TomanTimelock);
+  const identities = await contractAt("IdentityRegistry", a.IdentityRegistry);
+
+  const issuanceNow = await token.issuanceController();
+  if (issuanceNow === ZERO) await sendContractTx(token, "setIssuanceController", [a.IssuanceController], "Set token issuance controller");
+  else if (issuanceNow.toLowerCase() !== a.IssuanceController.toLowerCase()) throw new Error("Token is already bound to a different IssuanceController.");
+
+  const redemptionRole = await reserves.REDEMPTION_CONTROLLER_ROLE();
+  await ensureRole(reserves, redemptionRole, a.RedemptionController, "RedemptionController role on ReserveRegistry");
+
+  const holderNow = await identities.holderAssembly();
+  if (holderNow === ZERO) await sendContractTx(identities, "setHolderAssembly", [a.HolderAssembly], "Set HolderAssembly");
+  else if (holderNow.toLowerCase() !== a.HolderAssembly.toLowerCase()) throw new Error("IdentityRegistry is already bound to a different HolderAssembly.");
+
+  const defaultAdmin = await token.DEFAULT_ADMIN_ROLE();
+  await ensureRole(identities, defaultAdmin, a.TomanTimelock, "IdentityRegistry admin to Timelock");
+  await ensureRole(timelock, await timelock.PROPOSER_ROLE(), a.DualChamberGovernor, "Governor proposer");
+  await ensureRole(timelock, await timelock.CANCELLER_ROLE(), a.DualChamberGovernor, "Governor canceller");
+
+  const adminTargets = [
+    ["TomanToken", token],
+    ["ReserveRegistry", reserves],
+    ["IssuanceController", issuance],
+    ["RedemptionController", redemption]
+  ];
+  for (const [name, contract] of adminTargets) {
+    await ensureRole(contract, defaultAdmin, a.TomanTimelock, name + " admin to Timelock");
+  }
+  for (const [name, contract] of adminTargets) {
+    await renounceIfHeld(contract, defaultAdmin, deployer, name + " DEFAULT_ADMIN_ROLE");
+  }
+  await renounceIfHeld(identities, defaultAdmin, deployer, "IdentityRegistry DEFAULT_ADMIN_ROLE");
+  await renounceIfHeld(timelock, defaultAdmin, deployer, "Timelock bootstrap admin");
+
+  log("Configuration transactions completed. Run the independent on-chain verification stage.");
+}
+
+async function verifySystem() {
+  await ensureWallet();
+  const a = state.addresses || {};
+  const r = state.roles || readRoles();
+  const required = [
+    "TomanToken", "ReserveRegistry", "IssuanceController", "RedemptionController",
+    "TomanTimelock", "IdentityRegistry", "HolderAssembly", "CoalitionManager", "DualChamberGovernor"
+  ];
+  for (const name of required) {
+    if (!a[name]) throw new Error("Missing " + name + " address.");
+    const code = await provider.getCode(a[name]);
+    if (!code || code === "0x") throw new Error("No runtime code at " + name + ".");
+  }
+
+  const token = await contractAt("TomanToken", a.TomanToken, provider);
+  const reserves = await contractAt("ReserveRegistry", a.ReserveRegistry, provider);
+  const issuance = await contractAt("IssuanceController", a.IssuanceController, provider);
+  const redemption = await contractAt("RedemptionController", a.RedemptionController, provider);
+  const timelock = await contractAt("TomanTimelock", a.TomanTimelock, provider);
+  const identities = await contractAt("IdentityRegistry", a.IdentityRegistry, provider);
+  const governor = await contractAt("DualChamberGovernor", a.DualChamberGovernor, provider);
+
+  const eq = (actual, expected, label) => {
+    if (String(actual).toLowerCase() !== String(expected).toLowerCase()) {
+      throw new Error(label + " mismatch. Expected " + expected + ", got " + actual);
+    }
+  };
+  eq(await token.issuanceController(), a.IssuanceController, "Token issuanceController");
+  eq(await reserves.token(), a.TomanToken, "ReserveRegistry token");
+  eq(await issuance.token(), a.TomanToken, "IssuanceController token");
+  eq(await issuance.reserves(), a.ReserveRegistry, "IssuanceController reserves");
+  eq(await redemption.token(), a.TomanToken, "RedemptionController token");
+  eq(await redemption.reserves(), a.ReserveRegistry, "RedemptionController reserves");
+  eq(await identities.holderAssembly(), a.HolderAssembly, "IdentityRegistry HolderAssembly");
+  eq(await governor.token(), a.TomanToken, "Governor token");
+  eq(await governor.identityRegistry(), a.IdentityRegistry, "Governor IdentityRegistry");
+  eq(await governor.holderAssembly(), a.HolderAssembly, "Governor HolderAssembly");
+  eq(await governor.timelock(), a.TomanTimelock, "Governor Timelock");
+
+  const admin = await token.DEFAULT_ADMIN_ROLE();
+  const managed = [
+    ["TomanToken", token],
+    ["ReserveRegistry", reserves],
+    ["IssuanceController", issuance],
+    ["RedemptionController", redemption],
+    ["IdentityRegistry", identities]
+  ];
+  for (const [name, contract] of managed) {
+    if (!(await contract.hasRole(admin, a.TomanTimelock))) throw new Error(name + " is not administered by Timelock.");
+    if (await contract.hasRole(admin, deployer)) throw new Error("Deployer still has DEFAULT_ADMIN_ROLE on " + name + ".");
+  }
+
+  if (!(await timelock.hasRole(admin, a.TomanTimelock))) throw new Error("Timelock self-admin role is missing.");
+  if (await timelock.hasRole(admin, deployer)) throw new Error("Deployer still has Timelock admin.");
+  if (!(await timelock.hasRole(await timelock.PROPOSER_ROLE(), a.DualChamberGovernor))) throw new Error("Governor proposer role is missing.");
+  if (!(await timelock.hasRole(await timelock.CANCELLER_ROLE(), a.DualChamberGovernor))) throw new Error("Governor canceller role is missing.");
+  if (!(await timelock.hasRole(await timelock.EXECUTOR_ROLE(), ZERO))) throw new Error("Open executor role is missing.");
+  if ((await timelock.getMinDelay()) < 259200n) throw new Error("Timelock delay is below 72 hours.");
+
+  if (!(await token.hasRole(await token.PAUSER_ROLE(), r.pauser))) throw new Error("PAUSER role address mismatch.");
+  if (!(await token.hasRole(await token.UNPAUSER_ROLE(), r.unpauser))) throw new Error("UNPAUSER role address mismatch.");
+  if (!(await reserves.hasRole(await reserves.ATTESTOR_ROLE(), r.reserveAttestor))) throw new Error("RESERVE_ATTESTOR role address mismatch.");
+  if (!(await issuance.hasRole(await issuance.ISSUER_ROLE(), r.issuerOperator))) throw new Error("ISSUER_OPERATOR role address mismatch.");
+  if (!(await redemption.hasRole(await redemption.REDEMPTION_OPERATOR_ROLE(), r.redemptionOperator))) throw new Error("REDEMPTION_OPERATOR role address mismatch.");
+  if (!(await identities.hasRole(await identities.IDENTITY_ATTESTOR_ROLE(), r.identityAttestor))) throw new Error("IDENTITY_ATTESTOR role address mismatch.");
+
+  state.verifiedAt = new Date().toISOString();
+  state.verifiedBlock = await provider.getBlockNumber();
+  persist();
+  log("SUCCESS: contracts, links, operator roles, admin removal, Timelock self-admin, Governor proposer/canceller, open executor and 72-hour minimum were verified on-chain.");
+}
+
+function renderAddresses() {
+  const el = $("addresses");
+  if (!state.addresses || Object.keys(state.addresses).length === 0) {
+    el.textContent = "No deployment addresses recorded yet.";
+    return;
+  }
+  el.textContent = "";
+  for (const [name, address] of Object.entries(state.addresses)) {
+    const line = document.createElement("div");
+    line.style.margin = "7px 0";
+    const label = document.createElement("strong");
+    label.textContent = name + ": ";
+    const link = document.createElement("a");
+    link.href = EXPLORER_URL + "/address/" + address;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = address;
+    line.append(label, link);
+    el.append(line);
+  }
+  $("exportBtn").disabled = false;
+}
+
+function exportManifest() {
+  const manifest = {
+    project: "TOMAN",
+    network: "DotOne Smart Chain Mainnet",
+    chainId: 505,
+    rpcUrl: RPC_URL,
+    explorer: EXPLORER_URL,
+    deployer: state.deployer || deployer,
+    roleAddresses: state.roles,
+    contracts: state.addresses,
+    transactions: state.transactions || [],
+    verifiedAt: state.verifiedAt || null,
+    verifiedBlock: state.verifiedBlock || null,
+    exportedAt: new Date().toISOString(),
+    warning: "This manifest does not certify reserves, legal approval, audit status or redeemability."
+  };
+  const blob = new Blob([JSON.stringify(manifest, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = "toman-dotone-deployment-manifest.json";
+  anchor.click();
+  URL.revokeObjectURL(url);
+  log("Deployment manifest exported.");
+}
+
+async function run(action) {
+  if (busy) return;
+  setBusy(true);
+  try {
+    await action();
+  } catch (error) {
+    log("ERROR: " + (error?.shortMessage || error?.message || String(error)));
+  } finally {
+    setBusy(false);
+    if (state.addresses && Object.keys(state.addresses).length > 0) {
+      $("configureBtn").disabled = false;
+      $("verifyBtn").disabled = false;
+    }
+    if (!provider) $("deployBtn").disabled = true;
+  }
+}
+
+$("connectBtn").addEventListener("click", () => run(connectWallet));
+$("networkBtn").addEventListener("click", () => run(switchNetwork));
+$("preflightBtn").addEventListener("click", () => run(preflight));
+$("deployBtn").addEventListener("click", () => run(deployCore));
+$("configureBtn").addEventListener("click", () => run(configureSystem));
+$("verifyBtn").addEventListener("click", () => run(verifySystem));
+$("exportBtn").addEventListener("click", exportManifest);
+
+for (const [key, id] of Object.entries(roleFields)) {
+  if (state.roles && state.roles[key]) $(id).value = state.roles[key];
+}
+if (state.deployer) $("expectedDeployer").value = state.deployer;
+renderAddresses();
+
+if (window.ethereum?.on) {
+  window.ethereum.on("accountsChanged", () => window.location.reload());
+  window.ethereum.on("chainChanged", () => window.location.reload());
+}
