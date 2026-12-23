@@ -12,13 +12,11 @@ const CHAIN_ID = 505n;
 const CHAIN_HEX = "0x1f9";
 const RPC_URL = "https://rpc.dotone.online";
 const EXPLORER_URL = "https://dotscan.one";
-const STORAGE_KEY = "toman-dotone-deployment-v2";
+const STORAGE_KEY = "toman-dotone-deployment-v3";
 const ZERO = ZeroAddress;
 
 const $ = (id) => document.getElementById(id);
 const roleFields = {
-  pauser: "pauser",
-  unpauser: "unpauser",
   reserveAttestor: "reserveAttestor",
   issuerOperator: "issuerOperator",
   redemptionOperator: "redemptionOperator",
@@ -26,7 +24,12 @@ const roleFields = {
   redemptionSigner3: "redemptionSigner3",
   redemptionSigner4: "redemptionSigner4",
   redemptionSigner5: "redemptionSigner5",
-  identityAttestor: "identityAttestor"
+  identityAttestor: "identityAttestor",
+  emergencySigner1: "emergencySigner1",
+  emergencySigner2: "emergencySigner2",
+  emergencySigner3: "emergencySigner3",
+  emergencySigner4: "emergencySigner4",
+  emergencySigner5: "emergencySigner5"
 };
 
 let provider;
@@ -82,7 +85,7 @@ function readRoles() {
     roles[key] = normalizeAddress($(id).value.trim(), id.toUpperCase());
   }
   const lower = Object.values(roles).map((a) => a.toLowerCase());
-  if (new Set(lower).size !== lower.length) throw new Error("All ten operational role and settlement-signer addresses must be different.");
+  if (new Set(lower).size !== lower.length) throw new Error("All thirteen operational, redemption and emergency-signer addresses must be different.");
   for (const address of Object.values(roles)) {
     if (address.toLowerCase() === deployer.toLowerCase()) {
       throw new Error("The deployer wallet cannot also hold an operational role.");
@@ -188,11 +191,11 @@ async function preflight() {
   const balance = await provider.getBalance(deployer);
   $("balance").value = formatEther(balance) + " DOTO";
   const names = [
-    "TomanToken", "ReserveRegistry", "IssuanceController", "RedemptionController",
+    "TomanToken", "TomanEmergencyCouncil", "ReserveRegistry", "IssuanceController", "RedemptionController",
     "TomanTimelock", "IdentityRegistry", "HolderAssembly", "CoalitionManager", "DualChamberGovernor"
   ];
   for (const name of names) await loadArtifact(name);
-  log("Preflight passed: chain ID, deployer account, ten unique operational/settlement wallets and nine compiled artifacts are present.");
+  log("Preflight passed: chain ID, deployer account, thirteen unique operational/signing wallets and ten compiled artifacts are present.");
   log("DOTO balance: " + formatEther(balance) + ". Exact cost depends on live gas and bytecode; this tool does not promise that a fixed balance is sufficient.");
   return { roles: state.roles, balance };
 }
@@ -337,7 +340,15 @@ async function deployCore() {
   state.addresses = state.addresses || {};
   persist();
 
-  const token = await deployOne("TomanToken", [deployer, state.roles.pauser, state.roles.unpauser]);
+  const token = await deployOne("TomanToken", [deployer, deployer, deployer]);
+  const emergencySigners = [
+    state.roles.emergencySigner1,
+    state.roles.emergencySigner2,
+    state.roles.emergencySigner3,
+    state.roles.emergencySigner4,
+    state.roles.emergencySigner5
+  ];
+  await deployOne("TomanEmergencyCouncil", [deployer, token, emergencySigners]);
   const reserves = await deployOne("ReserveRegistry", [deployer, token, state.roles.reserveAttestor]);
   await deployOne("IssuanceController", [deployer, token, reserves, state.roles.issuerOperator]);
   const settlementSigners = [
@@ -354,7 +365,7 @@ async function deployCore() {
   await deployOne("CoalitionManager", [identities]);
   await deployOne("DualChamberGovernor", [token, identities, holderAssembly, timelock]);
 
-  log("All nine core contracts are deployed. Next run the configuration and admin-transfer stage.");
+  log("All ten core contracts are deployed. Next run the configuration and admin-transfer stage.");
 }
 
 async function sendContractTx(contract, method, args, label) {
@@ -383,7 +394,7 @@ async function configureSystem() {
   await ensureWallet();
   const a = state.addresses || {};
   const required = [
-    "TomanToken", "ReserveRegistry", "IssuanceController", "RedemptionController",
+    "TomanToken", "TomanEmergencyCouncil", "ReserveRegistry", "IssuanceController", "RedemptionController",
     "TomanTimelock", "IdentityRegistry", "HolderAssembly", "CoalitionManager", "DualChamberGovernor"
   ];
   for (const name of required) {
@@ -393,6 +404,7 @@ async function configureSystem() {
   }
 
   const token = await contractAt("TomanToken", a.TomanToken);
+  const emergencyCouncil = await contractAt("TomanEmergencyCouncil", a.TomanEmergencyCouncil);
   const reserves = await contractAt("ReserveRegistry", a.ReserveRegistry);
   const issuance = await contractAt("IssuanceController", a.IssuanceController);
   const redemption = await contractAt("RedemptionController", a.RedemptionController);
@@ -411,12 +423,21 @@ async function configureSystem() {
   else if (holderNow.toLowerCase() !== a.HolderAssembly.toLowerCase()) throw new Error("IdentityRegistry is already bound to a different HolderAssembly.");
 
   const defaultAdmin = await token.DEFAULT_ADMIN_ROLE();
+  await ensureRole(token, await token.PAUSER_ROLE(), a.TomanEmergencyCouncil, "EmergencyCouncil PAUSER role");
+  await ensureRole(token, await token.UNPAUSER_ROLE(), a.TomanEmergencyCouncil, "EmergencyCouncil UNPAUSER role");
+  await ensureRole(token, await token.ACCOUNT_FREEZER_ROLE(), a.TomanEmergencyCouncil, "EmergencyCouncil account-freezer role");
+  await ensureRole(token, await token.PAUSER_ROLE(), a.TomanTimelock, "Timelock emergency pause recovery");
+  await ensureRole(token, await token.UNPAUSER_ROLE(), a.TomanTimelock, "Timelock emergency unpause recovery");
+  await renounceIfHeld(token, await token.PAUSER_ROLE(), deployer, "temporary PAUSER_ROLE");
+  await renounceIfHeld(token, await token.UNPAUSER_ROLE(), deployer, "temporary UNPAUSER_ROLE");
   await ensureRole(identities, defaultAdmin, a.TomanTimelock, "IdentityRegistry admin to Timelock");
+  await ensureRole(emergencyCouncil, defaultAdmin, a.TomanTimelock, "EmergencyCouncil admin to Timelock");
   await ensureRole(timelock, await timelock.PROPOSER_ROLE(), a.DualChamberGovernor, "Governor proposer");
   await ensureRole(timelock, await timelock.CANCELLER_ROLE(), a.DualChamberGovernor, "Governor canceller");
 
   const adminTargets = [
     ["TomanToken", token],
+    ["TomanEmergencyCouncil", emergencyCouncil],
     ["ReserveRegistry", reserves],
     ["IssuanceController", issuance],
     ["RedemptionController", redemption]
@@ -438,7 +459,7 @@ async function verifySystem() {
   const a = state.addresses || {};
   const r = state.roles || readRoles();
   const required = [
-    "TomanToken", "ReserveRegistry", "IssuanceController", "RedemptionController",
+    "TomanToken", "TomanEmergencyCouncil", "ReserveRegistry", "IssuanceController", "RedemptionController",
     "TomanTimelock", "IdentityRegistry", "HolderAssembly", "CoalitionManager", "DualChamberGovernor"
   ];
   for (const name of required) {
@@ -448,6 +469,7 @@ async function verifySystem() {
   }
 
   const token = await contractAt("TomanToken", a.TomanToken, provider);
+  const emergencyCouncil = await contractAt("TomanEmergencyCouncil", a.TomanEmergencyCouncil, provider);
   const reserves = await contractAt("ReserveRegistry", a.ReserveRegistry, provider);
   const issuance = await contractAt("IssuanceController", a.IssuanceController, provider);
   const redemption = await contractAt("RedemptionController", a.RedemptionController, provider);
@@ -475,6 +497,7 @@ async function verifySystem() {
   const admin = await token.DEFAULT_ADMIN_ROLE();
   const managed = [
     ["TomanToken", token],
+    ["TomanEmergencyCouncil", emergencyCouncil],
     ["ReserveRegistry", reserves],
     ["IssuanceController", issuance],
     ["RedemptionController", redemption],
@@ -492,8 +515,31 @@ async function verifySystem() {
   if (!(await timelock.hasRole(await timelock.EXECUTOR_ROLE(), ZERO))) throw new Error("Open executor role is missing.");
   if ((await timelock.getMinDelay()) < 259200n) throw new Error("Timelock delay is below 72 hours.");
 
-  if (!(await token.hasRole(await token.PAUSER_ROLE(), r.pauser))) throw new Error("PAUSER role address mismatch.");
-  if (!(await token.hasRole(await token.UNPAUSER_ROLE(), r.unpauser))) throw new Error("UNPAUSER role address mismatch.");
+  eq(await emergencyCouncil.token(), a.TomanToken, "EmergencyCouncil token");
+  eq(await emergencyCouncil.SIGNATURE_THRESHOLD(), 3n, "EmergencyCouncil signature threshold");
+  eq(await emergencyCouncil.SIGNER_COUNT(), 5n, "EmergencyCouncil signer count");
+  for (const emergencySigner of [
+    r.emergencySigner1,
+    r.emergencySigner2,
+    r.emergencySigner3,
+    r.emergencySigner4,
+    r.emergencySigner5
+  ]) {
+    if (!(await emergencyCouncil.emergencySigners(emergencySigner))) {
+      throw new Error("Emergency signer is not configured: " + emergencySigner);
+    }
+  }
+  const pauserRole = await token.PAUSER_ROLE();
+  const unpauserRole = await token.UNPAUSER_ROLE();
+  const freezerRole = await token.ACCOUNT_FREEZER_ROLE();
+  if (!(await token.hasRole(pauserRole, a.TomanEmergencyCouncil))) throw new Error("EmergencyCouncil PAUSER role is missing.");
+  if (!(await token.hasRole(unpauserRole, a.TomanEmergencyCouncil))) throw new Error("EmergencyCouncil UNPAUSER role is missing.");
+  if (!(await token.hasRole(freezerRole, a.TomanEmergencyCouncil))) throw new Error("EmergencyCouncil account-freezer role is missing.");
+  if (!(await token.hasRole(pauserRole, a.TomanTimelock))) throw new Error("Timelock PAUSER recovery role is missing.");
+  if (!(await token.hasRole(unpauserRole, a.TomanTimelock))) throw new Error("Timelock UNPAUSER recovery role is missing.");
+  if (await token.hasRole(pauserRole, deployer) || await token.hasRole(unpauserRole, deployer)) {
+    throw new Error("Deployer still holds a direct pause/unpause role.");
+  }
   if (!(await reserves.hasRole(await reserves.ATTESTOR_ROLE(), r.reserveAttestor))) throw new Error("RESERVE_ATTESTOR role address mismatch.");
   if (!(await issuance.hasRole(await issuance.ISSUER_ROLE(), r.issuerOperator))) throw new Error("ISSUER_OPERATOR role address mismatch.");
   const settlementSigners = [
@@ -515,7 +561,7 @@ async function verifySystem() {
   state.verifiedAt = new Date().toISOString();
   state.verifiedBlock = await provider.getBlockNumber();
   persist();
-  log("SUCCESS: contracts, links, operational roles, 3-of-5 redemption signer quorum, admin removal, Timelock self-admin, Governor proposer/canceller, open executor and 72-hour minimum were verified on-chain.");
+  log("SUCCESS: contracts, links, independent 3-of-5 redemption and emergency signer quorums, emergency freeze/appeal roles, governance recovery roles, admin removal, Timelock self-admin, Governor proposer/canceller, open executor and 72-hour minimum were verified on-chain.");
 }
 
 function renderAddresses() {
