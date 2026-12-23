@@ -13,6 +13,10 @@ interface IReservePriceOracle {
     function getPrice(bytes32 pairId) external view returns (uint256 priceWad, uint64 observedAt);
 }
 
+interface IERC20ReserveMetadata {
+    function decimals() external view returns (uint8);
+}
+
 /// @title ReserveRegistry
 /// @notice Asset-by-asset reserve ledger with oracle valuation, haircuts, concentration limits and issuance caps.
 /// @dev Reserve quantities are attested off-chain custody figures. Evidence hashes are audit references,
@@ -84,6 +88,7 @@ contract ReserveRegistry is AccessControl {
     error ZeroAmount();
     error InvalidAsset(bytes32 assetId);
     error InvalidAssetConfig();
+    error InvalidAssetMetadata(address assetAddress, uint8 configuredDecimals);
     error TooManyAssets();
     error DuplicateReport(bytes32 reportId);
     error InvalidReport();
@@ -347,7 +352,7 @@ contract ReserveRegistry is AccessControl {
         if (block.timestamp - observedAt > maxAgeSeconds) revert StalePrice(pairId, observedAt);
     }
 
-    function _validateAssetConfig(bytes32 assetId, AssetConfig calldata config) internal pure {
+    function _validateAssetConfig(bytes32 assetId, AssetConfig calldata config) internal view {
         if (
             assetId != IRR && assetId != USDT && assetId != DAI && assetId != DOTO
         ) revert InvalidAsset(assetId);
@@ -390,6 +395,21 @@ contract ReserveRegistry is AccessControl {
                 config.pricePairId != USDT_PER_DOTO ||
                 config.maxPriceAgeSeconds == 0
             ) revert InvalidAssetConfig();
+        }
+
+        // Decimal precision is part of the reserve valuation. Never trust a manually
+        // supplied ERC-20 decimal count when the token contract can report its metadata.
+        if (config.kind == AssetKind.ERC20) {
+            if (config.assetAddress.code.length == 0) {
+                revert InvalidAssetMetadata(config.assetAddress, config.decimals);
+            }
+            try IERC20ReserveMetadata(config.assetAddress).decimals() returns (uint8 actualDecimals) {
+                if (actualDecimals != config.decimals) {
+                    revert InvalidAssetMetadata(config.assetAddress, config.decimals);
+                }
+            } catch {
+                revert InvalidAssetMetadata(config.assetAddress, config.decimals);
+            }
         }
     }
 
