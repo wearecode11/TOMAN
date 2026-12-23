@@ -122,18 +122,22 @@ The intended customer path is:
 
 Only minimal hashes/commitments go on-chain. Do not place bank account numbers, names, national IDs, statements, or payment-provider credentials in transaction calldata or events.
 
-### Required change to the current RedemptionController
+### Implemented RedemptionController controls and remaining trust boundary
 
-The current contract lets a single \`REDEMPTION_OPERATOR_ROLE\` call \`completeRedemption\` with an arbitrary non-zero payout-reference hash. That hash is not proof of payment. This is not sufficient for production.
+The development branch replaces the prior single-operator/hash path with:
+- request-bound asset ID, exact oracle-derived payout quantity, quote price/timestamp, beneficiary commitment, minimum payout and expiry;
+- reserve quantity locking at request creation, with overbooking prevention and protection against reserve-attestor reductions below locked quantities;
+- five unique settlement signers with a 3-of-5 threshold in the MetaMask and Foundry deployment paths;
+- EIP-712 processing approval before the payment service sends funds, and a second EIP-712 payout attestation after actual payment;
+- per-request nonces, signer uniqueness/order, globally unique payout-reference hashes and bounded attestation expiry;
+- a signed `payoutCompletedAt` timestamp. A proof may be submitted after request expiry only if the quorum attests that the external payment actually completed before the deadline;
+- Pending, Processing, Disputed, Completed, Rejected, Cancelled and Expired states;
+- atomic TOMAN burn plus consumption of the exact selected asset quantity, with solvency checks in the same transaction;
+- safe cancellation before processing and quorum rejection or timeout/refund paths that release locked reserve units. Only Pending requests may be automatically expired and refunded; Processing/Disputed requests remain locked until threshold completion or rejection.
 
-Before real-money use, replace this trust assumption with:
-- a versioned EIP-712 payout attestation tied to request ID, exact amount, beneficiary commitment, currency/denomination, unique payout reference hash, nonce, and expiry;
-- a configurable threshold of independent settlement signers, with signer rotation/revocation and replay protection;
-- explicit request states for pending, accepted/processing, completed, rejected, and expired/disputed;
-- a documented cancellation cutoff and a safe refund/timeout path for requests that have not been paid;
-- tests covering duplicate proofs, wrong amount/beneficiary, expired proof, revoked signer, insufficient quorum, replay, cancel-vs-payout races, and atomic burn/backing reduction.
+The EVM still cannot independently observe a bank transfer. A signed payout attestation is an accountable claim by the settlement signer quorum about an external event; it is not cryptographic proof of a bank balance or transfer. The bank/payment rail, beneficiary validation, reconciliation, HSM-backed signer service, signer rotation operations, complaint procedures and legal authorization must be integrated and tested before production.
 
-A signed bank/API response still attests to what the source/provider reports; it does not make the blockchain independently know that a bank transfer occurred. A live banking API or legally authorized reconciliation process is required. Never claim a bank connection unless it is actually authorized, connected, and tested.
+An external payout and an EVM transaction are not atomic. If payment is made before expiry but on-chain completion is delayed, the quorum must attest the actual pre-expiry payment timestamp. If no payment was made, signers must issue a threshold rejection before the escrow can be refunded after processing started. If the signer quorum becomes unavailable, the request remains locked rather than being auto-refunded, creating a liveness risk that Stage 5 recovery and the payment-service runbook must address. See [REDEMPTION_SETTLEMENT.md](REDEMPTION_SETTLEMENT.md).
 
 ## 7. Oracle and operational controls
 
