@@ -17,7 +17,7 @@ A Foundry/Solidity codebase for a proposed reserve-backed TOMAN token on an EVM-
 ### Public Smart Commerce escrow
 
 - **TradeFactory** — verifies the seller's EIP-712/ERC-1271 acceptance of buyer-specific trade terms, then creates a unique minimal-proxy escrow clone. Factory administration is held by the dual-chamber Timelock; the factory cannot withdraw trade funds or upgrade existing escrows.
-- **TradeEscrow** — each trade has its own immutable-code escrow, TOMAN-only exact funding, fixed 1–32 milestone schedule, 24-hour release/refund/arbitration delays, dispute freeze, arbitrator or mutual-signature split resolution, and beneficiary-only pull claims. Trade balances are separate from reserve backing and spot-market liquidity. Delivery evidence is only committed by hash; no physical-delivery oracle, arbitration service or commerce frontend is connected.
+- **TradeEscrow** — each trade has its own immutable-code escrow, TOMAN-only exact funding before the seller-signed funding deadline, separate refund-after time, fixed 1–32 milestone schedule, 24-hour release/refund/arbitration delays, dispute freeze, arbitrator or mutual-signature split resolution, and beneficiary-only pull claims. Trade balances are separate from reserve backing and spot-market liquidity. Delivery evidence is only committed by hash; no physical-delivery oracle, arbitration service or commerce frontend is connected.
 - Implementation and trust boundaries: [docs/SMART_COMMERCE.md](docs/SMART_COMMERCE.md).
 
 ### Dual-chamber governance
