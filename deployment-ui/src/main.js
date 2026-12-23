@@ -209,6 +209,29 @@ async function waitTx(tx, label, onConfirmed) {
   return receipt;
 }
 
+async function estimateDeploymentCost(factory, name, args) {
+  try {
+    const request = await factory.getDeployTransaction(...args);
+    const gasLimit = await signer.estimateGas(request);
+    const feeData = await provider.getFeeData();
+    const gasPrice = feeData.maxFeePerGas ?? feeData.gasPrice;
+    if (!gasPrice) {
+      log("Gas price estimate unavailable for " + name + "; MetaMask will show the network fee before approval.");
+      return;
+    }
+    const estimatedCost = gasLimit * gasPrice;
+    const withBuffer = estimatedCost * 125n / 100n;
+    const balance = await provider.getBalance(deployer);
+    log(name + " gas estimate: " + formatEther(estimatedCost) + " DOTO; 25% buffer: " + formatEther(withBuffer) + " DOTO.");
+    if (balance < withBuffer) {
+      throw new Error("BALANCE_TOO_LOW: current balance " + formatEther(balance) + " DOTO is below the estimated cost plus 25% buffer for " + name + ".");
+    }
+  } catch (error) {
+    if (String(error?.message || error).startsWith("BALANCE_TOO_LOW:")) throw error;
+    log("RPC gas estimate unavailable for " + name + ": " + (error?.shortMessage || error?.message || String(error)) + ". MetaMask will calculate the fee before you approve.");
+  }
+}
+
 async function deployOne(name, args) {
   state.addresses = state.addresses || {};
   if (state.addresses[name]) {
@@ -222,6 +245,7 @@ async function deployOne(name, args) {
 
   const artifact = await loadArtifact(name);
   const factory = new ContractFactory(artifact.abi, artifact.bytecode, signer);
+  await estimateDeploymentCost(factory, name, args);
   log("Deploying " + name + ". Confirm the contract creation transaction in MetaMask.");
   const instance = await factory.deploy(...args);
   const deploymentTx = instance.deploymentTransaction();
