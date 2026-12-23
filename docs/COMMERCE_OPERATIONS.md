@@ -60,6 +60,7 @@ The API defaults to 127.0.0.1:8789; the UI defaults its API URL to that address.
 - Either trade party first opens the dispute on-chain; this freezes settlement for that trade only.
 - The case docket endpoint accepts only the on-chain disputed state and a matching dispute evidence hash. The registering party must sign the EIP-712 case registration.
 - Docket evidence IDs must resolve to encrypted items belonging to that same escrow.
+- The docket and recorded decision can be fetched only through a fresh EIP-712 access signature from a participant/attestor of that escrow.
 - The arbitrator signs the exact split and the service records the typed decision. The API never submits the transaction on behalf of the arbitrator; the arbitrator wallet must submit the resolveDispute call.
 - The contract imposes a further 24-hour execution delay after the arbitrator or mutual-resolution proposal.
 - If the arbitrator does not act and buyer/seller do not mutually agree, funds remain locked. There is no administrator override or automatic release.
