@@ -82,4 +82,8 @@ Cross-chain support must not be enabled until the canonical supply model and bri
 
 ## Unit conventions
 
-All reserve and issuance amounts use the token's 18-decimal base units. For example, `1 TOMAN = 1e18` units. The legal definition of the fiat peg, denomination, conversion, fees, and redemption terms must be published separately and must not be inferred from the token symbol.
+- TOMAN uses 18 decimals: `1 TOMAN = 1e18` token base units.
+- Canonical denomination: **1 TOMAN = 10 IRR** (one commonly used toman); **1,000 TOMAN = 10,000 IRR**.
+- This denomination supersedes any older repository reference to 1 TOMAN = 1,000 IRR.
+- The authoritative economic and accounting rules are in [docs/TOMAN_ECONOMIC_SPEC.md](docs/TOMAN_ECONOMIC_SPEC.md).
+- Token decimals are computational precision; they do not establish custody, a live FX rate, a legal redemption guarantee, or market price.
