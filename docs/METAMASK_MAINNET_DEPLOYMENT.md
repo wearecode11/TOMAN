@@ -80,4 +80,6 @@ This deployer does not deploy OracleRegistry, ConsentRegistry, AttestationVerifi
 
 ## Deployment-state storage
 
+The current deployer uses a v3 local-storage schema because it deploys an additional Emergency Council and requires a different set of role addresses. If this browser already contains v2 deployment data, the new app deliberately blocks deployment rather than silently ignoring the old contract addresses or pending transactions. Inspect/export the previous v2 manifest and transaction hashes, verify the on-chain state, and plan a deliberate migration or clean new deployment before proceeding. Do not clear the old browser storage as a workaround.
+
 The app stores only public addresses, transaction hashes and role-address inputs in this browser's local storage. It never stores wallet credentials. Export the JSON deployment manifest as an additional operational record. The manifest is not proof of reserve backing, audit completion, licensing or fiat redemption.
