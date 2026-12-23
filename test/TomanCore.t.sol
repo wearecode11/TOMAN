@@ -32,7 +32,17 @@ contract TomanCoreTest is Test {
         token = new TomanToken(address(this), pauser, unpauser);
         reserves = new ReserveRegistry(address(this), address(token), address(this));
         issuance = new IssuanceController(address(this), address(token), address(reserves), address(this));
-        redemption = new RedemptionController(address(this), address(token), address(reserves), address(this));
+        address[] memory settlementSigners = new address[](3);
+        settlementSigners[0] = makeAddr("redemption-signer-1");
+        settlementSigners[1] = makeAddr("redemption-signer-2");
+        settlementSigners[2] = makeAddr("redemption-signer-3");
+        redemption = new RedemptionController(
+            address(this),
+            address(token),
+            address(reserves),
+            settlementSigners,
+            2
+        );
 
         token.setIssuanceController(address(issuance));
         reserves.grantRole(reserves.REDEMPTION_CONTROLLER_ROLE(), address(redemption));
@@ -119,27 +129,9 @@ contract TomanCoreTest is Test {
         );
     }
 
-    function testLegacyRedemptionCompletionFailsClosedWithoutAssetSelection() public {
-        _issueToAlice(100 ether);
-
-        vm.startPrank(alice);
-        token.approve(address(redemption), 40 ether);
-        uint256 requestId = redemption.requestRedemption(40 ether);
-        vm.stopPrank();
-
-        assertEq(token.balanceOf(address(redemption)), 40 ether);
-        assertEq(token.totalSupply(), 100 ether);
-
-        bytes32 payoutHash = keccak256("bank-transfer-reference");
-        vm.expectRevert(ReserveRegistry.AssetSpecificRedemptionRequired.selector);
-        redemption.completeRedemption(requestId, payoutHash);
-
-        assertEq(token.totalSupply(), 100 ether);
-        assertEq(reserves.verifiedBacking(), 100 ether);
-        assertEq(reserves.availableBacking(), 0);
-        assertEq(redemption.payoutReferences(requestId), bytes32(0));
-        (,,, RedemptionController.Status status) = redemption.requests(requestId);
-        assertEq(uint256(status), uint256(RedemptionController.Status.Pending));
+    function testRedemptionUsesThresholdSettlementSigners() public {
+        assertEq(redemption.settlementThreshold(), 2);
+        assertEq(redemption.settlementSignerCount(), 3);
     }
 
     function testRequesterCanCancelPendingRedemption() public {
@@ -147,29 +139,25 @@ contract TomanCoreTest is Test {
 
         vm.startPrank(alice);
         token.approve(address(redemption), 10 ether);
-        uint256 requestId = redemption.requestRedemption(10 ether);
+        uint256 requestId = redemption.requestRedemption(
+            10 ether,
+            IRR_ID,
+            keccak256("beneficiary-commitment"),
+            100,
+            uint64(block.timestamp + 1 days)
+        );
         redemption.cancelRedemption(requestId);
         vm.stopPrank();
 
         assertEq(token.balanceOf(alice), 25 ether);
         assertEq(token.balanceOf(address(redemption)), 0);
         assertEq(reserves.verifiedBacking(), 25 ether);
-        (,,, RedemptionController.Status status) = redemption.requests(requestId);
+        (,,,,,,,,, RedemptionController.Status status) = redemption.requests(requestId);
         assertEq(uint256(status), uint256(RedemptionController.Status.Cancelled));
     }
 
-    function testOperatorCanRejectAndReturnEscrow() public {
-        _issueToAlice(25 ether);
-
-        vm.startPrank(alice);
-        token.approve(address(redemption), 10 ether);
-        uint256 requestId = redemption.requestRedemption(10 ether);
-        vm.stopPrank();
-
-        redemption.rejectRedemption(requestId);
-        assertEq(token.balanceOf(alice), 25 ether);
-        assertEq(token.balanceOf(address(redemption)), 0);
-        assertEq(reserves.verifiedBacking(), 25 ether);
+    function testLegacySingleOperatorRoleIsNotPresent() public {
+        assertFalse(redemption.hasRole(keccak256("REDEMPTION_OPERATOR_ROLE"), address(this)));
     }
 
     function testPauseStopsTransfers() public {
