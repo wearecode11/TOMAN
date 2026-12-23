@@ -386,17 +386,17 @@ async function finalizeRelease() {
   const tx = await escrowWithSigner().finalizeMilestoneRelease(BigInt($("actionMilestone").value));
   log("Milestone release finalized " + tx.hash); await tx.wait(); await loadTrade();
 }
-async function raiseDispute() {
+async function registerArbitrationCase() {
   await requireWallet();
+  if (!loadedTrade || !loadedEscrow) throw new Error("Load a trade first.");
   const c = escrowWithSigner();
+  if (Number(await c.state()) !== 4) throw new Error("The escrow must already be in Disputed state.");
   const buyer = await c.buyer(), seller = await c.seller();
-  if (account.toLowerCase() !== buyer.toLowerCase() && account.toLowerCase() !== seller.toLowerCase()) throw new Error("Only buyer or seller may open a dispute.");
+  if (account.toLowerCase() !== buyer.toLowerCase() && account.toLowerCase() !== seller.toLowerCase()) {
+    throw new Error("Only buyer or seller may register a dispute case.");
+  }
   const evidenceHash = $("disputeHash").value.trim();
   if (!/^0x[0-9a-fA-F]{64}$/.test(evidenceHash)) throw new Error("Dispute evidence hash must be bytes32.");
-  const tx = await c.raiseDispute(evidenceHash);
-  log("Dispute opened " + tx.hash);
-  await tx.wait();
-
   const ids = $("caseEvidenceIds").value.split(",").map(x=>x.trim()).filter(Boolean).sort();
   if (!ids.length || ids.length>32) throw new Error("Enter 1–32 encrypted evidence IDs for the arbitration docket.");
   const evidenceIdsHash = keccak256(toUtf8Bytes(JSON.stringify(ids)));
@@ -418,6 +418,21 @@ async function raiseDispute() {
   if(!response.ok) throw new Error(result.error||"Arbitration docket registration failed.");
   $("caseId").value = result.caseId;
   log("Arbitration docket registered: "+result.caseId);
+  return result.caseId;
+}
+async function raiseDispute() {
+  await requireWallet();
+  const c = escrowWithSigner();
+  const buyer = await c.buyer(), seller = await c.seller();
+  if (account.toLowerCase() !== buyer.toLowerCase() && account.toLowerCase() !== seller.toLowerCase()) {
+    throw new Error("Only buyer or seller may open a dispute.");
+  }
+  const evidenceHash = $("disputeHash").value.trim();
+  if (!/^0x[0-9a-fA-F]{64}$/.test(evidenceHash)) throw new Error("Dispute evidence hash must be bytes32.");
+  const tx = await c.raiseDispute(evidenceHash);
+  log("Dispute opened " + tx.hash);
+  await tx.wait();
+  await registerArbitrationCase();
   await loadTrade();
 }
 async function resolveDispute() {
@@ -491,7 +506,7 @@ $("requestRelease").addEventListener("click",guard(requestRelease));
 $("confirmDelivery").addEventListener("click",guard(confirmDelivery));
 $("finalizeRelease").addEventListener("click",guard(finalizeRelease));
 $("raiseDispute").addEventListener("click",guard(raiseDispute));
-$("registerCase").addEventListener("click",guard(raiseDispute));
+$("registerCase").addEventListener("click",guard(registerArbitrationCase));
 $("resolveDispute").addEventListener("click",guard(resolveDispute));
 $("finalizeDispute").addEventListener("click",guard(finalizeDispute));
 $("requestRefund").addEventListener("click",guard(requestRefund));
