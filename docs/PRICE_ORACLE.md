@@ -82,6 +82,7 @@ The reset operation clears the accepted price baseline. A fresh, valid source ba
 
 Implemented in this stage:
 - Signed, source-aware on-chain aggregation and pair configuration.
+- Provider-neutral TypeScript price gateway for source collection, freshness validation, EIP-712 digest generation/signing, and batch construction; durable nonce storage and production signers remain injected interfaces.
 - Freshness, replay, signer/source separation, median, deviation, and circuit-breaker logic.
 - Foundry unit tests.
 
