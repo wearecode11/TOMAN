@@ -137,6 +137,17 @@ export interface AgentArtifactMetadata {
   createdAt: string;
 }
 
+export interface AgentAttachmentMetadata {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  sha256: string;
+  extractionStatus: "extracted" | "no_text";
+  extractedCharacters: number;
+  createdAt: string;
+}
+
 export interface AgentChatResult {
   conversationId: string;
   message: string;
@@ -160,4 +171,5 @@ export interface AgentChatResult {
     sourceSha256: string;
   }>;
   artifacts: AgentArtifactMetadata[];
+  attachments: AgentAttachmentMetadata[];
 }
