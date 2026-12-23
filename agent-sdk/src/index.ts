@@ -58,6 +58,25 @@ export interface LegalSourceSearchResponse {
   verifiedCoverage: string;
 }
 
+export interface RemoteA2AAgent {
+  id: string;
+  name: string;
+  baseUrl: string;
+  enabled: boolean;
+  allowedSkills: string[];
+}
+
+export interface A2ADelegationResult {
+  integrationId: string;
+  remoteAgentName: string;
+  remoteTaskId: string;
+  remoteContextId: string;
+  state: string;
+  outputText: string[];
+  trust: "untrusted_external_agent_content";
+  sharingConsent: "explicitly_confirmed";
+}
+
 export interface TomanAgentClientConfig {
   baseUrl: string;
   getAccessToken: () => Promise<string>;
@@ -141,5 +160,41 @@ export class TomanAgentClient {
     if (input.jurisdiction) params.set("jurisdiction", input.jurisdiction);
     if (input.asOf) params.set("asOf", input.asOf);
     return this.request(`/v1/legal/sources/search?${params.toString()}`);
+  }
+
+  async listRemoteMcpIntegrations(): Promise<{ integrations: Array<{ id: string; name: string; url: string; enabled: boolean; allowedTools: string[] }> }> {
+    return this.request("/v1/integrations/mcp");
+  }
+
+  async listRemoteA2AAgents(): Promise<{ agents: RemoteA2AAgent[] }> {
+    return this.request("/v1/integrations/a2a");
+  }
+
+  async delegateToRemoteAgent(input: {
+    integrationId: string;
+    task: string;
+    confirmExternalDataSharing: true;
+    skillId?: string;
+  }): Promise<A2ADelegationResult> {
+    const { integrationId, ...body } = input;
+    return this.request(`/v1/integrations/a2a/${encodeURIComponent(integrationId)}/tasks`, {
+      method: "POST",
+      body: JSON.stringify(body)
+    });
+  }
+
+  async listRemoteMcpTools(integrationId: string): Promise<{ tools: Array<{ name: string; description: string; inputSchema: unknown; readOnly: boolean; destructive: boolean }> }> {
+    return this.request(`/v1/integrations/mcp/${encodeURIComponent(integrationId)}/tools`);
+  }
+
+  async callRemoteMcpReadOnlyTool(input: {
+    integrationId: string;
+    toolName: string;
+    arguments?: Record<string, unknown>;
+  }): Promise<{ result: unknown; trust: "untrusted_external_mcp_content" }> {
+    return this.request(
+      `/v1/integrations/mcp/${encodeURIComponent(input.integrationId)}/tools/${encodeURIComponent(input.toolName)}/call`,
+      { method: "POST", body: JSON.stringify({ arguments: input.arguments ?? {} }) }
+    );
   }
 }
