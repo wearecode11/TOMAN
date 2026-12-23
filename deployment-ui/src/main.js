@@ -19,7 +19,10 @@ const MARKET_ADDRESS_FIELDS = {
   swapRouter: "dotOneV3SwapRouter"
 };
 const FACTORY_ABI = ["function feeAmountTickSpacing(uint24 fee) view returns (int24)"];
-const PERIPHERY_ABI = ["function factory() view returns (address)"];
+const PERIPHERY_ABI = [
+  "function factory() view returns (address)",
+  "function WETH9() view returns (address)"
+];
 const ZERO = ZeroAddress;
 
 const $ = (id) => document.getElementById(id);
@@ -159,6 +162,21 @@ async function validateMarketContracts(contracts) {
     throw new Error("DotOne V3 PositionManager and SwapRouter must both reference the configured V3 factory.");
   }
 
+  const managerWrappedNative = getAddress(await positionManager.WETH9());
+  const routerWrappedNative = getAddress(await swapRouter.WETH9());
+  if (managerWrappedNative === ZERO || routerWrappedNative !== managerWrappedNative) {
+    throw new Error("DotOne V3 PositionManager and SwapRouter must use the same non-zero WETH9/WDOTO wrapper address.");
+  }
+  const wrapperCode = await provider.getCode(managerWrappedNative);
+  if (!wrapperCode || wrapperCode === "0x") {
+    throw new Error("The official DotOne V3 wrapped-native token returned by WETH9() has no runtime code.");
+  }
+  if ([...Object.values(contracts), ...Object.values(state.roles || {})].some((address) =>
+    address.toLowerCase() === managerWrappedNative.toLowerCase()
+  )) {
+    throw new Error("The V3 wrapped-native token address must not be reused as a role wallet or periphery contract.");
+  }
+
   const feeTiers = [500, 3000, 10000];
   const feeInfo = [];
   for (const fee of feeTiers) {
@@ -166,7 +184,7 @@ async function validateMarketContracts(contracts) {
     if (spacing <= 0n) throw new Error("Configured DotOne V3 factory does not enable expected fee tier " + fee + ".");
     feeInfo.push({ fee, tickSpacing: Number(spacing) });
   }
-  return { feeInfo, managerFactory, routerFactory };
+  return { feeInfo, managerFactory, routerFactory, wrappedNativeToken: managerWrappedNative };
 }
 
 async function ensureWallet() {
@@ -285,7 +303,10 @@ async function preflight() {
   for (const name of names) await loadArtifact(name);
 
   const v3Validation = await validateMarketContracts(state.marketContracts);
-  log("DotOne V3 verified on connected chain: factory links match; fee tiers " +
+  state.marketContracts.wrappedNativeToken = v3Validation.wrappedNativeToken;
+  persist();
+  log("DotOne V3 verified on connected chain: factory links match; official WETH9()/WDOTO wrapper " +
+    v3Validation.wrappedNativeToken + " is live; fee tiers " +
     v3Validation.feeInfo.map((item) => item.fee + "/" + item.tickSpacing).join(", ") + ".");
 
   const thresholdSigners = [
@@ -631,6 +652,7 @@ async function verifySystem() {
   eq(await marketRegistry.v3Factory(), state.marketContracts.factory, "MarketRegistry V3 factory");
   eq(await marketRegistry.positionManager(), state.marketContracts.positionManager, "MarketRegistry position manager");
   eq(await marketRegistry.swapRouter(), state.marketContracts.swapRouter, "MarketRegistry swap router");
+  eq(await marketRegistry.wrappedNativeToken(), state.marketContracts.wrappedNativeToken, "MarketRegistry official V3 wrapped-native token");
   eq(await liquidityVault.governanceTimelock(), a.TomanTimelock, "LiquidityVault Timelock");
   eq(await liquidityVault.marketRegistry(), a.TomanMarketRegistry, "LiquidityVault market registry");
   eq(await liquidityVault.positionManager(), state.marketContracts.positionManager, "LiquidityVault position manager");
