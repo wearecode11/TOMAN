@@ -42,11 +42,9 @@ library TomanPricing {
         if (haircutBps > BPS) revert InvalidHaircut(haircutBps);
         if (assetDecimals > 36) revert UnsupportedAssetDecimals(assetDecimals);
 
-        uint256 quantityWad = assetDecimals <= 18
-            ? quantity * (10 ** (18 - assetDecimals))
-            : quantity / (10 ** (assetDecimals - 18));
-
-        uint256 grossValueWad = Math.mulDiv(quantityWad, irrPerAssetWad, WAD);
+        // Full-precision conversion directly from native base units to 18-decimal IRR.
+        // This avoids overflowing an intermediate quantityWad for low-decimal assets.
+        uint256 grossValueWad = Math.mulDiv(quantity, irrPerAssetWad, 10 ** assetDecimals);
         eligibleIrrWad = Math.mulDiv(grossValueWad, BPS - haircutBps, BPS);
     }
 }
