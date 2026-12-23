@@ -184,7 +184,7 @@ contract RedemptionController is AccessControl, EIP712, ReentrancyGuard {
         for (uint256 i; i < initialSettlementSigners.length; ++i) {
             address signer = initialSettlementSigners[i];
             if (signer == address(0)) revert ZeroAddress();
-            if (signer == admin) revert InvalidSettlementSigner(signer);
+            if (signer == admin || signer.code.length != 0) revert InvalidSettlementSigner(signer);
             if (settlementSigners[signer]) revert SettlementSignerAlreadyConfigured(signer, true);
             settlementSigners[signer] = true;
             ++settlementSignerCount;
@@ -197,6 +197,7 @@ contract RedemptionController is AccessControl, EIP712, ReentrancyGuard {
     /// @notice Configure the signer set. On mainnet this admin must be the dual-chamber Timelock.
     function setSettlementSigner(address signer, bool enabled) external onlyRole(DEFAULT_ADMIN_ROLE) {
         if (signer == address(0)) revert ZeroAddress();
+        if (signer.code.length != 0) revert InvalidSettlementSigner(signer);
         if (settlementSigners[signer] == enabled) {
             revert SettlementSignerAlreadyConfigured(signer, enabled);
         }
