@@ -54,6 +54,7 @@ contract MultiAssetReserveRegistryTest is Test {
         daiToken = new MockReserveToken(18);
         alternateUsdtToken = new MockReserveToken(6);
         reserves = new ReserveRegistry(address(this), address(token), address(this));
+        reserves.grantRole(reserves.REDEMPTION_CONTROLLER_ROLE(), address(this));
         reserves.setPriceOracle(address(oracle));
         reserves.setAggregateReserveCap(100_000_000 ether);
         oracle.setPrice(IRR_PER_USDT_ID, 1_000_000 ether, uint64(block.timestamp));
@@ -307,6 +308,131 @@ contract MultiAssetReserveRegistryTest is Test {
             )
         );
         reserves.configureAsset(USDT_ID, missingMetadata);
+    }
+
+    function testRedemptionQuoteConvertsTomanToUSDTBaseUnitsAndLocksLiquidity() public {
+        _configureUsdt(10_000, 0, type(uint256).max);
+        reserves.recordAssetIncrease(keccak256("usdt-for-redemption"), USDT_ID, 1e6, keccak256("usdt-evidence"));
+
+        (uint256 payoutAmount, uint256 price, uint64 observedAt) =
+            reserves.quoteRedemptionPayout(USDT_ID, 1 ether);
+        assertEq(payoutAmount, 10);
+        assertEq(price, 1_000_000 ether);
+        assertEq(observedAt, uint64(block.timestamp));
+
+        bytes32 redemptionId = keccak256("usdt-redemption");
+        reserves.reserveRedemptionBacking(redemptionId, USDT_ID, payoutAmount);
+        assertEq(reserves.reservedRedemptionQuantity(USDT_ID), 10);
+        assertEq(reserves.availableAssetQuantity(USDT_ID), 1e6 - 10);
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                ReserveRegistry.InsufficientRedemptionLiquidity.selector,
+                USDT_ID,
+                1e6 - 9,
+                1e6 - 10
+            )
+        );
+        reserves.quoteRedemptionPayout(USDT_ID, (1e6 - 9) * 1e17);
+    }
+
+    function testRedemptionQuoteUsesDAIIndependentPriceAndRoundsDown() public {
+        reserves.configureAsset(
+            DAI_ID,
+            _config(
+                ReserveRegistry.AssetKind.ERC20,
+                address(daiToken),
+                18,
+                0,
+                10_000,
+                300,
+                1_000_000 ether,
+                type(uint256).max,
+                IRR_PER_DAI_ID
+            )
+        );
+        oracle.setPrice(IRR_PER_DAI_ID, 1_020_000 ether, uint64(block.timestamp));
+        reserves.recordAssetIncrease(keccak256("dai-for-redemption"), DAI_ID, 1 ether, keccak256("dai-evidence"));
+
+        (uint256 payoutAmount, uint256 price,) =
+            reserves.quoteRedemptionPayout(DAI_ID, 1 ether);
+        assertEq(price, 1_020_000 ether);
+        assertEq(payoutAmount, 9_803_921_568_627);
+    }
+
+    function testRedemptionQuoteComposesDOTOAndUSDTPrices() public {
+        reserves.configureAsset(
+            DOTO_ID,
+            _config(
+                ReserveRegistry.AssetKind.Native,
+                address(0),
+                18,
+                5_000,
+                10_000,
+                300,
+                100_000 ether,
+                type(uint256).max,
+                USDT_PER_DOTO_ID
+            )
+        );
+        reserves.recordAssetIncrease(keccak256("doto-for-redemption"), DOTO_ID, 1 ether, keccak256("doto-evidence"));
+
+        (uint256 payoutAmount, uint256 price, uint64 observedAt) =
+            reserves.quoteRedemptionPayout(DOTO_ID, 1 ether);
+        assertEq(price, 20_000 ether);
+        assertEq(payoutAmount, 0.0005 ether);
+        assertEq(observedAt, uint64(block.timestamp));
+    }
+
+    function testRedemptionReservationMustMatchExactAssetAndAmountOnConsumption() public {
+        _configureIrr(10_000, type(uint256).max);
+        reserves.recordAssetIncrease(keccak256("irr-redemption-backing"), IRR_ID, 1_000, keccak256("evidence"));
+        bytes32 redemptionId = keccak256("reserve-lock");
+        reserves.reserveRedemptionBacking(redemptionId, IRR_ID, 100);
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                ReserveRegistry.RedemptionReservationMismatch.selector,
+                redemptionId
+            )
+        );
+        reserves.consumeRedemptionBacking(
+            redemptionId,
+            IRR_ID,
+            99,
+            keccak256("wrong-amount")
+        );
+
+        reserves.consumeRedemptionBacking(
+            redemptionId,
+            IRR_ID,
+            100,
+            keccak256("payout-reference")
+        );
+        assertEq(reserves.assetBalances(IRR_ID).quantity, 900);
+        assertEq(reserves.reservedRedemptionQuantity(IRR_ID), 0);
+        assertEq(reserves.availableAssetQuantity(IRR_ID), 900);
+    }
+
+    function testReserveAttestorCannotReduceLockedRedemptionQuantity() public {
+        _configureIrr(10_000, type(uint256).max);
+        reserves.recordAssetIncrease(keccak256("irr-redemption-reserve"), IRR_ID, 1_000, keccak256("evidence"));
+        reserves.reserveRedemptionBacking(keccak256("reserve-lock-down"), IRR_ID, 200);
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                ReserveRegistry.InsufficientAssetQuantity.selector,
+                IRR_ID,
+                801,
+                800
+            )
+        );
+        reserves.recordAssetDecrease(
+            keccak256("reserve-decrease-over-lock"),
+            IRR_ID,
+            801,
+            keccak256("decrease-evidence")
+        );
     }
 
     function testAssetIdentityCannotBeChangedWhileQuantityIsRecorded() public {
