@@ -56,7 +56,7 @@ function setBusy(value) {
   busy = value;
   for (const id of ["connectBtn", "networkBtn", "preflightBtn", "deployBtn", "configureBtn", "verifyBtn"]) {
     $(id).disabled = value || (id === "deployBtn" && !provider) ||
-      ((id === "configureBtn" || id === "verifyBtn") && !state.addresses);
+      ((id === "configureBtn" || id === "verifyBtn") && (!state.addresses || Object.keys(state.addresses).length === 0));
   }
   $("exportBtn").disabled = value || !state.addresses || Object.keys(state.addresses).length === 0;
 }
