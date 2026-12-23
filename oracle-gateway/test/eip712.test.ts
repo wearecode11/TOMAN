@@ -32,8 +32,7 @@ test("scope hash matches Solidity abi.encode(string[]) semantics", async () => {
 test("builds EIP-712 digest with verifier's exact domain and struct widths", async () => {
   const encoder = new ViemAttestationEncoder(31337, verifier, { async next() { return 7n; } });
   const digest = await encoder.digest(payload);
-  console.log("GATEWAY_EIP712_FIXTURE", digest);
-  assert.match(digest, /^0x[0-9a-f]{64}$/);
+  assert.equal(digest, "0xef560c5c7b3007fadd3104daeb2992c1eaaf0cb8abf2094b3389a8162d81e5b8");
   assert.equal(await encoder.digest(payload), digest);
 });
 
