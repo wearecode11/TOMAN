@@ -408,6 +408,33 @@ contract GovernanceTest is Test {
         assertEq(holderAssemblyContract.getPastVotes(carol, afterRevocationSnapshot), 0);
     }
 
+    function testRevokedDelegateCannotCastAndMembersCanRedelegate() public {
+        vm.prank(alice);
+        holderAssemblyContract.delegate(bob);
+
+        bytes32 proposalBeforeRevocation = _createProposal();
+        identities.revokeIdentity(bob, keccak256("delegate-revocation-reason"));
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                DualChamberGovernor.NotVerifiedRepresentative.selector,
+                bob
+            )
+        );
+        vm.prank(bob);
+        governor.castHolderVote(proposalBeforeRevocation, 1);
+
+        // A still-verified member can move their one existing vote away from a revoked delegate.
+        vm.prank(alice);
+        holderAssemblyContract.delegate(carol);
+        assertEq(holderAssemblyContract.getVotes(bob), 0);
+        assertEq(holderAssemblyContract.getVotes(carol), 2);
+
+        bytes32 proposalAfterRedelegation = _createProposal();
+        vm.prank(carol);
+        governor.castHolderVote(proposalAfterRedelegation, 1);
+    }
+
     function testCannotLowerTimelockBelow72Hours() public {
         vm.expectRevert(
             abi.encodeWithSelector(
