@@ -38,7 +38,7 @@ contract TomanCoreTest is Test {
         reserves.grantRole(reserves.REDEMPTION_CONTROLLER_ROLE(), address(redemption));
         reserves.setAggregateReserveCap(1_000_000_000 ether);
         reserves.configureAsset(
-            reserves.IRR(),
+            IRR_ID,
             ReserveRegistry.AssetConfig({
                 kind: ReserveRegistry.AssetKind.Offchain,
                 assetAddress: address(0),
@@ -58,7 +58,7 @@ contract TomanCoreTest is Test {
         uint256 rialQuantity = (amount / 1 ether) * 10;
         reserves.recordAssetIncrease(
             reportId,
-            reserves.IRR(),
+            IRR_ID,
             rialQuantity,
             keccak256(abi.encode("evidence", reportId))
         );
@@ -113,7 +113,7 @@ contract TomanCoreTest is Test {
         );
         reserves.recordAssetDecrease(
             keccak256("reduce-too-far"),
-            reserves.IRR(),
+            IRR_ID,
             10,
             keccak256("reduction-evidence")
         );
