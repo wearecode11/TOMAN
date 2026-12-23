@@ -658,7 +658,18 @@ async function verifySystem() {
   eq(await liquidityVault.positionManager(), state.marketContracts.positionManager, "LiquidityVault position manager");
   for (const fee of [500, 3000, 10000]) {
     const spacing = await marketRegistry.tickSpacing(fee);
-    if (spacing <= 0n) throw new Error("Market registry fee tier is not active: " + fee);
+    if (spacing <= 0n) throw new Error("Market registry did not cache the Factory tick spacing for fee tier " + fee);
+    if (await marketRegistry.feeTierEnabled(fee)) {
+      throw new Error("A TOMAN fee tier is unexpectedly enabled immediately after deployment: " + fee);
+    }
+  }
+  for (const quoteKind of [0, 1, 2]) {
+    const [quoteToken, , , enabled] = await marketRegistry.quoteAsset(quoteKind);
+    const [, , priceConfigured] = await marketRegistry.marketPriceConfig(quoteKind);
+    eq(quoteToken, ZERO, "Quote asset must remain unconfigured at initial deployment (kind " + quoteKind + ")");
+    if (enabled || priceConfigured) {
+      throw new Error("A TOMAN quote asset or market price was unexpectedly enabled at initial deployment (kind " + quoteKind + ").");
+    }
   }
 
   const admin = await token.DEFAULT_ADMIN_ROLE();
