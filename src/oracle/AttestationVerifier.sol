@@ -49,6 +49,8 @@ contract AttestationVerifier is AccessControl {
     OracleRegistry public immutable oracleRegistry;
     ConsentRegistry public immutable consentRegistry;
     mapping(bytes32 attestationId => StoredAttestation) private _attestations;
+    // Snapshot the actual signers at acceptance; later registry changes must not rewrite provenance.
+    mapping(bytes32 attestationId => mapping(address signer => bool)) public isAttestationSigner;
     mapping(bytes32 => mapping(uint64 => bool)) public usedNonce;
     mapping(bytes32 claimType => bool required) public consentRequiredForClaim;
     mapping(bytes32 attestationId => bool) public consumedAttestationId;
@@ -187,6 +189,9 @@ contract AttestationVerifier is AccessControl {
             schemaVersion: a.schemaVersion,
             revoked: false
         });
+        for (uint256 i; i < signers.length; ++i) {
+            isAttestationSigner[a.attestationId][signers[i]] = true;
+        }
 
         emit AttestationAccepted(
             a.attestationId,
@@ -205,9 +210,8 @@ contract AttestationVerifier is AccessControl {
     function revoke(bytes32 attestationId) external {
         StoredAttestation storage a = _attestations[attestationId];
         if (a.subjectCommitment == bytes32(0)) revert AttestationNotFound(attestationId);
-        if (!hasRole(ATTESTATION_ADMIN_ROLE, msg.sender)) {
-            // A signer may revoke only if still authorized for this claim type.
-            if (!oracleRegistry.isAuthorized(msg.sender, a.claimType)) revert UnauthorizedRevocation();
+        if (!hasRole(ATTESTATION_ADMIN_ROLE, msg.sender) && !isAttestationSigner[attestationId][msg.sender]) {
+            revert UnauthorizedRevocation();
         }
         if (!a.revoked) {
             a.revoked = true;
