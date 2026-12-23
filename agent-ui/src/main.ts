@@ -7,6 +7,15 @@ type AgentCitation = {
   publicationDate: string;
   status: string;
 };
+type AgentArtifactMetadata = {
+  id: string;
+  artifactType: string;
+  title: string;
+  mimeType: string;
+  status: "draft_only" | "reviewed" | "final";
+  sha256: string;
+  createdAt: string;
+};
 type AgentApproval = {
   id: string;
   toolName: string;
@@ -23,6 +32,7 @@ type AgentChatResponse = {
   pendingApprovals: AgentApproval[];
   requiresHumanReview: boolean;
   citations: AgentCitation[];
+  artifacts: AgentArtifactMetadata[];
 };
 
 const apiBaseUrl = (window.TOMAN_AGENT_CONFIG?.apiBaseUrl ?? "").replace(/\/$/, "");
@@ -183,6 +193,44 @@ function appendMessage(role: "user" | "assistant", message: string, citations: A
   window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
 }
 
+function appendArtifacts(artifacts: AgentArtifactMetadata[]): void {
+  if (!artifacts.length) return;
+  artifacts.forEach((artifact) => {
+    const card = element("div", "artifact-card");
+    const info = element("div", "artifact-info");
+    info.append(element("strong", "", artifact.title));
+    info.append(element("span", "artifact-meta", `${artifact.artifactType} · پیش‌نویس · ${new Date(artifact.createdAt).toLocaleString("fa-IR")}`));
+    const download = element("button", "artifact-download", "دریافت سند");
+    download.type = "button";
+    download.addEventListener("click", async () => {
+      download.disabled = true;
+      download.textContent = "در حال دریافت…";
+      try {
+        const saved = await request<{ id: string; title: string; mimeType: string; content: string; status: string }>(
+          `/v1/artifacts/${encodeURIComponent(artifact.id)}`
+        );
+        const blob = new Blob([saved.content], { type: saved.mimeType || "text/markdown;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const link = element("a");
+        link.href = url;
+        link.download = `${saved.title.replace(/[^\p{L}\p{N}\s._-]/gu, "").trim() || "toman-document"}.md`;
+        document.body.append(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 15_000);
+        download.textContent = "دریافت شد";
+      } catch (error) {
+        download.textContent = "تلاش دوباره";
+        card.append(element("div", "approval-error", error instanceof Error ? error.message : "دریافت سند ناموفق بود."));
+      } finally {
+        download.disabled = false;
+      }
+    });
+    card.append(info, download);
+    transcript.append(card);
+  });
+}
+
 function appendApprovals(approvals: AgentApproval[]): void {
   if (!approvals.length) return;
   approvals.forEach((approval) => {
@@ -254,6 +302,7 @@ async function sendMessage(): Promise<void> {
     loading.remove();
     appendMessage("assistant", result.message, result.citations, result.specialistAgents);
     appendApprovals(result.pendingApprovals);
+    appendArtifacts(result.artifacts ?? []);
   } catch (error) {
     loading.remove();
     const message = error instanceof Error ? error.message : "خطای نامشخص";
