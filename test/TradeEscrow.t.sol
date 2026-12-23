@@ -258,6 +258,7 @@ contract TradeEscrowTest is Test {
         vm.prank(seller);
         escrow.requestMilestoneRelease(1, evidenceHash, futureDeliveredAt, futureValidUntil, futureSignature);
 
+        vm.warp(40 days);
         uint64 staleDeliveredAt = uint64(block.timestamp - 31 days);
         uint64 staleValidUntil = staleDeliveredAt + 1 days;
         bytes memory staleSignature = _signature(
