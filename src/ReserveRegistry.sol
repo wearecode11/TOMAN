@@ -401,9 +401,15 @@ contract ReserveRegistry is AccessControl {
 
     function _assertSolvent() internal view {
         // Always evaluate configured reserves, even before the first mint. This enforces
-        // oracle freshness, concentration and caps when quantities are recorded or policies change.
-        uint256 backing = verifiedBacking();
+        // oracle freshness and concentration before issuance. During bootstrap, the global
+        // cap may not yet be configured; issuance views remain disabled until it is set.
+        uint256 backingIrrWad = aggregateReserveCapIrrWad == 0
+            ? aggregateEligibleBackingIrrWad()
+            : eligibleBackingIrrWad();
+        uint256 backingToman = backingIrrWad / IRR_PER_TOMAN;
         uint256 supply = token.totalSupply();
-        if (backing < supply) revert InsufficientBackingAfterReduction(backing, supply);
+        if (backingToman < supply) {
+            revert InsufficientBackingAfterReduction(backingToman, supply);
+        }
     }
 }
