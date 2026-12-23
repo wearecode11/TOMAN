@@ -10,6 +10,7 @@ import { specialistAgents } from "./agents.ts";
 import { mountA2A } from "./a2a-server.ts";
 import { mountMcp } from "./mcp-server.ts";
 import { createRemoteMcpService } from "./mcp-client.ts";
+import { createRemoteA2AService } from "./a2a-client.ts";
 import type { Principal, ConversationRecord, PendingApproval } from "./types.ts";
 
 type AuthenticatedRequest = Request & { principal?: Principal };
@@ -53,6 +54,7 @@ export async function createAgentPlatform(env: NodeJS.ProcessEnv = process.env):
   const authenticator = new TokenAuthenticator(authConfig);
   const legal = new LegalKnowledgeService(store);
   const remoteMcp = createRemoteMcpService(env, store);
+  const remoteA2A = createRemoteA2AService(env, store);
   const tools = new ToolRegistry(store, legal, remoteMcp);
   const provider = createModelProvider(env);
   const orchestrator = new AgentOrchestrator(store, provider, tools);
@@ -104,7 +106,9 @@ export async function createAgentPlatform(env: NodeJS.ProcessEnv = process.env):
       storage: env.AGENT_DATABASE_URL ? "postgresql-aes-256-gcm" : "development-memory-only",
       a2aEnabled: Boolean(env.AGENT_PUBLIC_BASE_URL),
       inboundMcpEnabled: Boolean(env.AGENT_MCP_RESOURCE_URL && env.AGENT_OAUTH_METADATA_JSON),
-      outboundMcpConfigured: Boolean(env.AGENT_REMOTE_MCP_REGISTRY_JSON)
+      inboundMcpEnabled: Boolean(env.AGENT_MCP_RESOURCE_URL && env.AGENT_OAUTH_METADATA_JSON),
+      outboundMcpConfigured: Boolean(env.AGENT_REMOTE_MCP_REGISTRY_JSON),
+      outboundA2AConfigured: Boolean(env.AGENT_REMOTE_A2A_REGISTRY_JSON)
     });
   });
 
@@ -244,6 +248,27 @@ export async function createAgentPlatform(env: NodeJS.ProcessEnv = process.env):
       body.arguments
     );
     res.json({ result, trust: "untrusted_external_mcp_content" });
+  }));
+
+  app.get("/v1/integrations/a2a", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["a2a:read"]);
+    res.json({ agents: remoteA2A.list(req.principal!) });
+  }));
+
+  app.post("/v1/integrations/a2a/:id/tasks", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["a2a:delegate"]);
+    const body = z.object({
+      task: z.string().min(2).max(12_000),
+      confirmExternalDataSharing: z.literal(true),
+      skillId: z.string().min(1).max(128).optional()
+    }).parse(req.body);
+    const result = await remoteA2A.delegate(req.principal!, {
+      integrationId: routeParam(req, "id"),
+      task: body.task,
+      confirmExternalDataSharing: body.confirmExternalDataSharing,
+      ...(body.skillId ? { skillId: body.skillId } : {})
+    });
+    res.json(result);
   }));
 
   const publicBaseUrl = env.AGENT_PUBLIC_BASE_URL ?? "";
