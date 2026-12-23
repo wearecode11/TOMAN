@@ -409,7 +409,8 @@ contract MultiAssetReserveRegistryTest is Test {
             100,
             keccak256("payout-reference")
         );
-        assertEq(reserves.assetBalances(IRR_ID).quantity, 900);
+        (uint256 remainingQuantity,,) = reserves.assetBalances(IRR_ID);
+        assertEq(remainingQuantity, 900);
         assertEq(reserves.reservedRedemptionQuantity(IRR_ID), 0);
         assertEq(reserves.availableAssetQuantity(IRR_ID), 900);
     }
