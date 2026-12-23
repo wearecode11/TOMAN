@@ -16,11 +16,20 @@ A Foundry/Solidity codebase for a proposed reserve-backed TOMAN token on an EVM-
 
 ### Public Smart Commerce escrow
 
-- **TradeFactory** — verifies the seller's EIP-712/ERC-1271 acceptance of buyer-specific trade terms, then creates a unique minimal-proxy escrow clone. Factory administration is held by the dual-chamber Timelock; the factory cannot withdraw trade funds or upgrade existing escrows.
-- **TradeEscrow** — each trade has its own immutable-code escrow, TOMAN-only exact funding before the seller-signed funding deadline, separate refund-after time, fixed 1–32 milestone schedule, 24-hour release/refund/arbitration delays, dispute freeze, arbitrator or mutual-signature split resolution, and beneficiary-only pull claims. Trade balances are separate from reserve backing and spot-market liquidity. Delivery evidence is only committed by hash; no physical-delivery oracle, arbitration service or commerce frontend is connected.
-- Implementation and trust boundaries: [docs/SMART_COMMERCE.md](docs/SMART_COMMERCE.md).
+- **TradeFactory** — verifies the seller's EIP-712/ERC-1271 acceptance of buyer-specific trade terms, including a distinct delivery-attestor address, then creates a unique minimal-proxy escrow clone. Factory administration is held by the dual-chamber Timelock; the factory cannot withdraw trade funds or upgrade existing escrows.
+- **TradeEscrow** — each trade has its own immutable-code escrow and TOMAN-only balance. Each milestone release requires an EIP-712 delivery attestation from the separate attestor named in the signed agreement; refund, dispute, arbitration delay and beneficiary-only pull claims remain isolated per trade. Trade balances are separate from reserve backing and spot-market liquidity.
+- **Evidence and arbitration API** — participant-signed evidence upload/read, AES-256-GCM local storage, attestor verification, and a signed dispute docket/decision workflow. The API never holds wallet keys or submits a decision transaction for the arbitrator.
+- **Commerce UI and SDK** — a MetaMask buyer/seller/delivery-attestor/arbitrator workspace and a repository-local viem TypeScript SDK.
+- Delivery signatures prove control of the configured attestor key, not physical delivery. No carrier/inspector provider or independent arbitration firm is connected. Local evidence storage and nonce reservations are development/single-host adapters; KMS/HSM/object storage/shared database and authenticated production ingress remain required.
+- Implementation and trust boundaries: [docs/SMART_COMMERCE.md](docs/SMART_COMMERCE.md), [docs/COMMERCE_OPERATIONS.md](docs/COMMERCE_OPERATIONS.md), [docs/SECURITY_REVIEW_PACKAGE.md](docs/SECURITY_REVIEW_PACKAGE.md), [docs/LEGAL_REVIEW_CHECKLIST.md](docs/LEGAL_REVIEW_CHECKLIST.md).
 
-### Dual-chamber governance
+### Smart Commerce local development
+
+The Commerce API, MetaMask workspace and viem SDK are Stage 7 development components, not the general-purpose developer API and integration platform planned for Stage 8. See [Commerce API setup](commerce-api/README.md), [Commerce SDK setup](commerce-sdk/README.md) and [the operations runbook](docs/COMMERCE_OPERATIONS.md).
+
+No real delivery provider, independent arbitration institution, legal opinion or independent security audit is connected. No Smart Commerce escrow has been deployed/funded on mainnet. Do not use real funds until independent review and external provider/operations gates are closed.
+
+## Dual-chamber governance
 
 - **IdentityRegistry** — binds one active identity commitment to one wallet. Attestors must perform off-chain uniqueness checks; raw personal data must never be published on-chain.
 - **HolderAssembly** — gives each verified identity one checkpointed human vote. Members can delegate only to another currently verified member, directly or by EIP-712 signature. Direct delegation, revocation, and wallet recovery invalidate stale signed delegations. Delegation changes are checkpointed, so a proposal uses the delegation state at its snapshot.
