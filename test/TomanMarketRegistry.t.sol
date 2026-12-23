@@ -88,9 +88,9 @@ contract MockMarketRouter {
     address public immutable factory;
     address public immutable WETH9;
 
-    constructor(address factory_) {
+    constructor(address factory_, address wrapper_) {
         factory = factory_;
-        WETH9 = address(0);
+        WETH9 = wrapper_;
     }
 }
 
@@ -112,9 +112,9 @@ contract MockMarketPositionManager {
     mapping(uint256 => uint256) private _tokensOwed0;
     mapping(uint256 => uint256) private _tokensOwed1;
 
-    constructor(address factory_, address pool_) {
+    constructor(address factory_, address pool_, address wrapper_) {
         factory = factory_;
-        WETH9 = address(0);
+        WETH9 = wrapper_;
         pool = pool_;
     }
 
@@ -267,6 +267,7 @@ contract TomanMarketRegistryTest is Test {
 
     MockMarketERC20 internal toman;
     MockMarketERC20 internal usdt;
+    MockMarketERC20 internal wrappedDoto;
     MockMarketFactory internal factory;
     MockMarketRouter internal router;
     MockMarketPositionManager internal manager;
@@ -279,14 +280,15 @@ contract TomanMarketRegistryTest is Test {
 
         toman = new MockMarketERC20("Iranian Toman", "TOMAN", 18);
         usdt = new MockMarketERC20("USD Tether", "USDT", 6);
+        wrappedDoto = new MockMarketERC20("Wrapped DOTO", "WDOTO", 18);
         factory = new MockMarketFactory();
         factory.setFee(500, 10);
         factory.setFee(3_000, 60);
         factory.setFee(10_000, 200);
         pool = new MockMarketPool();
 
-        manager = new MockMarketPositionManager(address(factory), address(pool));
-        router = new MockMarketRouter(address(factory));
+        manager = new MockMarketPositionManager(address(factory), address(pool), address(wrappedDoto));
+        router = new MockMarketRouter(address(factory), address(wrappedDoto));
 
         factory.setPool(address(toman), address(usdt), 500, address(pool));
 
@@ -368,6 +370,83 @@ contract TomanMarketRegistryTest is Test {
         registry.setQuoteAssetEnabled(TomanMarketRegistry.QuoteAssetKind.USDT, true);
     }
 
+    function testRegistryPinsMatchingV3WrappedNativeToken() public view {
+        assertEq(registry.wrappedNativeToken(), address(wrappedDoto));
+    }
+
+    function testPositionManagerAndRouterMustAgreeOnWrappedNativeToken() public {
+        MockMarketERC20 otherWrapper = new MockMarketERC20("Other Wrapped DOTO", "OWDOTO", 18);
+        MockMarketRouter mismatchedRouter =
+            new MockMarketRouter(address(factory), address(otherWrapper));
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                TomanMarketRegistry.ExternalWrappedNativeMismatch.selector,
+                address(wrappedDoto),
+                address(otherWrapper)
+            )
+        );
+        new TomanMarketRegistry(
+            address(this),
+            address(toman),
+            address(factory),
+            address(manager),
+            address(mismatchedRouter)
+        );
+    }
+
+    function testWDOTOQuoteAssetMustUseTheOfficialV3PeripheryWrapper() public {
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                TomanMarketRegistry.InvalidQuoteAsset.selector,
+                address(usdt)
+            )
+        );
+        registry.configureQuoteAsset(
+            TomanMarketRegistry.QuoteAssetKind.WDOTO,
+            address(usdt),
+            address(usdt).codehash
+        );
+
+        registry.configureQuoteAsset(
+            TomanMarketRegistry.QuoteAssetKind.WDOTO,
+            address(wrappedDoto),
+            address(wrappedDoto).codehash
+        );
+        (address configured, bytes32 codeHash, uint8 decimals, bool enabled) =
+            registry.quoteAsset(TomanMarketRegistry.QuoteAssetKind.WDOTO);
+        assertEq(configured, address(wrappedDoto));
+        assertEq(codeHash, address(wrappedDoto).codehash);
+        assertEq(decimals, 18);
+        assertFalse(enabled);
+    }
+
+    function testV3WrappedNativeTokenCannotBeConfiguredAsUSDTOrDAI() public {
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                TomanMarketRegistry.InvalidQuoteAsset.selector,
+                address(wrappedDoto)
+            )
+        );
+        registry.configureQuoteAsset(
+            TomanMarketRegistry.QuoteAssetKind.USDT,
+            address(wrappedDoto),
+            address(wrappedDoto).codehash
+        );
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                TomanMarketRegistry.InvalidQuoteAsset.selector,
+                address(wrappedDoto)
+            )
+        );
+        registry.configureQuoteAsset(
+            TomanMarketRegistry.QuoteAssetKind.DAI,
+            address(wrappedDoto),
+            address(wrappedDoto).codehash
+        );
+    }
+
     function testQuoteAssetCodeHashAndDecimalsAreRecorded() public view {
         (address configured, bytes32 codeHash, uint8 decimals, bool enabled) =
             registry.quoteAsset(TomanMarketRegistry.QuoteAssetKind.USDT);
@@ -392,7 +471,7 @@ contract TomanMarketRegistryTest is Test {
     function testPositionManagerMustReferenceSameFactory() public {
         MockMarketFactory otherFactory = new MockMarketFactory();
         MockMarketPositionManager mismatchedManager =
-            new MockMarketPositionManager(address(otherFactory), address(pool));
+            new MockMarketPositionManager(address(otherFactory), address(pool), address(wrappedDoto));
 
         vm.expectRevert(
             abi.encodeWithSelector(
