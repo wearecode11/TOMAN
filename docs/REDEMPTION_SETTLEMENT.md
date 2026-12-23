@@ -117,7 +117,7 @@ An external bank or payment gateway transfer cannot be made atomic with an EVM t
 - if no payment occurred by expiry, obtain threshold-signed rejection before releasing a Processing/Disputed request;
 - escalate a payout with missing on-chain completion to human review.
 
-If an external payout is sent before expiry but the on-chain completion is delayed, the signer quorum must attest the actual pre-expiry `payoutCompletedAt` timestamp. The EVM still cannot independently verify that timestamp; it trusts the configured quorum. If the quorum is unavailable, the request remains locked rather than being automatically refunded, avoiding a possible double payout. This is a material liveness and trust boundary; Stage 5 emergency governance/recovery procedures and the payment-service runbook must cover signer unavailability. Do not describe the off-chain payout as atomic or trustless.
+If an external payout is sent before expiry but the on-chain completion is delayed, the signer quorum must attest the actual pre-expiry `payoutCompletedAt` timestamp. The EVM still cannot independently verify that timestamp; it trusts the configured quorum. If the quorum is unavailable, the request remains locked rather than being automatically refunded, avoiding a possible double payout. This is a material liveness and trust boundary. The separate Stage 5 Emergency Council cannot complete, reject, unlock or refund a redemption request, so it is not a recovery quorum for this workflow; the payment-service runbook must define how the settlement signer set is restored and how unpaid requests are safely rejected. Do not describe the off-chain payout as atomic or trustless.
 
 ## 6. Settlement signer administration
 
@@ -159,7 +159,7 @@ The current signer verifier uses ECDSA recovery, so every configured signer must
 
 - Independent security audit of the controller, EIP-712 domain/signing integration, nonce/state machine, reserve lock and atomic consumption.
 - Integration of authorized bank/payment-provider rails and reconciliation service.
-- Production signer key management using HSM/KMS or independently governed hardware/multisig signers.
+- Production EOA signer key management using hardware-backed wallets or an HSM/KMS signing service. Current ECDSA recovery does not support Safe/ERC-1271 contract-wallet signers.
 - Documented beneficiary verification, legal eligibility, AML/sanctions requirements, fees, payout cutoffs, refunds, complaints and dispute procedures.
 - Independent reserve custody, reconciliation, and threshold reserve attestation. The current ReserveRegistry quantity report path still accepts one authorized reserve attestor per update.
 - Live price feed polling, signer infrastructure and pair configuration for every enabled payout asset.
