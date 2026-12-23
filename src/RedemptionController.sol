@@ -52,6 +52,7 @@ contract RedemptionController is AccessControl, EIP712, ReentrancyGuard {
         None,
         Pending,
         Processing,
+        Disputed,
         Completed,
         Rejected,
         Cancelled,
@@ -84,6 +85,7 @@ contract RedemptionController is AccessControl, EIP712, ReentrancyGuard {
     uint8 public settlementThreshold;
 
     error ZeroAddress();
+    error NotRequester();
     error ZeroAmount();
     error InvalidRequest();
     error InvalidAsset();
@@ -146,6 +148,11 @@ contract RedemptionController is AccessControl, EIP712, ReentrancyGuard {
         uint64 nonce,
         address submitter
     );
+    event RedemptionDisputed(
+        uint256 indexed requestId,
+        address indexed requester,
+        bytes32 reasonHash
+    );
     event RedemptionCancelled(uint256 indexed requestId, address indexed requester, uint256 tomanAmount);
     event RedemptionExpired(uint256 indexed requestId, address indexed requester, uint256 tomanAmount);
 
@@ -173,6 +180,7 @@ contract RedemptionController is AccessControl, EIP712, ReentrancyGuard {
         for (uint256 i; i < initialSettlementSigners.length; ++i) {
             address signer = initialSettlementSigners[i];
             if (signer == address(0)) revert ZeroAddress();
+            if (signer == admin) revert InvalidSettlementSigner(signer);
             if (settlementSigners[signer]) revert SettlementSignerAlreadyConfigured(signer, true);
             settlementSigners[signer] = true;
             ++settlementSignerCount;
@@ -300,7 +308,9 @@ contract RedemptionController is AccessControl, EIP712, ReentrancyGuard {
         bytes[] calldata signatures
     ) external nonReentrant {
         RedemptionRequest storage request = _request(requestId);
-        if (request.status != Status.Processing) revert RequestNotProcessing(requestId);
+        if (request.status != Status.Processing && request.status != Status.Disputed) {
+            revert RequestNotProcessing(requestId);
+        }
         if (payoutReferenceHash == bytes32(0)) revert InvalidPayoutReference();
         if (usedPayoutReferenceHashes[payoutReferenceHash]) {
             revert DuplicatePayoutReference(payoutReferenceHash);
@@ -345,9 +355,11 @@ contract RedemptionController is AccessControl, EIP712, ReentrancyGuard {
         bytes[] calldata signatures
     ) external nonReentrant {
         RedemptionRequest storage request = _request(requestId);
-        if (request.status != Status.Pending && request.status != Status.Processing) {
-            revert RequestAlreadyTerminal(requestId);
-        }
+        if (
+            request.status != Status.Pending &&
+            request.status != Status.Processing &&
+            request.status != Status.Disputed
+        ) revert RequestAlreadyTerminal(requestId);
         if (reasonHash == bytes32(0)) revert InvalidReasonHash();
         _checkAttestationWindow(requestId, request, validUntil);
         _checkNonce(requestId, nonce);
@@ -363,10 +375,23 @@ contract RedemptionController is AccessControl, EIP712, ReentrancyGuard {
         emit RedemptionRejected(requestId, request.requester, reasonHash, nonce, msg.sender);
     }
 
+    /// @notice Mark a processing request as disputed without exposing personal/payment data on-chain.
+    /// @dev The settlement lock remains held; quorum payout or rejection attestations must resolve it.
+    function openDispute(uint256 requestId, bytes32 reasonHash) external nonReentrant {
+        RedemptionRequest storage request = _request(requestId);
+        if (request.requester != msg.sender) revert NotRequester();
+        if (request.status != Status.Processing) revert RequestNotProcessing(requestId);
+        if (reasonHash == bytes32(0)) revert InvalidReasonHash();
+        if (block.timestamp > request.expiresAt) revert RequestExpired(requestId);
+
+        request.status = Status.Disputed;
+        emit RedemptionDisputed(requestId, request.requester, reasonHash);
+    }
+
     /// @notice The requester can cancel only before threshold-approved processing starts.
     function cancelRedemption(uint256 requestId) external nonReentrant {
         RedemptionRequest storage request = _request(requestId);
-        if (request.requester != msg.sender) revert UnauthorizedSettlementSigner(msg.sender);
+        if (request.requester != msg.sender) revert NotRequester();
         if (request.status != Status.Pending) revert RequestNotCancellable(requestId);
 
         request.status = Status.Cancelled;
@@ -379,9 +404,11 @@ contract RedemptionController is AccessControl, EIP712, ReentrancyGuard {
     /// @dev The payment service must never pay after expiresAt; an expired request cannot be completed.
     function expireRedemption(uint256 requestId) external nonReentrant {
         RedemptionRequest storage request = _request(requestId);
-        if (request.status != Status.Pending && request.status != Status.Processing) {
-            revert RequestAlreadyTerminal(requestId);
-        }
+        if (
+            request.status != Status.Pending &&
+            request.status != Status.Processing &&
+            request.status != Status.Disputed
+        ) revert RequestAlreadyTerminal(requestId);
         if (block.timestamp <= request.expiresAt) revert RequestNotExpired(requestId);
 
         request.status = Status.Expired;
