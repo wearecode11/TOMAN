@@ -4,8 +4,9 @@ import type { AgentStore } from "./store.ts";
 
 function scopeOf(context: ServerCallContext): { tenant: string; owner: string } {
   const principal = (context.user as { principal?: { tenantId?: string } } | undefined)?.principal;
-  const tenant = context.tenant?.trim() || principal?.tenantId || "default";
-  const owner = context.user?.userName ?? "unknown";
+  const tenant = principal?.tenantId;
+  const owner = context.user?.userName;
+  if (!tenant || !owner) throw new Error("AUTHENTICATED_A2A_TENANT_AND_USER_REQUIRED");
   return { tenant, owner };
 }
 
