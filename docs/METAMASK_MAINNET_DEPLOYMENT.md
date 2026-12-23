@@ -45,7 +45,7 @@ Before deploying, prepare six separate, non-zero EVM addresses, all distinct fro
 | REDEMPTION_OPERATOR | May complete/reject redemption requests |
 | IDENTITY_ATTESTOR | May register, revoke and recover verified identities |
 
-These operational role wallets do not need DOTO simply to hold a role. They will need DOTO later when they send transactions. Do not use the deployer address for any of the six roles.
+These operational role wallets do not need DOTO simply to hold a role. They will need DOTO later when they send transactions. Do not use the deployer address for any of the six roles. Prefer independent keys, hardware wallets or separately governed multisigs; six accounts derived from the same MetaMask recovery phrase are not six independent security domains.
 
 ## Execution phases
 
