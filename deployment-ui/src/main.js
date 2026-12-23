@@ -12,7 +12,14 @@ const CHAIN_ID = 505n;
 const CHAIN_HEX = "0x1f9";
 const RPC_URL = "https://rpc.dotone.online";
 const EXPLORER_URL = "https://dotscan.one";
-const STORAGE_KEY = "toman-dotone-deployment-v3";
+const STORAGE_KEY = "toman-dotone-deployment-v4";
+const MARKET_ADDRESS_FIELDS = {
+  factory: "dotOneV3Factory",
+  positionManager: "dotOneV3PositionManager",
+  swapRouter: "dotOneV3SwapRouter"
+};
+const FACTORY_ABI = ["function feeAmountTickSpacing(uint24 fee) view returns (int24)"];
+const PERIPHERY_ABI = ["function factory() view returns (address)"];
 const ZERO = ZeroAddress;
 
 const $ = (id) => document.getElementById(id);
@@ -53,10 +60,11 @@ function loadState() {
     return {};
   }
 
-  // v3 deploys a new contract set. Never silently discard an older v2 deployment
-  // record, because retrying without inspecting it could create duplicate contracts.
-  const legacy = localStorage.getItem("toman-dotone-deployment-v2");
-  if (legacy) {
+  // v4 adds the V3 market registry and governed LP vault. Never ignore an older
+  // deployment record: doing so could create a second TOMAN system on the same chain.
+  for (const legacyKey of ["toman-dotone-deployment-v3", "toman-dotone-deployment-v2"]) {
+    const legacy = localStorage.getItem(legacyKey);
+    if (!legacy) continue;
     try {
       const previous = JSON.parse(legacy);
       const hasContracts = previous?.addresses && Object.keys(previous.addresses).length > 0;
@@ -116,10 +124,55 @@ function readRoles() {
   return roles;
 }
 
+function readMarketContracts() {
+  const contracts = {};
+  for (const [key, id] of Object.entries(MARKET_ADDRESS_FIELDS)) {
+    contracts[key] = normalizeAddress($(id).value.trim(), id.toUpperCase());
+  }
+  const all = [...Object.values(contracts), ...Object.values(state.roles || {})].map((x) => x.toLowerCase());
+  if (new Set(all).size !== all.length) {
+    throw new Error("DotOne V3 contracts must have addresses distinct from TOMAN role and signer wallets.");
+  }
+  if (Object.values(contracts).some((address) => address.toLowerCase() === deployer.toLowerCase())) {
+    throw new Error("The deployment wallet cannot be one of the external DotOne V3 contracts.");
+  }
+  return contracts;
+}
+
+async function validateMarketContracts(contracts) {
+  const entries = [
+    ["factory", contracts.factory],
+    ["position manager", contracts.positionManager],
+    ["swap router", contracts.swapRouter]
+  ];
+  for (const [label, address] of entries) {
+    const code = await provider.getCode(address);
+    if (!code || code === "0x") throw new Error("Official DotOne V3 " + label + " has no runtime code at " + address + ".");
+  }
+
+  const factory = new Contract(contracts.factory, FACTORY_ABI, provider);
+  const positionManager = new Contract(contracts.positionManager, PERIPHERY_ABI, provider);
+  const swapRouter = new Contract(contracts.swapRouter, PERIPHERY_ABI, provider);
+  const managerFactory = getAddress(await positionManager.factory());
+  const routerFactory = getAddress(await swapRouter.factory());
+  if (managerFactory !== contracts.factory || routerFactory !== contracts.factory) {
+    throw new Error("DotOne V3 PositionManager and SwapRouter must both reference the configured V3 factory.");
+  }
+
+  const feeTiers = [500, 3000, 10000];
+  const feeInfo = [];
+  for (const fee of feeTiers) {
+    const spacing = await factory.feeAmountTickSpacing(fee);
+    if (spacing <= 0n) throw new Error("Configured DotOne V3 factory does not enable expected fee tier " + fee + ".");
+    feeInfo.push({ fee, tickSpacing: Number(spacing) });
+  }
+  return { feeInfo, managerFactory, routerFactory };
+}
+
 async function ensureWallet() {
   if (legacyDeploymentStateDetected) {
     throw new Error(
-      "This browser contains a previous v2 TOMAN deployment record. This version deploys a new contract set and cannot safely resume or migrate that record. Export and inspect the old deployment manifest/transactions first; do not clear browser storage or deploy again until the previous on-chain state is understood."
+      "This browser contains a previous v2/v3 TOMAN deployment record. This version adds V3 market contracts and cannot safely resume or migrate that record. Export and inspect the previous deployment manifest/transactions first; do not clear browser storage or deploy again until the previous on-chain state is understood."
     );
   }
   if (!provider || !signer) await connectWallet();
@@ -139,14 +192,21 @@ async function ensureWallet() {
   state.deployer = deployer;
   state.chainId = Number(CHAIN_ID);
   const enteredRoles = readRoles();
+  const enteredMarketContracts = readMarketContracts();
   if (state.addresses && Object.keys(state.addresses).length > 0 && state.roles) {
     for (const key of Object.keys(enteredRoles)) {
       if (enteredRoles[key].toLowerCase() !== state.roles[key].toLowerCase()) {
         throw new Error("Operational role addresses are locked after the first deployment. Restore the originally saved role addresses to resume.");
       }
     }
+    for (const key of Object.keys(enteredMarketContracts)) {
+      if (enteredMarketContracts[key].toLowerCase() !== state.marketContracts?.[key]?.toLowerCase()) {
+        throw new Error("DotOne V3 contract addresses are locked after deployment starts. Restore the originally saved addresses to resume.");
+      }
+    }
   } else {
     state.roles = enteredRoles;
+    state.marketContracts = enteredMarketContracts;
   }
   persist();
   await reconcilePendingTransactions();
@@ -219,9 +279,14 @@ async function preflight() {
   $("balance").value = formatEther(balance) + " DOTO";
   const names = [
     "TomanToken", "TomanEmergencyCouncil", "ReserveRegistry", "IssuanceController", "RedemptionController",
-    "TomanTimelock", "IdentityRegistry", "HolderAssembly", "CoalitionManager", "DualChamberGovernor"
+    "TomanTimelock", "IdentityRegistry", "HolderAssembly", "CoalitionManager", "DualChamberGovernor",
+    "TomanMarketRegistry", "TomanGovernedLiquidityVault"
   ];
   for (const name of names) await loadArtifact(name);
+
+  const v3Validation = await validateMarketContracts(state.marketContracts);
+  log("DotOne V3 verified on connected chain: factory links match; fee tiers " +
+    v3Validation.feeInfo.map((item) => item.fee + "/" + item.tickSpacing).join(", ") + ".");
 
   const thresholdSigners = [
     state.roles.redemptionOperator,
@@ -242,7 +307,7 @@ async function preflight() {
     }
   }
 
-  log("Preflight passed: chain ID, deployer account, thirteen unique operational/signing wallets, ten artifacts and ten EOA threshold signers are present.");
+  log("Preflight passed: chain ID, deployer account, thirteen unique role/signing wallets, three live DotOne V3 contracts, twelve artifacts and ten EOA threshold signers are present.");
   log("DOTO balance: " + formatEther(balance) + ". Exact cost depends on live gas and bytecode; this tool does not promise that a fixed balance is sufficient.");
   return { roles: state.roles, balance };
 }
@@ -412,7 +477,21 @@ async function deployCore() {
   await deployOne("CoalitionManager", [identities]);
   await deployOne("DualChamberGovernor", [token, identities, holderAssembly, timelock]);
 
-  log("All ten core contracts are deployed. Next run the configuration and admin-transfer stage.");
+  await deployOne("TomanMarketRegistry", [
+    timelock,
+    token,
+    state.marketContracts.factory,
+    state.marketContracts.positionManager,
+    state.marketContracts.swapRouter
+  ]);
+  await deployOne("TomanGovernedLiquidityVault", [
+    timelock,
+    state.addresses.TomanMarketRegistry,
+    state.marketContracts.positionManager
+  ]);
+
+  log("All twelve core, governance and market contracts are deployed. Quote tokens remain disabled until their official DotOne token addresses and runtime code hashes are verified.");
+
 }
 
 async function sendContractTx(contract, method, args, label) {
@@ -442,7 +521,8 @@ async function configureSystem() {
   const a = state.addresses || {};
   const required = [
     "TomanToken", "TomanEmergencyCouncil", "ReserveRegistry", "IssuanceController", "RedemptionController",
-    "TomanTimelock", "IdentityRegistry", "HolderAssembly", "CoalitionManager", "DualChamberGovernor"
+    "TomanTimelock", "IdentityRegistry", "HolderAssembly", "CoalitionManager", "DualChamberGovernor",
+    "TomanMarketRegistry", "TomanGovernedLiquidityVault"
   ];
   for (const name of required) {
     if (!a[name]) throw new Error("Missing deployment address for " + name + ". Complete or resume the core deployment first.");
@@ -457,6 +537,8 @@ async function configureSystem() {
   const redemption = await contractAt("RedemptionController", a.RedemptionController);
   const timelock = await contractAt("TomanTimelock", a.TomanTimelock);
   const identities = await contractAt("IdentityRegistry", a.IdentityRegistry);
+  const marketRegistry = await contractAt("TomanMarketRegistry", a.TomanMarketRegistry);
+  const liquidityVault = await contractAt("TomanGovernedLiquidityVault", a.TomanGovernedLiquidityVault);
 
   const issuanceNow = await token.issuanceController();
   if (issuanceNow === ZERO) await sendContractTx(token, "setIssuanceController", [a.IssuanceController], "Set token issuance controller");
@@ -488,7 +570,8 @@ async function configureSystem() {
     ["TomanEmergencyCouncil", emergencyCouncil],
     ["ReserveRegistry", reserves],
     ["IssuanceController", issuance],
-    ["RedemptionController", redemption]
+    ["RedemptionController", redemption],
+    ["TomanMarketRegistry", marketRegistry]
   ];
   for (const [name, contract] of adminTargets) {
     await ensureRole(contract, defaultAdmin, a.TomanTimelock, name + " admin to Timelock");
@@ -499,7 +582,7 @@ async function configureSystem() {
   await renounceIfHeld(identities, defaultAdmin, deployer, "IdentityRegistry DEFAULT_ADMIN_ROLE");
   await renounceIfHeld(timelock, defaultAdmin, deployer, "Timelock bootstrap admin");
 
-  log("Configuration transactions completed. Run the independent on-chain verification stage.");
+  log("Market registry is timelock-administered and the LP NFT vault is immutably bound to Timelock. Quote tokens remain disabled pending official token mapping and separate governance approval. Run on-chain verification.");
 }
 
 async function verifySystem() {
@@ -508,7 +591,8 @@ async function verifySystem() {
   const r = state.roles || readRoles();
   const required = [
     "TomanToken", "TomanEmergencyCouncil", "ReserveRegistry", "IssuanceController", "RedemptionController",
-    "TomanTimelock", "IdentityRegistry", "HolderAssembly", "CoalitionManager", "DualChamberGovernor"
+    "TomanTimelock", "IdentityRegistry", "HolderAssembly", "CoalitionManager", "DualChamberGovernor",
+    "TomanMarketRegistry", "TomanGovernedLiquidityVault"
   ];
   for (const name of required) {
     if (!a[name]) throw new Error("Missing " + name + " address.");
@@ -524,6 +608,8 @@ async function verifySystem() {
   const timelock = await contractAt("TomanTimelock", a.TomanTimelock, provider);
   const identities = await contractAt("IdentityRegistry", a.IdentityRegistry, provider);
   const governor = await contractAt("DualChamberGovernor", a.DualChamberGovernor, provider);
+  const marketRegistry = await contractAt("TomanMarketRegistry", a.TomanMarketRegistry, provider);
+  const liquidityVault = await contractAt("TomanGovernedLiquidityVault", a.TomanGovernedLiquidityVault, provider);
 
   const eq = (actual, expected, label) => {
     if (String(actual).toLowerCase() !== String(expected).toLowerCase()) {
@@ -541,6 +627,17 @@ async function verifySystem() {
   eq(await governor.identityRegistry(), a.IdentityRegistry, "Governor IdentityRegistry");
   eq(await governor.holderAssembly(), a.HolderAssembly, "Governor HolderAssembly");
   eq(await governor.timelock(), a.TomanTimelock, "Governor Timelock");
+  eq(await marketRegistry.tomanToken(), a.TomanToken, "MarketRegistry TOMAN token");
+  eq(await marketRegistry.v3Factory(), state.marketContracts.factory, "MarketRegistry V3 factory");
+  eq(await marketRegistry.positionManager(), state.marketContracts.positionManager, "MarketRegistry position manager");
+  eq(await marketRegistry.swapRouter(), state.marketContracts.swapRouter, "MarketRegistry swap router");
+  eq(await liquidityVault.governanceTimelock(), a.TomanTimelock, "LiquidityVault Timelock");
+  eq(await liquidityVault.marketRegistry(), a.TomanMarketRegistry, "LiquidityVault market registry");
+  eq(await liquidityVault.positionManager(), state.marketContracts.positionManager, "LiquidityVault position manager");
+  for (const fee of [500, 3000, 10000]) {
+    const spacing = await marketRegistry.tickSpacing(fee);
+    if (spacing <= 0n) throw new Error("Market registry fee tier is not active: " + fee);
+  }
 
   const admin = await token.DEFAULT_ADMIN_ROLE();
   const managed = [
@@ -549,7 +646,8 @@ async function verifySystem() {
     ["ReserveRegistry", reserves],
     ["IssuanceController", issuance],
     ["RedemptionController", redemption],
-    ["IdentityRegistry", identities]
+    ["IdentityRegistry", identities],
+    ["TomanMarketRegistry", marketRegistry]
   ];
   for (const [name, contract] of managed) {
     if (!(await contract.hasRole(admin, a.TomanTimelock))) throw new Error(name + " is not administered by Timelock.");
@@ -610,7 +708,7 @@ async function verifySystem() {
   state.verifiedAt = new Date().toISOString();
   state.verifiedBlock = await provider.getBlockNumber();
   persist();
-  log("SUCCESS: contracts, links, independent 3-of-5 redemption and emergency signer quorums, emergency freeze/appeal roles, governance recovery roles, admin removal, Timelock self-admin, Governor proposer/canceller, open executor and 72-hour minimum were verified on-chain.");
+  log("SUCCESS: twelve TOMAN contracts, verified DotOne V3 factory/periphery links and fee tiers, Timelock-owned LP vault, independent 3-of-5 quorums, governance roles, and 72-hour minimum verified. Quote tokens remain disabled until their mappings and runtime hashes are independently approved.");
 }
 
 function renderAddresses() {
@@ -645,6 +743,7 @@ function exportManifest() {
     explorer: EXPLORER_URL,
     deployer: state.deployer || deployer,
     roleAddresses: state.roles,
+    marketContracts: state.marketContracts,
     contracts: state.addresses,
     transactions: state.transactions || [],
     verifiedAt: state.verifiedAt || null,
@@ -689,6 +788,9 @@ $("exportBtn").addEventListener("click", exportManifest);
 
 for (const [key, id] of Object.entries(roleFields)) {
   if (state.roles && state.roles[key]) $(id).value = state.roles[key];
+}
+for (const [key, id] of Object.entries(MARKET_ADDRESS_FIELDS)) {
+  if (state.marketContracts && state.marketContracts[key]) $(id).value = state.marketContracts[key];
 }
 if (state.deployer) $("expectedDeployer").value = state.deployer;
 renderAddresses();
