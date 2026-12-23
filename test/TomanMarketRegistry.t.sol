@@ -375,7 +375,8 @@ contract TomanMarketRegistryTest is Test {
             address(toman),
             address(factory),
             address(manager),
-            address(router)
+            address(router),
+            address(priceOracle)
         );
 
         assertEq(freshRegistry.factoryFeeTickSpacing(500), 10);
@@ -422,7 +423,8 @@ contract TomanMarketRegistryTest is Test {
             address(toman),
             address(factory),
             address(manager),
-            address(mismatchedRouter)
+            address(mismatchedRouter),
+            address(priceOracle)
         );
     }
 
@@ -443,7 +445,8 @@ contract TomanMarketRegistryTest is Test {
             address(toman),
             address(factory),
             address(badManager),
-            address(badRouter)
+            address(badRouter),
+            address(priceOracle)
         );
     }
 
@@ -505,7 +508,8 @@ contract TomanMarketRegistryTest is Test {
             address(toman),
             address(factory),
             address(manager),
-            address(router)
+            address(router),
+            address(priceOracle)
         );
 
         for (uint8 kind; kind < 3; ++kind) {
@@ -540,7 +544,8 @@ contract TomanMarketRegistryTest is Test {
             address(toman),
             address(factory),
             address(manager),
-            address(router)
+            address(router),
+            address(priceOracle)
         );
     }
 
@@ -561,7 +566,8 @@ contract TomanMarketRegistryTest is Test {
             address(toman),
             address(factory),
             address(mismatchedManager),
-            address(router)
+            address(router),
+            address(priceOracle)
         );
     }
 
@@ -624,9 +630,8 @@ contract TomanMarketRegistryTest is Test {
         );
 
         vm.expectRevert(TomanMarketRegistry.InvalidPriceConfiguration.selector);
-        registry.setMarketPriceConfig(
+        registry.setMarketPricePolicy(
             TomanMarketRegistry.QuoteAssetKind.USDT,
-            uint160(1 << 96),
             1_001
         );
     }
