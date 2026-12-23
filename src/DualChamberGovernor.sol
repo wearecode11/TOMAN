@@ -239,12 +239,8 @@ contract DualChamberGovernor {
         uint256 tokenTurnout = proposal.tokenFor + proposal.tokenAgainst + proposal.tokenAbstain;
         uint256 holderTurnout = proposal.holderFor + proposal.holderAgainst + proposal.holderAbstain;
 
-        // These quorum constants are exactly 10% and 20%; quotient/remainder avoids multiplication overflow.
-        uint256 requiredTokenQuorum = totalTokenSupply / 10;
-        if (totalTokenSupply % 10 != 0) requiredTokenQuorum += 1;
-
-        uint256 requiredHolderQuorum = totalMembers / 5;
-        if (totalMembers % 5 != 0) requiredHolderQuorum += 1;
+        uint256 requiredTokenQuorum = _mulBpsCeil(totalTokenSupply, TOKEN_QUORUM_BPS);
+        uint256 requiredHolderQuorum = _mulBpsCeil(totalMembers, HOLDER_QUORUM_BPS);
 
         bool tokenQuorumReached = tokenTurnout >= requiredTokenQuorum && totalTokenSupply != 0;
         bool holderQuorumReached = holderTurnout >= requiredHolderQuorum && totalMembers != 0;
@@ -373,11 +369,24 @@ contract DualChamberGovernor {
         return (_targets[proposalId], _values[proposalId], _calldatas[proposalId]);
     }
 
+    function _mulBpsCeil(uint256 value, uint256 bps) internal pure returns (uint256) {
+        uint256 quotient = value / 10_000;
+        uint256 remainder = value % 10_000;
+        uint256 whole = quotient * bps;
+        uint256 fractionalNumerator = remainder * bps;
+        uint256 fractional = fractionalNumerator / 10_000;
+        if (fractionalNumerator % 10_000 != 0) fractional += 1;
+        return whole + fractional;
+    }
+
     function _twoThirdsCeil(uint256 value) internal pure returns (uint256) {
-        uint256 quotient = value / 3;
-        uint256 remainder = value % 3;
-        if (remainder == 0) return quotient * 2;
-        return quotient * 2 + (remainder == 1 ? 1 : 2);
+        uint256 quotient = value / SUPERMAJORITY_DENOMINATOR;
+        uint256 remainder = value % SUPERMAJORITY_DENOMINATOR;
+        uint256 whole = quotient * SUPERMAJORITY_NUMERATOR;
+        uint256 fractionalNumerator = remainder * SUPERMAJORITY_NUMERATOR;
+        uint256 fractional = fractionalNumerator / SUPERMAJORITY_DENOMINATOR;
+        if (fractionalNumerator % SUPERMAJORITY_DENOMINATOR != 0) fractional += 1;
+        return whole + fractional;
     }
 
     function _activeProposal(bytes32 proposalId) internal view returns (Proposal storage proposal) {
