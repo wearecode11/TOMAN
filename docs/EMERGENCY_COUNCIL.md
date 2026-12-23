@@ -25,9 +25,9 @@ Signer rotation is controlled by the Emergency Council's DEFAULT_ADMIN_ROLE. In 
 
 ## Global pause
 
-Three signatures can pause or unpause the token, each action requiring a non-zero reason hash and fresh validity window. While paused, OpenZeppelin ERC20Pausable blocks token updates, including ordinary transfers and token mint/burn updates. A pause is a system-wide stop, not the normal operating mode.
+Three signatures can pause or unpause the token, each action requiring a non-zero reason hash and fresh validity window. A global pause lasts at most 72 hours. After its deadline, the first token update automatically clears the expired pause before processing the transfer, and `isEffectivelyPaused()` reports the effective state. To continue a pause beyond 72 hours, a new 3-of-5 signature set with the next nonce is required. While paused, OpenZeppelin ERC20Pausable blocks token updates, including ordinary transfers and token mint/burn updates. A pause is a system-wide stop, not the normal operating mode.
 
-The Council holds the immediate 3-of-5 pause and unpause roles. TomanTimelock also holds those two token roles as a delayed governance recovery path if the council becomes unavailable. The deployer's temporary bootstrap pause roles are revoked during configuration. No individual operational wallet retains unilateral pause or unpause authority after deployment.
+The Council holds the immediate 3-of-5 pause and unpause roles. TomanTimelock also holds those two token roles as a delayed governance recovery path if the council becomes unavailable. The deployer's temporary bootstrap pause roles are revoked during configuration. No individual operational wallet retains unilateral pause or unpause authority after deployment. If the pause has already expired, the Timelock or council may clear the expired state; no single operator can renew the emergency pause alone.
 
 ## Temporary account freeze
 
@@ -47,7 +47,7 @@ The actual case file and supporting evidence must be handled off-chain through a
 
 Only one unresolved appeal per address is allowed. A new appeal can be filed after the previous appeal is resolved. If the freeze expires before a decision, the address is already transferable again. An accepted emergency appeal cannot overturn a separate governance freeze.
 
-This contract provides an on-chain appeal record and control path; it does not itself provide a staffed case-management service, legal adjudicator, evidence verification or external appeals portal.
+This is a reconsideration by the same emergency council, not an independent court or neutral adjudicator. If an independent external reviewer is required by law or policy, that process must be staffed and provided off-chain; the contract does not create one. Marketplace or dApp trade disputes are a different problem and will use the separate Stage 7 escrow/arbitration system. This contract provides an on-chain appeal record and control path; it does not itself provide a staffed case-management service, legal adjudicator, evidence verification or external appeals portal.
 
 ## Long-term restrictions and governance
 
@@ -71,7 +71,7 @@ The MetaMask deployment app therefore collects thirteen unique role/signing addr
 - The contract enforces threshold signatures and on-chain limits; it does not prove that an incident allegation or the off-chain evidence is true.
 - The public reason and evidence fields are hashes. Operators must retain the matching evidence securely and publish review procedures without exposing personal data.
 - Loss or unavailability of three emergency keys prevents immediate council action. Governance can rotate signers through the timelock, but that is not an immediate emergency path.
-- A global pause blocks all token updates, including redemptions and issuance, until the Council or delayed Timelock path unpauses.
+- A global pause blocks all token updates, including redemptions and issuance, for at most 72 hours without a fresh 3-of-5 renewal. A frozen Processing/Disputed redemption remains subject to its own settlement signers; the emergency council cannot complete, reject or refund that redemption.
 - Emergency freezes do not transfer, confiscate or burn the target's tokens. They only block token updates involving that address.
 - No monitoring service, incident-response team, case-management portal, key-management service, or independent security audit is supplied by these contracts.
 - The contracts are not deployed. The design is not audit or legal approval, and does not authorize the use of force-freezing outside applicable law.
