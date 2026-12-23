@@ -89,6 +89,12 @@ Cross-chain support must not be enabled until the canonical supply model and bri
 - These libraries are calculation primitives only. They are not yet wired into `ReserveRegistry` or `IssuanceController`; no live oracle price, custody proof, or multi-asset reserve ledger is implemented by them.
 - Foundry tests are included in `test/TomanUnits.t.sol` and `test/TomanPricing.t.sol`.
 
+## Phase 2 price-oracle core
+
+- `TomanPriceOracle` accepts EIP-712 signed reports from source-scoped signer quorums, validates freshness and replay protection, aggregates source prices by median, and activates a circuit breaker on excessive deviation.
+- It is a provider-neutral on-chain core, not a live feed. Bit3's official machine-readable market-data API contract has not been verified, so no Bit3 endpoint or adapter is claimed.
+- Details and operating boundaries: [docs/PRICE_ORACLE.md](docs/PRICE_ORACLE.md).
+
 ## Unit conventions
 
 - TOMAN uses 18 decimals: `1 TOMAN = 1e18` token base units.
