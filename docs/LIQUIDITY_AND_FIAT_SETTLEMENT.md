@@ -46,7 +46,7 @@ Do not split a small initial liquidity budget across three or four shallow pools
 The initial position requires two independently funded assets:
 
 1. **TOMAN inventory:** may be minted only after eligible reserve assets have actually been received into approved custody, reconciled, valued, haircut-adjusted, and attested under the multi-asset reserve policy. A planned deposit, an investor commitment, a market LP position, or an unverified balance is not backing.
-2. **DOTO inventory:** comes from a separately approved treasury/market-making budget. DOTO is used to form the market; it is not counted in \`ReserveRegistry.verifiedBacking\`.
+2. **USDT quote inventory:** comes from a separately approved market-making budget and funds the initial TOMAN/USDT pool. TOMAN/DAI and TOMAN/W-DOTO require their own approved quote-asset budgets and are added later; market-pool balances never count as reserve backing.
 
 The initial TOMAN/USDT ratio must be derived from the canonical denomination (1 TOMAN = 10 IRR) and a validated IRR-per-USDT reference price, then independently reviewed before pool initialization. Do not choose an arbitrary starting ratio: the first V3 pool initialization fixes the initial on-chain exchange price and can be vulnerable to arbitrage if it differs from external markets.
 
@@ -100,11 +100,11 @@ The required issuance sequence is:
 1. A reserve asset is transferred or otherwise demonstrably held in its approved, segregated custody arrangement.
 2. The custodian/provider record is reconciled for quantity, asset identifier, chain/network, value date, restrictions, and beneficial control. For IRR, this includes the legally designated bank account and actual settlement.
 3. Independent reserve attestations are produced under a documented multi-person policy. The on-chain record stores only a report ID and evidence hash; raw bank data, custody secrets, and personal information remain off-chain and encrypted.
-4. An authorized reserve attestor records the eligible backing increase in \`ReserveRegistry\`.
-5. An authorized issuer may mint no more than \`availableBacking()\`, using a unique issuance ID.
+4. An authorized reserve attestor records the asset-specific quantity, valuation version, haircut, evidence reference, and attestation in the future multi-asset reserve ledger.
+5. An authorized issuer may mint no more than the aggregate unused eligible backing, measured in consistent IRR fixed-point units, using a unique issuance ID. The current single-number ReserveRegistry cannot yet enforce this multi-asset rule.
 6. Reconciliation, bank statements, attestations, and on-chain report IDs are retained for independent audit.
 
-The existing \`ReserveRegistry\` is an accounting and audit-reference contract. Its report hash does **not** independently prove a bank balance. Production issuance therefore depends on genuine custody, a reconciled source record, independent signers, and an audit trail outside the chain.
+The existing ReserveRegistry is currently a single-number accounting and audit-reference contract; it does not yet implement per-asset quantities, price conversion, haircuts, or caps. Its report hash does **not** independently prove a bank balance or token custody. Production issuance therefore depends on genuine custody, reconciled source records, independent signers, and an audit trail outside the chain.
 
 Before launch, publish the canonical denomination (**1 TOMAN = 10 IRR**), eligible reserve assets, fees, cutoff times, redemption limits, payout assets, and customer eligibility. Do not infer live market value or guaranteed redemption from the token ticker or decimals.
 
