@@ -97,7 +97,7 @@ Before enabling USDT:
 - verify code, `name`, `symbol`, `decimals`, runtime code hash and bridge/canonical-token relationship;
 - test normal transfer and approval behavior;
 - obtain a fresh IRR/USDT reference and derive the correct raw pool price;
-- approve the token mapping, price reference, fee tier, range and separate market-liquidity budget through governance.
+- approve the token mapping and runtime code hash, configure the source-specific oracle pair/quorum and freshness/circuit-breaker policy, set the maximum pool-price deviation, enable the chosen fee tier, and approve the tick range plus separate market-liquidity budget through both governance chambers.
 
 ### TOMAN/DAI — second target
 
