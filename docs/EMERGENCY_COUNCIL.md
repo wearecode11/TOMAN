@@ -19,7 +19,7 @@ Exactly five signer addresses are configured at deployment. The threshold is fix
 
 Signatures must recover to configured signers and be supplied in strictly ascending recovered-address order. A third party may submit a valid signed action; the submitter does not gain any council authority. Nonces and action type hashes prevent replay or cross-action reuse.
 
-The five emergency signers must be distinct from the five redemption settlement signers and from the reserve, issuer and identity-attestor wallets. Prefer separate hardware-backed keys or independently governed multisigs. Five addresses controlled by one recovery phrase are not five independent trust domains.
+The five emergency signers must be distinct from the five redemption settlement signers and from the reserve, issuer and identity-attestor wallets. The current contracts verify signatures with ECDSA recovery, so each signer address must be an EOA backed by its own signing key; hardware wallets may hold those EOA keys. Safe or other ERC-1271 smart-contract wallet addresses are not supported by this implementation. Five EOA addresses controlled by one recovery phrase or one person are not five independent trust domains.
 
 Signer rotation is controlled by the Emergency Council's DEFAULT_ADMIN_ROLE. In the deployment configuration that role is transferred to TomanTimelock and removed from the deployer. A rotation therefore requires the dual-chamber Governor and at least 72 hours of timelock delay.
 
