@@ -73,6 +73,12 @@ contract ReserveRegistry is AccessControl {
         bytes32 evidenceHash;
     }
 
+    struct RedemptionReservation {
+        bytes32 assetId;
+        uint256 amount;
+        bool active;
+    }
+
     ITomanSupply public immutable token;
     IReservePriceOracle public priceOracle;
     uint256 public aggregateReserveCapIrrWad;
@@ -82,6 +88,8 @@ contract ReserveRegistry is AccessControl {
     mapping(bytes32 assetId => AssetConfig config) public assetConfig;
     mapping(bytes32 assetId => AssetBalance balance) public assetBalances;
     mapping(bytes32 reportId => ReserveReport report) public reports;
+    mapping(bytes32 redemptionId => RedemptionReservation reservation) public redemptionReservations;
+    mapping(bytes32 assetId => uint256 amount) public reservedRedemptionQuantity;
 
     error ZeroAddress();
     error InvalidOracle();
@@ -103,6 +111,11 @@ contract ReserveRegistry is AccessControl {
     error InsufficientBackingAfterReduction(uint256 proposedBackingToman, uint256 outstandingSupply);
     error AssetIdentityImmutable(bytes32 assetId);
     error AssetSpecificRedemptionRequired();
+    error InvalidRedemptionId();
+    error RedemptionReservationExists(bytes32 redemptionId);
+    error UnknownRedemptionReservation(bytes32 redemptionId);
+    error RedemptionReservationMismatch(bytes32 redemptionId);
+    error InsufficientRedemptionLiquidity(bytes32 assetId, uint256 requested, uint256 available);
 
     event PriceOracleChanged(address indexed previousOracle, address indexed newOracle);
     event AggregateReserveCapChanged(uint256 previousCapIrrWad, uint256 newCapIrrWad);
@@ -115,6 +128,25 @@ contract ReserveRegistry is AccessControl {
         uint256 newQuantity,
         bytes32 evidenceHash,
         address indexed attestor
+    );
+    event RedemptionBackingReserved(
+        bytes32 indexed redemptionId,
+        bytes32 indexed assetId,
+        uint256 amount,
+        uint256 totalReserved
+    );
+    event RedemptionBackingReleased(
+        bytes32 indexed redemptionId,
+        bytes32 indexed assetId,
+        uint256 amount,
+        uint256 remainingReserved
+    );
+    event RedemptionBackingConsumed(
+        bytes32 indexed redemptionId,
+        bytes32 indexed assetId,
+        uint256 amount,
+        uint256 remainingQuantity,
+        bytes32 evidenceHash
     );
 
     constructor(address admin, address tokenAddress, address initialAttestor) {
@@ -214,8 +246,9 @@ contract ReserveRegistry is AccessControl {
         if (!isAssetConfigured[assetId]) revert InvalidAsset(assetId);
 
         AssetBalance storage balance = assetBalances[assetId];
-        if (amount > balance.quantity) {
-            revert InsufficientAssetQuantity(assetId, amount, balance.quantity);
+        uint256 available = balance.quantity - reservedRedemptionQuantity[assetId];
+        if (amount > available) {
+            revert InsufficientAssetQuantity(assetId, amount, available);
         }
 
         uint256 proposed = balance.quantity - amount;
@@ -279,20 +312,7 @@ contract ReserveRegistry is AccessControl {
         uint256 quantity = assetBalances[assetId].quantity;
         if (quantity == 0) return (0, 0, 0, 0);
 
-        if (assetId == IRR) {
-            irrPerAssetWad = WAD;
-        } else if (assetId == USDT || assetId == DAI) {
-            (irrPerAssetWad, observedAt) = _readFreshPrice(config.pricePairId, config.maxPriceAgeSeconds);
-        } else if (assetId == DOTO) {
-            (uint256 usdtPerDotoWad, uint64 dotoObservedAt) =
-                _readFreshPrice(USDT_PER_DOTO, config.maxPriceAgeSeconds);
-            (uint256 irrPerUsdtWad, uint64 usdtObservedAt) =
-                _readFreshPrice(IRR_PER_USDT, config.maxPriceAgeSeconds);
-            irrPerAssetWad = Math.mulDiv(usdtPerDotoWad, irrPerUsdtWad, WAD);
-            observedAt = dotoObservedAt < usdtObservedAt ? dotoObservedAt : usdtObservedAt;
-        } else {
-            revert InvalidAsset(assetId);
-        }
+        (irrPerAssetWad, observedAt) = _pricePerAsset(assetId, config);
 
         grossValueIrrWad = TomanPricing.eligibleReserveValueIrrWad(
             quantity, config.decimals, irrPerAssetWad, 0
@@ -330,13 +350,160 @@ contract ReserveRegistry is AccessControl {
         return _assetIds[index];
     }
 
-    /// @dev Legacy completion cannot safely identify which reserve asset left custody.
-    ///      Stage 4 must replace this with request-bound asset ID and exact payout quantity.
-    function consumeRedemptionBacking(bytes32, uint256, bytes32)
+    /// @notice Quote the exact payout amount for a TOMAN redemption using a fresh reserve price.
+    /// @dev Rounds down to the payout asset's smallest unit. Price orientation is IRR per whole asset.
+    function quoteRedemptionPayout(bytes32 assetId, uint256 tomanAmount)
+        external
+        view
+        returns (uint256 payoutAmount, uint256 irrPerAssetWad, uint64 observedAt)
+    {
+        if (tomanAmount == 0) revert ZeroAmount();
+        if (!isAssetConfigured[assetId]) revert InvalidAsset(assetId);
+        AssetConfig memory config = assetConfig[assetId];
+        if (!config.enabled) revert AssetDisabled(assetId);
+
+        (irrPerAssetWad, observedAt) = _pricePerAsset(assetId, config);
+        payoutAmount = Math.mulDiv(
+            tomanAmount,
+            IRR_PER_TOMAN * (10 ** config.decimals),
+            irrPerAssetWad
+        );
+        if (payoutAmount == 0) revert ZeroAmount();
+
+        uint256 available = availableAssetQuantity(assetId);
+        if (payoutAmount > available) {
+            revert InsufficientRedemptionLiquidity(assetId, payoutAmount, available);
+        }
+    }
+
+    /// @notice Lock a previously quoted reserve quantity so pending redemptions cannot overbook custody.
+    function reserveRedemptionBacking(bytes32 redemptionId, bytes32 assetId, uint256 amount)
         external
         onlyRole(REDEMPTION_CONTROLLER_ROLE)
     {
-        revert AssetSpecificRedemptionRequired();
+        if (redemptionId == bytes32(0)) revert InvalidRedemptionId();
+        if (amount == 0) revert ZeroAmount();
+        if (redemptionReservations[redemptionId].active) {
+            revert RedemptionReservationExists(redemptionId);
+        }
+        if (!isAssetConfigured[assetId]) revert InvalidAsset(assetId);
+        AssetConfig memory config = assetConfig[assetId];
+        if (!config.enabled) revert AssetDisabled(assetId);
+
+        uint256 available = availableAssetQuantity(assetId);
+        if (amount > available) {
+            revert InsufficientRedemptionLiquidity(assetId, amount, available);
+        }
+
+        redemptionReservations[redemptionId] = RedemptionReservation({
+            assetId: assetId,
+            amount: amount,
+            active: true
+        });
+        reservedRedemptionQuantity[assetId] += amount;
+        emit RedemptionBackingReserved(
+            redemptionId,
+            assetId,
+            amount,
+            reservedRedemptionQuantity[assetId]
+        );
+    }
+
+    /// @notice Release a reserve lock when the redemption is cancelled, rejected or expired.
+    function releaseRedemptionBacking(bytes32 redemptionId)
+        external
+        onlyRole(REDEMPTION_CONTROLLER_ROLE)
+    {
+        RedemptionReservation memory reservation = redemptionReservations[redemptionId];
+        if (!reservation.active) revert UnknownRedemptionReservation(redemptionId);
+
+        reservedRedemptionQuantity[reservation.assetId] -= reservation.amount;
+        delete redemptionReservations[redemptionId];
+
+        emit RedemptionBackingReleased(
+            redemptionId,
+            reservation.assetId,
+            reservation.amount,
+            reservedRedemptionQuantity[reservation.assetId]
+        );
+    }
+
+    /// @notice Consume the exact locked asset quantity after threshold-attested payout completion.
+    /// @dev Called in the same transaction as TOMAN burn; any failure reverts both operations.
+    function consumeRedemptionBacking(
+        bytes32 redemptionId,
+        bytes32 assetId,
+        uint256 amount,
+        bytes32 payoutReferenceHash
+    ) external onlyRole(REDEMPTION_CONTROLLER_ROLE) {
+        if (payoutReferenceHash == bytes32(0)) revert InvalidReport();
+        RedemptionReservation memory reservation = redemptionReservations[redemptionId];
+        if (!reservation.active) revert UnknownRedemptionReservation(redemptionId);
+        if (reservation.assetId != assetId || reservation.amount != amount) {
+            revert RedemptionReservationMismatch(redemptionId);
+        }
+
+        AssetBalance storage balance = assetBalances[assetId];
+        if (amount > balance.quantity) {
+            revert InsufficientAssetQuantity(assetId, amount, balance.quantity);
+        }
+
+        bytes32 reportId = keccak256(abi.encode("TOMAN_REDEMPTION", address(this), redemptionId));
+        if (reports[reportId].attestor != address(0)) revert DuplicateReport(reportId);
+
+        balance.quantity -= amount;
+        balance.updatedAt = uint64(block.timestamp);
+        balance.lastReportId = reportId;
+        reservedRedemptionQuantity[assetId] -= amount;
+        delete redemptionReservations[redemptionId];
+        reports[reportId] = ReserveReport({
+            attestor: msg.sender,
+            timestamp: uint64(block.timestamp),
+            assetId: assetId,
+            increase: false,
+            amount: amount,
+            evidenceHash: payoutReferenceHash
+        });
+
+        _assertSolvent();
+        emit RedemptionBackingConsumed(
+            redemptionId,
+            assetId,
+            amount,
+            balance.quantity,
+            payoutReferenceHash
+        );
+    }
+
+    /// @notice Quantity not already locked for pending redemptions.
+    function availableAssetQuantity(bytes32 assetId) public view returns (uint256) {
+        uint256 quantity = assetBalances[assetId].quantity;
+        uint256 reserved = reservedRedemptionQuantity[assetId];
+        return quantity > reserved ? quantity - reserved : 0;
+    }
+
+    function _pricePerAsset(bytes32 assetId, AssetConfig memory config)
+        internal
+        view
+        returns (uint256 irrPerAssetWad, uint64 observedAt)
+    {
+        if (assetId == IRR) {
+            return (WAD, 0);
+        }
+        if (assetId == USDT || assetId == DAI) {
+            return _readFreshPrice(config.pricePairId, config.maxPriceAgeSeconds);
+        }
+        if (assetId == DOTO) {
+            (uint256 usdtPerDotoWad, uint64 dotoObservedAt) =
+                _readFreshPrice(USDT_PER_DOTO, config.maxPriceAgeSeconds);
+            (uint256 irrPerUsdtWad, uint64 usdtObservedAt) =
+                _readFreshPrice(IRR_PER_USDT, config.maxPriceAgeSeconds);
+            irrPerAssetWad = Math.mulDiv(usdtPerDotoWad, irrPerUsdtWad, WAD);
+            observedAt = dotoObservedAt < usdtObservedAt ? dotoObservedAt : usdtObservedAt;
+            if (irrPerAssetWad == 0) revert InvalidPrice(config.pricePairId);
+            return (irrPerAssetWad, observedAt);
+        }
+        revert InvalidAsset(assetId);
     }
 
     function _readFreshPrice(bytes32 pairId, uint32 maxAgeSeconds)
