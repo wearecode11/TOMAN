@@ -98,6 +98,7 @@ contract HolderAssembly is EIP712 {
         address oldDelegate = delegates[account];
         isMember[account] = false;
         delete delegates[account];
+        nonces[account] += 1; // invalidate outstanding signed delegations after revocation
         memberCount -= 1;
         _moveVotingPower(oldDelegate, address(0), 1);
         _writeMemberCount(memberCount);
@@ -113,6 +114,7 @@ contract HolderAssembly is EIP712 {
 
         isMember[oldWallet] = false;
         delete delegates[oldWallet];
+        nonces[oldWallet] += 1; // invalidate signatures bound to the recovered wallet
         isMember[newWallet] = true;
         delegates[newWallet] = newDelegate;
 
@@ -146,6 +148,7 @@ contract HolderAssembly is EIP712 {
 
     function _delegate(address member, address delegatee) internal {
         if (delegatee == address(0)) revert ZeroDelegate();
+        _requireVerifiedMember(delegatee);
         address oldDelegate = delegates[member];
         if (oldDelegate == delegatee) return;
         delegates[member] = delegatee;
