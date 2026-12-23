@@ -34,8 +34,10 @@ export class OracleGateway {
         if (!(await this.deps.rateLimiter.consume(request.requester))) throw new GatewayError("RATE_LIMITED", "Request rate limit exceeded");
         const policy = await this.deps.policies.get(request.claimType);
         if (!policy?.enabled || !Number.isSafeInteger(policy.maxLifetimeSeconds) || policy.maxLifetimeSeconds <= 0 ||
-            !Number.isSafeInteger(policy.quorum) || policy.quorum < 1 || policy.requiredProviders.length < policy.quorum ||
-            policy.requiredSigners.length < policy.quorum) {
+            !Number.isSafeInteger(policy.quorum) || policy.quorum < 1 || policy.quorum > 16 ||
+            policy.requiredProviders.length < policy.quorum || policy.requiredSigners.length < policy.quorum ||
+            policy.requiredSigners.length > 16 || new Set(policy.requiredSigners.map((address) => address.toLowerCase())).size !== policy.requiredSigners.length ||
+            policy.requiredSigners.some((address) => !/^0x[0-9a-fA-F]{40}$/.test(address))) {
           throw new GatewayError("CLAIM_POLICY_UNAVAILABLE", "Claim policy or signer quorum is disabled or invalid");
         }
         if (policy.consentRequired) {
