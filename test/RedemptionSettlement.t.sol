@@ -316,19 +316,32 @@ contract RedemptionSettlementTest is Test {
         assertEq(uint256(status), uint256(RedemptionController.Status.Cancelled));
     }
 
-    function testExpiredProcessingRequestRefundsAndReleasesReserveLock() public {
+    function testExpiredProcessingRequiresThresholdRejectionBeforeRefund() public {
         uint256 requestId = _request10Toman();
         _startProcessing(requestId);
 
         vm.warp(block.timestamp + 1 days + 1);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                RedemptionController.ProcessingRequiresThresholdResolution.selector,
+                requestId
+            )
+        );
         redemption.expireRedemption(requestId);
+
+        bytes32 reasonHash = keccak256("no-payment-confirmed-after-timeout");
+        uint64 nonce = redemption.nextAttestationNonce(requestId);
+        uint64 validUntil = uint64(block.timestamp + 1 hours);
+        bytes32 digest = redemption.rejectionAttestationDigest(requestId, reasonHash, validUntil, nonce);
+        bytes[] memory signatures = _signatures(digest, signerKeys[0], signerKeys[1]);
+        redemption.rejectRedemption(requestId, reasonHash, validUntil, nonce, signatures);
 
         assertEq(token.balanceOf(alice), 100 ether);
         assertEq(token.balanceOf(address(redemption)), 0);
         assertEq(reserves.reservedRedemptionQuantity(IRR_ID), 0);
         assertEq(reserves.availableAssetQuantity(IRR_ID), 1_000);
         (,,,,,,,,, RedemptionController.Status status) = redemption.requests(requestId);
-        assertEq(uint256(status), uint256(RedemptionController.Status.Expired));
+        assertEq(uint256(status), uint256(RedemptionController.Status.Rejected));
     }
 
     function testExpiredOrStalePayoutAttestationCannotStartProcessing() public {
