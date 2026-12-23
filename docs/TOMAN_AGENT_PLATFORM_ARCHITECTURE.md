@@ -1,0 +1,231 @@
+# TOMAN Agent Platform — Legal, Commerce and Multi-Agent Operating Layer
+
+**Status:** Approved product and architecture direction for Stage 8. This is a target design, not a statement that an AI assistant, legal corpus, external model provider, MCP endpoint, A2A endpoint or automated government/banking integration is already deployed. The design does not change the approved stage order.
+
+## 1. Product definition
+
+TOMAN will provide one independent, first-class **TOMAN Agent** workspace, visually and functionally comparable to a professional conversational workbench. It is not merely a FAQ chatbot or a legal-help widget. It is the natural-language operating interface to TOMAN's commerce, contracts, logistics, escrow, dispute, identity, governance and external integrations.
+
+A user can either operate the conventional site/application or tell the Agent what outcome they want. The Agent should:
+- understand the intent and identify the relevant TOMAN workflows;
+- create a plan with dependencies, required information, expected outputs and any consequential actions;
+- ask concise, contextual questions only when required data, authority or consent is missing;
+- retrieve current applicable rules and source documents;
+- draft contracts, notices, forms, invoices, checklists, reports, correspondence and structured records;
+- call approved platform tools, external APIs and authorized agents;
+- show progress, results, errors, source citations and pending approvals;
+- monitor active contracts, milestones, shipments, deadlines, disputes and obligations through closure.
+
+The normal TOMAN user interface and the Agent must use the same domain services and authorization rules. The Agent is an alternative interaction surface, not a parallel system that bypasses business logic.
+
+## 2. Chat workspace experience
+
+Provide a separate route/workspace (target example: `/agent`) with:
+- persistent conversation history and searchable workspaces;
+- file upload, document extraction, citations and private project context;
+- rich artifacts inside the conversation: editable contracts, forms, tables, invoices, task plans, legal research notes, shipment timelines, dispute bundles and downloadable documents;
+- visible execution plans, step status, tool results and error recovery;
+- approval cards that show exactly what an external action will do, which account or organization will be affected, what information will be shared, and whether it is reversible;
+- connected services, model/provider selection policy, usage/permission settings and integration management;
+- notifications and task monitoring for due dates, missing documents, shipment events and contract obligations.
+
+The conversation should feel continuous, but work products must remain structured objects with version history, owners, permissions and links to the relevant TOMAN entities. A generated draft is not silently treated as a signed agreement or a submitted official form.
+
+## 3. Multi-agent orchestration
+
+A central orchestrator decomposes the request, selects specialist agents, controls the workflow and merges outputs. Specialist agents are separately permissioned services, not simply labels in one prompt.
+
+Initial specialist roles:
+
+| Agent | Responsibilities | Required controls |
+| --- | --- | --- |
+| Legal research agent | Find, compare and explain applicable laws, regulations, circulars and official guidance | Source hierarchy, jurisdiction/effective-date checks, citations and uncertainty flags |
+| Contract architect/drafter | Draft commercial, employment, logistics, service, purchase, sale, NDA and international-trade agreements | Party identity, authority, jurisdiction, required clauses, versioning and human review |
+| Contract monitor | Extract obligations, deadlines, renewal, penalties, milestones and evidence requirements; monitor performance | Obligation-to-source links, reminders, dispute alerts and no silent term changes |
+| Tax and accounting agent | Prepare tax/accounting analyses, draft declarations and invoices, map relevant reporting requirements | Tax-period and taxpayer-context checks, official sources, qualified review and explicit filing approval |
+| Banking and administrative workflow agent | Prepare forms, requests, correspondence and permitted banking/government workflows | Purpose-bound access, step-up verification and per-submission consent |
+| Commerce and escrow agent | Create and monitor TOMAN commerce trades, milestones, claims, refunds and authorized actions | Wallet/contract checks, exact amount and beneficiary confirmation, no custody of user keys |
+| Logistics and driver agent | Quotes, carrier selection, load ads, driver/vehicle records, dispatch, tracking and document references | Provider capability checks, credentials, location privacy, source provenance and waybill issuer verification |
+| Dispute preparation agent | Organize pleadings, evidence timelines, contract clauses, chronology and neutral issue summaries | Strict party-data separation; no binding award; human arbitrator remains independent |
+| Compliance and risk agent | Cross-check a proposed workflow against relevant legal, policy, identity, privacy and sanctions requirements | Explain findings and source dates; escalate unresolved/high-impact issues |
+| Independent review agent | Challenge the proposed answer, check citations, missing terms, contradictory sources and unsafe actions | Separate review pass; cannot approve its own high-risk action |
+
+The orchestrator should support sequential workflows, parallel specialist research, critic/reviewer passes, resumable long-running tasks, cancellation, retries, deadlines and escalation to a human. Every agent has a declared role, tools, data scopes and output schema. An agent must not gain access to all user or counterparty data merely because it participates in a workflow.
+
+## 4. Legal knowledge and research infrastructure
+
+The legal capability must be built as a maintained knowledge and source system, not a static prompt or an unverified collection of model memories.
+
+### Source registry
+
+For every document, retain at minimum:
+- jurisdiction and issuing authority;
+- source title, document type, official identifier and publication reference;
+- publication/approval date, effective-from date, effective-to or repeal status where known;
+- amendment/repeal relationships and current consolidated version;
+- official source URL or authenticated source record;
+- retrieval time, source hash, language, parser quality and review status;
+- article/section/paragraph anchors for precise citations.
+
+### Source hierarchy and temporal reasoning
+
+Prioritize official primary sources: enacted statutes and official publications; approved regulations and executive by-laws; binding directives/circulars from competent authorities; official tax, customs, banking, labor, company-registration and other government guidance; then court or authoritative tribunal materials where legally appropriate. Secondary commentary and commercial legal databases can help discovery, but must be labelled as secondary and checked against primary sources.
+
+The system must answer **which rule applied to which person, transaction, jurisdiction and date**. It must handle amendments, repeal, transition periods, conflicting rules and historical "law as of date" questions. It must never cite a current text for an old transaction without checking whether that text was in force at the relevant time.
+
+Initial coverage should include, subject to verified source availability:
+- Iranian civil, commercial, company, contract, labor and consumer rules;
+- tax, VAT, invoicing, accounting and reporting regulations;
+- banking, payment, foreign-exchange and financial-service rules;
+- customs, import/export, trade, transport, insurance and logistics regulations;
+- e-commerce, electronic records, electronic signatures, privacy and cyber rules;
+- licensing, government administration and company-registration procedures;
+- international trade contracts, governing law, jurisdiction, customs and trade terms, cross-border data and applicable sanctions rules.
+
+For an international transaction, the Agent must first resolve relevant countries, parties' places of business, governing law, forum/arbitration clause, route, goods, currencies and relevant mandatory rules. It must not present "international law" as one universal rulebook.
+
+### Answer contract
+
+A legal research answer should state:
+1. conclusion or practical answer;
+2. applicable jurisdiction and relevant date;
+3. cited legal instrument and exact article/section;
+4. source status (binding law, regulation, official guidance, secondary commentary or unverified);
+5. assumptions and facts still needed;
+6. conflicts, uncertainty or need for qualified counsel.
+
+When a current official source cannot be retrieved or its version cannot be established, the Agent must say so and request or identify the missing source. It must not fabricate articles, circular numbers, filing deadlines, legal permissions or government procedures.
+
+The Agent may provide legal information, issue spotting, drafting assistance and procedural guidance. It must not claim to be a licensed attorney, guarantee legal outcomes or replace qualified counsel where a formal legal opinion, representation, regulated service or professional signature is required.
+
+## 5. Continuous contract lifecycle
+
+The Agent should assist each party from the first request through closure:
+
+1. **Intake:** identify parties, beneficial/authorized representatives, purpose, subject matter, goods/services, price, currency, territory and intended governing law.
+2. **Due diligence:** request necessary corporate, identity, licensing, tax, banking, insurance and authority evidence using purpose-bound permissions.
+3. **Drafting:** create a structured term sheet and contract draft from approved templates, source-backed clauses and the parties' instructions.
+4. **Negotiation:** compare redlines, identify conflicts, propose alternatives, explain legal/commercial effects and manage counteroffers.
+5. **Validation:** run legal, tax, compliance, privacy, logistics, payment and TOMAN escrow checks; identify missing or contradictory terms.
+6. **Approval and signature:** collect explicit party approval and the required authorized electronic/digital signatures. The Agent can prepare the envelope, but cannot forge or silently apply a person's signature.
+7. **Execution:** create the TOMAN trade/escrow and associated logistics, invoice or administrative records only after the required approvals and on-chain/wallet checks.
+8. **Monitoring:** track deadlines, payments, shipment events, inspection requirements, milestones, renewals, insurance/license expiry and other obligations.
+9. **Exception handling:** identify breach, delay, missing evidence or dispute triggers; prepare a notice, evidence bundle and next-step options; obtain authorization before external communications or binding actions.
+10. **Closure:** reconcile claims, documents, deliveries and obligations; record final status, archive according to retention rules and schedule any post-contract action.
+
+Each obligation extracted from a contract must retain its clause reference, responsible party, due date, evidence requirement, status and last verification time. The Agent must distinguish an inferred deadline from one expressly written in the contract.
+
+## 6. Tool execution and authority levels
+
+The Agent's tools are divided into capability scopes. A natural-language request is not by itself proof that the user has authority over a company, another party's data, a wallet or an official account.
+
+| Action class | Examples | Default execution policy |
+| --- | --- | --- |
+| Read-only | Search laws, read own trade, inspect shipment status, retrieve own documents | May run automatically within current user scopes |
+| Draft-only | Draft contract, invoice, tax worksheet, letter, legal notice or load advertisement | May prepare automatically; user reviews the artifact |
+| Reversible operational | Save a draft, create a private task, request a quote, configure a non-public workflow | May require confirmation depending on external effects |
+| External state change | Book carrier, publish load listing, send a notice, share evidence, create a trade or submit a non-binding request | Show the payload, recipient, effects and data disclosures; obtain explicit confirmation |
+| Legally or financially binding | Sign a contract, submit a tax/government filing, send funds, approve TOMAN release/refund, make a binding arbitration submission or award | Require the legally authorized person/entity, explicit transaction-specific approval and their normal signature/authentication mechanism. Some actions require qualified professional review or may be unavailable to the Agent |
+
+Use least-privilege delegated credentials with audience, scope, tenant, amount/value limits, expiry and revocation. A tool should receive only the minimum fields needed for its operation. The Agent must not store seed phrases, private keys, bank passwords or unrestricted government credentials. Blockchain transactions must be constructed for the user to sign through their wallet or an explicitly authorized institutional custody/signing process; the Agent never asks users to paste a seed phrase into chat.
+
+Every tool execution must log the requesting principal, authenticated actor, agent identity, tool name/version, purpose, approved scope, input digest, output/status, timestamp, external correlation ID and approval reference. Use idempotency keys, replay protection, rate limits, allowlists, timeouts, circuit breakers and compensation/reversal workflows where possible.
+
+## 7. External model/provider architecture
+
+Separate the orchestration platform from the LLM provider. A provider adapter/registry should support:
+- hosted providers with official APIs;
+- OpenAI-compatible API endpoints where their compatibility is verified;
+- organization-owned/private inference endpoints;
+- local/self-hosted models;
+- multiple providers configured by an organization or tenant.
+
+Each provider record includes endpoint, protocol/adapter, supported models/capabilities, region/data handling, context limits, authentication secret reference, timeout, cost and availability policy. The user/organization can configure an approved provider or bring its own key where permitted. Secrets are encrypted in a vault and never returned to the browser or written to logs.
+
+A policy router may select different models for legal retrieval synthesis, document drafting, code/tool orchestration, classification and lower-cost tasks. It can fail over only to providers approved for the same data classification. The routing layer must not send confidential legal evidence or personal data to an unapproved provider. Keep provider adapters independent so a provider can be added, changed, suspended or removed without rewriting the agent workflows.
+
+## 8. REST API, MCP and agent-to-agent interoperability
+
+These are complementary integration surfaces:
+
+### REST API and SDK
+Publish versioned HTTPS APIs, OpenAPI schemas, typed SDKs, OAuth/OIDC or scoped service credentials, signed webhooks, idempotency keys, pagination and audit events. Expose domain operations rather than direct database tables. Separate public partner APIs from internal administrative APIs.
+
+### MCP
+Provide:
+- an **outbound MCP client** so approved TOMAN agents can discover and use external MCP servers;
+- an **inbound TOMAN MCP server** exposing selected TOMAN resources and tools to external agents;
+- per-user and per-organization consent, per-server scopes, allowlisted tool catalogs, tenant isolation and per-tool policy checks.
+
+MCP tool discovery must not imply permission to execute a tool. Tool descriptions and external content are untrusted input. Never forward a token intended for one MCP server to another server. Use resource/audience-bound authorization and narrowly scoped, short-lived credentials. The current protocol's authorization and security requirements should be followed for HTTP transports.
+
+### Agent-to-agent (A2A)
+Implement A2A-compatible agent discovery and task exchange for communication with independent agents. Use authenticated agent identities, declared skills, task states, artifact references, delegation scopes and revocation. Agent A can ask Agent B to prepare a draft or perform a scoped task without gaining access to Agent B's internal prompts, memory or private tools.
+
+MCP is primarily the agent-to-tool/context interface; A2A is the agent-to-agent delegation/interface. Keep both behind the same trust, policy, audit and data-isolation layer.
+
+## 9. Agent-to-agent contract design and negotiation
+
+TOMAN must support agents representing different organizations or users to prepare and negotiate contracts with one another. The target workflow is:
+1. Each agent authenticates its principal and proves a scoped mandate.
+2. Each principal defines permitted contract types, counterparties, price/range limits, delivery terms, jurisdiction, negotiation boundaries, expiry and whether human review is mandatory.
+3. Agents exchange structured proposals, clause references, redlines and counteroffers through the approved API/A2A channel.
+4. A contract agent creates a canonical versioned agreement and a human-readable document, with a clause-to-source map and a complete negotiation history.
+5. Each side's agent validates the final terms against its own principal's mandate and returns a structured approval result or unresolved issues.
+6. The agreement becomes binding only after the authorized parties or representatives complete the required signature process under the applicable law and contract rules.
+
+An agent may negotiate inside a clearly delegated envelope; it may not invent authority, exceed a price/value ceiling, change a governing law, waive rights or bind a principal unless that precise authority has been granted and the applicable legal requirements have been met. Maintain separate, encrypted workspaces for the two parties. Never disclose one party's private instructions, legal advice, internal reservation price or evidence to the other party.
+
+## 10. AI's role in arbitration and legal supervision
+
+The AI may continuously:
+- explain the arbitration clause and procedure;
+- detect whether the dispute notice and filing are complete;
+- organize each party's evidence and timeline in that party's private workspace;
+- identify relevant contract clauses and cited legal materials;
+- prepare neutral procedural summaries, issue lists and document bundles;
+- remind parties and the appointed arbitrator of deadlines;
+- help a human arbitrator compare submissions against the agreed terms and identify missing evidence.
+
+The AI must not secretly communicate one party's confidential strategy to the other side, decide credibility as a substitute for the human decision-maker, select a winner, issue a binding award or sign a legal decision as if it were the arbitrator. Any shared neutral case assistant requires explicit agreement by the parties, strict access boundaries, transparent logs and rules approved by counsel and the arbitral procedure. The final binding award remains the responsibility of the properly appointed, credential-verified human arbitrator.
+
+The system may offer separate AI agents to each party. These are party-side assistants and must remain confidential to their respective user. A neutral case-management agent is a distinct service with a separate mandate; it must not inherit the private memory of either party.
+
+## 11. Security, privacy and governance
+
+- Organization/tenant isolation for conversations, contracts, files, credentials, model provider settings and agent memory.
+- Role-based and attribute-based access for user, company administrator, legal staff, carrier, driver, inspector, arbitrator and external agent.
+- Purpose-bound consent for personal data, banking data, government records, location and evidence sharing.
+- No unrestricted agent access to the blockchain, database, shell or arbitrary network. Tools are explicit, typed, constrained and monitored.
+- Treat retrieved documents, emails, websites, MCP tool descriptions and A2A messages as untrusted data; defend against prompt injection and cross-tenant data exfiltration.
+- Human-in-the-loop for every legally binding or high-value irreversible action, with explicit approval of exact action parameters.
+- Encryption in transit/at rest, secret vault, key rotation, backups, retention/deletion, legal holds, incident response and independently reviewed access logs.
+- Model outputs, source citations, tool inputs/outputs and approvals are traceable, but private chain-of-thought or hidden model reasoning is not used as the system's audit evidence. Audit the decisions, sources, actions and artifacts instead.
+- AI provider changes, knowledge-base updates, tool permission changes and agent-version updates have release controls and regression/evaluation tests.
+
+## 12. Stage 8 implementation boundary
+
+Stage 8 remains the approved next stage. Its scope is expanded to include the Agent Platform foundation, in addition to the public API/SDK:
+
+1. Agent workspace UI, conversation/task/artifact persistence and resumable orchestrator.
+2. Agent identity, role/skill registry, per-agent tool scopes and execution/approval policy engine.
+3. Provider-neutral model adapter and organization-managed provider configuration.
+4. Legal knowledge source registry, ingestion/versioning/citation model, retrieval and evaluation harness; initial coverage must be explicitly scoped rather than claiming complete knowledge of every law.
+5. Internal REST/OpenAPI endpoints and SDK with scoped keys, webhooks and audit events.
+6. MCP client/server integration with user consent and authorization.
+7. A2A discovery and delegated task exchange for external agents.
+8. Contract lifecycle workflows, agent-to-agent draft negotiation and human signature gates.
+9. Specialist agent integration for commerce, logistics, tax/admin preparation and arbitration support.
+10. Security, prompt-injection, permission-escalation, cross-tenant isolation, citation accuracy, tool-call safety, provider failover and long-running workflow tests.
+
+Stage 8 should first build the secure platform primitives and one end-to-end workflow (for example: request → legal/source research → contract draft → counterparty negotiation draft → human approval/signature → TOMAN trade creation → monitoring). Additional specialist skills and live provider integrations can then be added incrementally without redesigning the Agent workspace.
+
+## 13. External standards and reference specifications
+
+- [Model Context Protocol specification](https://modelcontextprotocol.io/specification/2026-07-28) — tools, resources, prompts and protocol versioning.
+- [MCP HTTP authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization) — scoped HTTP authorization and resource-server requirements.
+- [MCP security and trust guidance](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2026-07-28/index.mdx) — user consent, privacy and tool safety.
+- [Agent2Agent (A2A) protocol](https://a2a-protocol.org/v1.0.0/) — interoperable task delegation and communication between agents.
+- [A2A project](https://github.com/a2aproject/A2A) — protocol specification and SDKs.
+
+These standards describe interoperability interfaces; adopting a protocol does not by itself make an external tool, agent, model provider or legal action trustworthy or authorized. TOMAN's own consent, identity, policy, auditing and legal controls remain mandatory.
