@@ -30,7 +30,7 @@ This roadmap is the delivery order for the proposed TOMAN system. A phase is com
 
 ## Current implementation snapshot
 
-The development branch contains the Solidity oracle registry, consent registry, and attestation verifier, plus an initial provider-neutral TypeScript gateway core under `oracle-gateway/`. Gateway CI runs its Node tests and TypeScript type-check. This is partial progress within Phase 3, not phase completion: concrete EIP-712/keccak encoding, durable nonce/consent/idempotency/audit services, KMS/HSM signing, authenticated service transport, encrypted storage adapter, and a real authorized provider adapter are still outstanding.
+The development branch contains the Solidity oracle registry, consent registry, and attestation verifier, plus a provider-neutral TypeScript gateway core under `oracle-gateway/`. It now includes concrete viem EIP-712 hashing, scope/evidence hashing, claim-specific signer selection, a verifier-backed nonce source, and a client that checks the on-chain digest before submitting `verifyAndStore`. Gateway CI runs Node tests and TypeScript type-check. Phase 3 is still partial: durable nonce reservations, consent/policy/idempotency/audit services, KMS/HSM signing, authenticated transport, encrypted evidence backend, a local-chain end-to-end test, and authorized provider adapters remain outstanding.
 
 ## Completion reporting
 
