@@ -35,9 +35,9 @@ export class OracleGateway {
         const policy = await this.deps.policies.get(request.claimType);
         if (!policy?.enabled || !Number.isSafeInteger(policy.maxLifetimeSeconds) || policy.maxLifetimeSeconds <= 0 ||
             !Number.isSafeInteger(policy.quorum) || policy.quorum < 1 || policy.quorum > 16 ||
-            policy.requiredProviders.length < policy.quorum || policy.requiredSigners.length < policy.quorum ||
-            policy.requiredSigners.length > 16 || new Set(policy.requiredSigners.map((address) => address.toLowerCase())).size !== policy.requiredSigners.length ||
-            policy.requiredSigners.some((address) => !/^0x[0-9a-fA-F]{40}$/.test(address))) {
+            policy.requiredProviders.length < policy.quorum || policy.authorizedSigners.length < policy.quorum ||
+            policy.authorizedSigners.length > 16 || new Set(policy.authorizedSigners.map((address) => address.toLowerCase())).size !== policy.authorizedSigners.length ||
+            policy.authorizedSigners.some((address) => !/^0x[0-9a-fA-F]{40}$/.test(address))) {
           throw new GatewayError("CLAIM_POLICY_UNAVAILABLE", "Claim policy or signer quorum is disabled or invalid");
         }
         if (policy.consentRequired) {
@@ -109,13 +109,14 @@ export class OracleGateway {
         }
         const digest = await this.deps.encoder.digest(payload);
         const configuredSigners = new Map(this.deps.signers.map((signer) => [signer.address.toLowerCase(), signer]));
-        const orderedSigners = [...policy.requiredSigners]
-          .map((address) => {
-            const signer = configuredSigners.get(address.toLowerCase());
-            if (!signer) throw new GatewayError("SIGNER_UNAVAILABLE", "A required claim signer is not configured");
-            return signer;
-          })
-          .sort((a, b) => a.address.toLowerCase().localeCompare(b.address.toLowerCase()));
+        const orderedSigners = policy.authorizedSigners
+          .map((address) => configuredSigners.get(address.toLowerCase()))
+          .filter((signer): signer is OracleSigner => signer !== undefined)
+          .sort((a, b) => a.address.toLowerCase().localeCompare(b.address.toLowerCase()))
+          .slice(0, policy.quorum);
+        if (orderedSigners.length < policy.quorum) {
+          throw new GatewayError("SIGNER_QUORUM_UNAVAILABLE", "Configured claim signers cannot satisfy the required quorum");
+        }
         if (new Set(orderedSigners.map((signer) => signer.address.toLowerCase())).size !== orderedSigners.length) {
           throw new GatewayError("INVALID_SIGNER_POLICY", "Required signer addresses must be unique");
         }
