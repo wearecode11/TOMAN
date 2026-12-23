@@ -214,7 +214,27 @@ async function preflight() {
     "TomanTimelock", "IdentityRegistry", "HolderAssembly", "CoalitionManager", "DualChamberGovernor"
   ];
   for (const name of names) await loadArtifact(name);
-  log("Preflight passed: chain ID, deployer account, thirteen unique operational/signing wallets and ten compiled artifacts are present.");
+
+  const thresholdSigners = [
+    state.roles.redemptionOperator,
+    state.roles.redemptionSigner2,
+    state.roles.redemptionSigner3,
+    state.roles.redemptionSigner4,
+    state.roles.redemptionSigner5,
+    state.roles.emergencySigner1,
+    state.roles.emergencySigner2,
+    state.roles.emergencySigner3,
+    state.roles.emergencySigner4,
+    state.roles.emergencySigner5
+  ];
+  for (const address of thresholdSigners) {
+    const code = await provider.getCode(address);
+    if (code && code !== "0x") {
+      throw new Error("Threshold signers must be EOA addresses with ECDSA keys. ERC-1271/Safe contract wallets are not supported by the current signer verification.");
+    }
+  }
+
+  log("Preflight passed: chain ID, deployer account, thirteen unique operational/signing wallets, ten artifacts and ten EOA threshold signers are present.");
   log("DOTO balance: " + formatEther(balance) + ". Exact cost depends on live gas and bytecode; this tool does not promise that a fixed balance is sufficient.");
   return { roles: state.roles, balance };
 }
