@@ -3,9 +3,11 @@ pragma solidity ^0.8.27;
 
 import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
 import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {IDotOneV3Factory} from "./interfaces/IDotOneV3Factory.sol";
 import {IDotOneV3PositionManager} from "./interfaces/IDotOneV3PositionManager.sol";
 import {IDotOneV3SwapRouter} from "./interfaces/IDotOneV3SwapRouter.sol";
+import {ITomanMarketPriceOracle} from "./interfaces/ITomanMarketPriceOracle.sol";
 
 /// @title TomanMarketRegistry
 /// @notice Governance-controlled allowlist for TOMAN's DotOneSwap V3 spot markets.
@@ -31,16 +33,22 @@ contract TomanMarketRegistry is AccessControl {
     }
 
     struct PriceConfig {
-        uint160 referenceSqrtPriceX96;
         uint16 maxDeviationBps;
         bool configured;
     }
+
+    bytes32 public constant IRR_PER_USDT = keccak256("IRR_PER_USDT");
+    bytes32 public constant IRR_PER_DAI = keccak256("IRR_PER_DAI");
+    bytes32 public constant USDT_PER_DOTO = keccak256("USDT_PER_DOTO");
+    uint256 private constant PRICE_WAD = 1e18;
+    uint256 private constant Q192 = uint256(1) << 192;
 
     address public immutable tomanToken;
     IDotOneV3Factory public immutable v3Factory;
     IDotOneV3PositionManager public immutable positionManager;
     IDotOneV3SwapRouter public immutable swapRouter;
     address public immutable wrappedNativeToken;
+    ITomanMarketPriceOracle public immutable priceOracle;
 
     mapping(QuoteAssetKind kind => QuoteAssetConfig config) private _quoteAssets;
     mapping(QuoteAssetKind kind => PriceConfig config) private _priceConfigs;
@@ -55,6 +63,8 @@ contract TomanMarketRegistry is AccessControl {
     error ExternalFactoryMismatch(address expected, address actual);
     error ExternalWrappedNativeMismatch(address expected, address actual);
     error InvalidWrappedNativeToken(address wrapper);
+    error InvalidPriceOracle(address oracle);
+    error PriceOutsideSqrtBounds(uint256 sqrtPriceX96);
     error InvalidQuoteAsset(address token);
     error QuoteAssetAlreadyUsed(address token);
     error QuoteAssetNotConfigured(QuoteAssetKind kind);
@@ -75,10 +85,9 @@ contract TomanMarketRegistry is AccessControl {
     );
     event QuoteAssetEnabled(QuoteAssetKind indexed kind, address indexed token, bool enabled);
     event FeeTierStatusChanged(uint24 indexed fee, int24 tickSpacing, bool enabled);
-    event MarketPriceConfigured(
+    event MarketPricePolicyChanged(
         QuoteAssetKind indexed kind,
         address indexed quoteToken,
-        uint160 referenceSqrtPriceX96,
         uint16 maxDeviationBps
     );
 
@@ -87,7 +96,8 @@ contract TomanMarketRegistry is AccessControl {
         address tomanToken_,
         address factory_,
         address positionManager_,
-        address swapRouter_
+        address swapRouter_,
+        address priceOracle_
     ) {
         if (block.chainid != DOTONE_CHAIN_ID) revert WrongChain(block.chainid);
         if (
@@ -95,13 +105,15 @@ contract TomanMarketRegistry is AccessControl {
             tomanToken_ == address(0) ||
             factory_ == address(0) ||
             positionManager_ == address(0) ||
-            swapRouter_ == address(0)
+            swapRouter_ == address(0) ||
+            priceOracle_ == address(0)
         ) revert ZeroAddress();
 
         _requireCode(tomanToken_);
         _requireCode(factory_);
         _requireCode(positionManager_);
         _requireCode(swapRouter_);
+        _requireCode(priceOracle_);
 
         address managerFactory = IDotOneV3PositionManager(positionManager_).factory();
         if (managerFactory != factory_) revert ExternalFactoryMismatch(factory_, managerFactory);
@@ -128,6 +140,7 @@ contract TomanMarketRegistry is AccessControl {
         positionManager = IDotOneV3PositionManager(positionManager_);
         swapRouter = IDotOneV3SwapRouter(swapRouter_);
         wrappedNativeToken = managerWrappedNative;
+        priceOracle = ITomanMarketPriceOracle(priceOracle_);
 
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
 
@@ -229,29 +242,65 @@ contract TomanMarketRegistry is AccessControl {
         emit FeeTierStatusChanged(fee, spacing, enabled);
     }
 
-    /// @notice Store a governance-approved reference pool price in raw token1/token0 sqrt-X96 units.
-    /// @dev Derive this off-chain from the approved oracle and token decimals; the contract does not infer a price.
-    function setMarketPriceConfig(
-        QuoteAssetKind kind,
-        uint160 referenceSqrtPriceX96,
-        uint16 maxDeviationBps
-    ) external onlyRole(DEFAULT_ADMIN_ROLE) {
+    /// @notice Approve only the permitted spot-pool deviation; reference price is always read live from TomanPriceOracle.
+    /// @dev Oracle freshness and circuit-breaker checks run on every pool creation.
+    function setMarketPricePolicy(QuoteAssetKind kind, uint16 maxDeviationBps)
+        external
+        onlyRole(DEFAULT_ADMIN_ROLE)
+    {
         QuoteAssetConfig storage quote = _quoteAssets[kind];
         if (quote.token == address(0)) revert InvalidPriceConfiguration();
         _assertQuoteAssetIntegrity(quote);
-        if (
-            referenceSqrtPriceX96 <= MIN_SQRT_PRICE_X96 ||
-            referenceSqrtPriceX96 >= MAX_SQRT_PRICE_X96 ||
-            maxDeviationBps > MAX_SQRT_PRICE_DEVIATION_BPS
-        ) revert InvalidPriceConfiguration();
+        if (maxDeviationBps > MAX_SQRT_PRICE_DEVIATION_BPS) revert InvalidPriceConfiguration();
 
         _priceConfigs[kind] = PriceConfig({
-            referenceSqrtPriceX96: referenceSqrtPriceX96,
             maxDeviationBps: maxDeviationBps,
             configured: true
         });
 
-        emit MarketPriceConfigured(kind, quote.token, referenceSqrtPriceX96, maxDeviationBps);
+        emit MarketPricePolicyChanged(kind, quote.token, maxDeviationBps);
+    }
+
+    /// @notice Compute the current Q96 pool reference from fresh oracle values and actual token decimals.
+    /// @dev For WDOTO, compose USDT_PER_DOTO × IRR_PER_USDT; all oracle reads enforce pair freshness/circuit breakers.
+    function getCurrentMarketPrice(address quoteToken)
+        external
+        view
+        returns (uint160 referenceSqrtPriceX96, uint16 maxDeviationBps, uint64 observedAt)
+    {
+        if (!isKnownQuoteAsset[quoteToken]) revert UnknownQuoteAsset(quoteToken);
+        QuoteAssetKind kind = _quoteKindByToken[quoteToken];
+        QuoteAssetConfig storage quote = _quoteAssets[kind];
+        PriceConfig memory policy = _priceConfigs[kind];
+        if (!quote.enabled || !policy.configured) revert InvalidPriceConfiguration();
+        _assertQuoteAssetIntegrity(quote);
+
+        uint256 irrPerQuoteWad;
+        if (kind == QuoteAssetKind.USDT) {
+            (irrPerQuoteWad, observedAt) = priceOracle.getPrice(IRR_PER_USDT);
+        } else if (kind == QuoteAssetKind.DAI) {
+            (irrPerQuoteWad, observedAt) = priceOracle.getPrice(IRR_PER_DAI);
+        } else {
+            (uint256 usdtPerDotoWad, uint64 dotoObservedAt) = priceOracle.getPrice(USDT_PER_DOTO);
+            (uint256 irrPerUsdtWad, uint64 usdtObservedAt) = priceOracle.getPrice(IRR_PER_USDT);
+            irrPerQuoteWad = Math.mulDiv(usdtPerDotoWad, irrPerUsdtWad, PRICE_WAD);
+            observedAt = dotoObservedAt < usdtObservedAt ? dotoObservedAt : usdtObservedAt;
+        }
+
+        if (irrPerQuoteWad == 0) revert InvalidPriceConfiguration();
+        bool tomanIsToken0 = tomanToken < quoteToken;
+        uint256 quoteUnit = 10 ** uint256(quote.decimals);
+        uint256 numerator = tomanIsToken0 ? 10 * quoteUnit : irrPerQuoteWad;
+        uint256 denominator = tomanIsToken0 ? irrPerQuoteWad : 10 * quoteUnit;
+        uint256 ratioX192 = Math.mulDiv(numerator, Q192, denominator);
+        uint256 sqrtPrice = Math.sqrt(ratioX192);
+
+        if (
+            sqrtPrice <= MIN_SQRT_PRICE_X96 ||
+            sqrtPrice >= MAX_SQRT_PRICE_X96
+        ) revert PriceOutsideSqrtBounds(sqrtPrice);
+
+        return (uint160(sqrtPrice), policy.maxDeviationBps, observedAt);
     }
 
     function quoteAsset(QuoteAssetKind kind)
@@ -266,10 +315,10 @@ contract TomanMarketRegistry is AccessControl {
     function marketPriceConfig(QuoteAssetKind kind)
         external
         view
-        returns (uint160 referenceSqrtPriceX96, uint16 maxDeviationBps, bool configured)
+        returns (uint16 maxDeviationBps, bool configured)
     {
         PriceConfig memory config = _priceConfigs[kind];
-        return (config.referenceSqrtPriceX96, config.maxDeviationBps, config.configured);
+        return (config.maxDeviationBps, config.configured);
     }
 
     function kindForQuoteToken(address token) external view returns (QuoteAssetKind) {
@@ -300,7 +349,6 @@ contract TomanMarketRegistry is AccessControl {
         QuoteAssetKind kind = _quoteKindByToken[quoteToken];
         PriceConfig memory config = _priceConfigs[kind];
         return (
-            config.referenceSqrtPriceX96,
             config.maxDeviationBps,
             _quoteAssets[kind].enabled &&
             _quoteAssets[kind].token.codehash == _quoteAssets[kind].runtimeCodeHash &&
