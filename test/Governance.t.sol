@@ -253,6 +253,92 @@ contract GovernanceTest is Test {
         holderAssemblyContract.delegate(alice);
     }
 
+
+    function testEIP712DelegationAndDirectChangeInvalidateOldSignature() public {
+        uint256 privateKey = 0xA11CE;
+        address member = vm.addr(privateKey);
+        identities.registerIdentity(member, keccak256("identity-signature-member"));
+
+        uint256 deadline = block.timestamp + 1 days;
+        uint256 nonce = holderAssemblyContract.nonces(member);
+        bytes32 domainTypeHash = keccak256(
+            "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"
+        );
+        bytes32 domainSeparator = keccak256(
+            abi.encode(
+                domainTypeHash,
+                keccak256("TOMAN Holder Delegation"),
+                keccak256("1"),
+                block.chainid,
+                address(holderAssemblyContract)
+            )
+        );
+        bytes32 structHash = keccak256(
+            abi.encode(
+                holderAssemblyContract.DELEGATION_TYPEHASH(),
+                member,
+                bob,
+                nonce,
+                deadline
+            )
+        );
+        bytes32 digest = keccak256(abi.encodePacked("\\x19\\x01", domainSeparator, structHash));
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(privateKey, digest);
+        bytes memory signature = abi.encodePacked(r, s, v);
+
+        vm.prank(outsider);
+        holderAssemblyContract.delegateBySig(member, bob, deadline, signature);
+        assertEq(holderAssemblyContract.getVotes(bob), 2);
+        assertEq(holderAssemblyContract.nonces(member), 1);
+
+        vm.prank(member);
+        holderAssemblyContract.delegate(member);
+        assertEq(holderAssemblyContract.getVotes(bob), 1);
+        assertEq(holderAssemblyContract.getVotes(member), 1);
+        assertEq(holderAssemblyContract.nonces(member), 2);
+
+        vm.expectRevert();
+        vm.prank(outsider);
+        holderAssemblyContract.delegateBySig(member, bob, deadline, signature);
+    }
+
+    function testWalletRecoveryPreservesOneHumanVoteAndDelegation() public {
+        vm.prank(alice);
+        holderAssemblyContract.delegate(bob);
+        vm.roll(block.number + 1);
+        uint256 beforeRecoverySnapshot = block.number - 1;
+
+        address replacement = makeAddr("alice-replacement-wallet");
+        bytes32 commitment = identities.identityCommitmentOf(alice);
+        identities.replaceWallet(alice, replacement, keccak256("verified-wallet-recovery"));
+
+        assertFalse(identities.isVerified(alice));
+        assertTrue(identities.isVerified(replacement));
+        assertEq(holderAssemblyContract.memberCount(), 3);
+
+        vm.roll(block.number + 1);
+        uint256 afterRecoverySnapshot = block.number - 1;
+        assertEq(holderAssemblyContract.getPastMemberCount(beforeRecoverySnapshot), 3);
+        assertEq(holderAssemblyContract.getPastMemberCount(afterRecoverySnapshot), 3);
+        assertEq(holderAssemblyContract.getPastVotes(bob, beforeRecoverySnapshot), 2);
+        assertEq(holderAssemblyContract.getPastVotes(bob, afterRecoverySnapshot), 2);
+        assertEq(identities.activeWalletForCommitment(commitment), replacement);
+    }
+
+    function testIdentityRevocationRemovesCurrentHumanVotingUnitButNotPastSnapshot() public {
+        vm.roll(block.number + 1);
+        uint256 beforeRevocationSnapshot = block.number - 1;
+
+        identities.revokeIdentity(carol, keccak256("verified-revocation-reason"));
+        vm.roll(block.number + 1);
+        uint256 afterRevocationSnapshot = block.number - 1;
+
+        assertEq(holderAssemblyContract.getPastMemberCount(beforeRevocationSnapshot), 3);
+        assertEq(holderAssemblyContract.getPastVotes(carol, beforeRevocationSnapshot), 1);
+        assertEq(holderAssemblyContract.getPastMemberCount(afterRevocationSnapshot), 2);
+        assertEq(holderAssemblyContract.getPastVotes(carol, afterRevocationSnapshot), 0);
+    }
+
     function testCannotLowerTimelockBelow72Hours() public {
         vm.expectRevert(
             abi.encodeWithSelector(
