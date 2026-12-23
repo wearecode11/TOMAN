@@ -82,9 +82,6 @@ export class AgentStoreA2ATaskStore implements TaskStore {
       if (params.historyLength !== undefined && params.historyLength >= 0) {
         copy.history = params.historyLength === 0 ? [] : copy.history.slice(-params.historyLength);
       }
-      if (params.timelineLength !== undefined && params.timelineLength >= 0) {
-        copy.timeline = params.timelineLength === 0 ? [] : (copy.timeline ?? []).slice(-params.timelineLength);
-      }
       return copy;
     });
 
