@@ -186,6 +186,42 @@ contract GovernanceTest is Test {
         );
     }
 
+    function testTokenChamberVoteWeightIsProportionalToTOMAN() public {
+        bytes32 proposalId = _createProposal();
+
+        vm.prank(alice);
+        governor.castTokenVote(proposalId, 1);
+        vm.prank(bob);
+        governor.castTokenVote(proposalId, 0);
+
+        (uint256 tokenAgainst, uint256 tokenFor,,,,) = governor.proposalVotes(proposalId);
+        assertEq(tokenFor, 600 ether);
+        assertEq(tokenAgainst, 400 ether);
+    }
+
+    function testHolderChamberFailureDefeatsProposalEvenIfTokenChamberApproves() public {
+        bytes32 proposalId = _createProposal();
+
+        vm.prank(alice);
+        governor.castTokenVote(proposalId, 1);
+        vm.prank(bob);
+        governor.castTokenVote(proposalId, 1);
+
+        vm.prank(alice);
+        governor.castHolderVote(proposalId, 1);
+        vm.prank(bob);
+        governor.castHolderVote(proposalId, 0);
+        vm.prank(carol);
+        governor.castHolderVote(proposalId, 0);
+
+        vm.warp(governor.proposalDeadline(proposalId) + 1);
+        assertFalse(governor.proposalSucceeded(proposalId));
+        assertEq(
+            uint256(governor.state(proposalId)),
+            uint256(DualChamberGovernor.ProposalState.Defeated)
+        );
+    }
+
     function testTokenChamberFailureDefeatsProposalEvenIfHumansApprove() public {
         bytes32 proposalId = _createProposal();
 
