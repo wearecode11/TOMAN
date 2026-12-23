@@ -110,6 +110,7 @@ contract DualChamberGovernor {
     error ProposalCancelled(bytes32 proposalId);
     error AlreadyVoted(bytes32 proposalId, address voter);
     error NoVotingPower(address voter);
+    error NotVerifiedRepresentative(address representative);
     error InvalidSupport(uint8 support);
     error NotProposer();
     error TimelockDelayTooShort(uint256 actualDelay);
@@ -217,6 +218,9 @@ contract DualChamberGovernor {
     /// @notice One representative may cast the aggregate weight delegated to them at the proposal snapshot.
     function castHolderVote(bytes32 proposalId, uint8 support) external {
         Proposal storage proposal = _activeProposal(proposalId);
+        if (!identityRegistry.isVerified(msg.sender)) {
+            revert NotVerifiedRepresentative(msg.sender);
+        }
         if (support > 2) revert InvalidSupport(support);
         if (hasVotedHolder[proposalId][msg.sender]) revert AlreadyVoted(proposalId, msg.sender);
 
