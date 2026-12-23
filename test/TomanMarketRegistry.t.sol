@@ -12,7 +12,7 @@ import {IDotOneV3PositionManager} from "../src/markets/interfaces/IDotOneV3Posit
 contract MockMarketERC20 {
     string public name;
     string public symbol;
-    uint8 public immutable decimals;
+    uint8 public decimals;
     mapping(address => uint256) public balanceOf;
     mapping(address => mapping(address => uint256)) public allowance;
 
@@ -24,6 +24,10 @@ contract MockMarketERC20 {
 
     function mint(address to, uint256 amount) external {
         balanceOf[to] += amount;
+    }
+
+    function setDecimals(uint8 nextDecimals) external {
+        decimals = nextDecimals;
     }
 
     function approve(address spender, uint256 amount) external returns (bool) {
@@ -330,6 +334,38 @@ contract TomanMarketRegistryTest is Test {
         assertFalse(registry.isSupportedMarket(address(toman), address(usdt), 10_000));
         assertFalse(registry.isSupportedMarket(address(toman), address(usdt), 2_500));
         assertFalse(registry.isSupportedMarket(address(usdt), address(0xBEEF), 500));
+    }
+
+    function testFactoryFeeTiersAreDiscoveredButDisabledByDefault() public {
+        TomanMarketRegistry freshRegistry = new TomanMarketRegistry(
+            address(this),
+            address(toman),
+            address(factory),
+            address(manager),
+            address(router)
+        );
+
+        assertEq(freshRegistry.factoryFeeTickSpacing(500), 10);
+        assertEq(freshRegistry.factoryFeeTickSpacing(3_000), 60);
+        assertEq(freshRegistry.factoryFeeTickSpacing(10_000), 200);
+        assertFalse(freshRegistry.feeTierEnabled(500));
+        assertFalse(freshRegistry.feeTierEnabled(3_000));
+        assertFalse(freshRegistry.feeTierEnabled(10_000));
+    }
+
+    function testQuoteAssetDecimalsDriftDisablesMarketAndReenableFails() public {
+        usdt.setDecimals(18);
+        assertFalse(registry.isSupportedMarket(address(toman), address(usdt), 500));
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                TomanMarketRegistry.QuoteAssetDecimalsChanged.selector,
+                address(usdt),
+                6,
+                18
+            )
+        );
+        registry.setQuoteAssetEnabled(TomanMarketRegistry.QuoteAssetKind.USDT, true);
     }
 
     function testQuoteAssetCodeHashAndDecimalsAreRecorded() public view {
