@@ -41,6 +41,20 @@ const DELIVERY_TYPES = {
     {name:"evidenceHash",type:"bytes32"},{name:"deliveredAt",type:"uint64"},{name:"validUntil",type:"uint64"}
   ]
 };
+const CASE_REGISTRATION_TYPES = {
+  DisputeRegistration: [
+    {name:"tradeId",type:"uint256"},{name:"actor",type:"address"},
+    {name:"evidenceHash",type:"bytes32"},{name:"evidenceIdsHash",type:"bytes32"},
+    {name:"deadline",type:"uint64"},{name:"nonce",type:"uint256"}
+  ]
+};
+const ARBITRATION_DECISION_TYPES = {
+  ArbitrationDecision: [
+    {name:"tradeId",type:"uint256"},{name:"sellerAward",type:"uint128"},
+    {name:"buyerRefund",type:"uint128"},{name:"decisionHash",type:"bytes32"},
+    {name:"deadline",type:"uint64"},{name:"nonce",type:"uint256"}
+  ]
+};
 const EVIDENCE_ACCESS_TYPES = {
   EvidenceAccess: [
     {name:"evidenceIdHash",type:"bytes32"},{name:"reader",type:"address"},
@@ -377,18 +391,66 @@ async function raiseDispute() {
   const c = escrowWithSigner();
   const buyer = await c.buyer(), seller = await c.seller();
   if (account.toLowerCase() !== buyer.toLowerCase() && account.toLowerCase() !== seller.toLowerCase()) throw new Error("Only buyer or seller may open a dispute.");
-  const tx = await c.raiseDispute($("disputeHash").value.trim());
-  log("Dispute opened " + tx.hash); await tx.wait(); await loadTrade();
+  const evidenceHash = $("disputeHash").value.trim();
+  if (!/^0x[0-9a-fA-F]{64}$/.test(evidenceHash)) throw new Error("Dispute evidence hash must be bytes32.");
+  const tx = await c.raiseDispute(evidenceHash);
+  log("Dispute opened " + tx.hash);
+  await tx.wait();
+
+  const ids = $("caseEvidenceIds").value.split(",").map(x=>x.trim()).filter(Boolean).sort();
+  if (!ids.length || ids.length>32) throw new Error("Enter 1–32 encrypted evidence IDs for the arbitration docket.");
+  const evidenceIdsHash = keccak256(toUtf8Bytes(JSON.stringify(ids)));
+  const deadline = BigInt(Math.floor(Date.now()/1000)+600);
+  const nonce = BigInt($("caseNonce").value.trim());
+  const network = await provider.getNetwork();
+  const domain = {name:"TOMAN Arbitration Docket",version:"1",chainId:Number(network.chainId),verifyingContract:loadedEscrow};
+  const signature = await signer.signTypedData(domain,CASE_REGISTRATION_TYPES,{
+    tradeId:BigInt(loadedTrade),actor:account,evidenceHash,evidenceIdsHash,deadline,nonce
+  });
+  const response = await fetch(getApiUrl()+"/v1/arbitration/cases",{
+    method:"POST",headers:{"content-type":"application/json"},
+    body:JSON.stringify({
+      tradeId:loadedTrade,actor:account,evidenceHash,evidenceIds:ids,evidenceIdsHash,
+      deadline:deadline.toString(),nonce:nonce.toString(),signature
+    })
+  });
+  const result = await response.json();
+  if(!response.ok) throw new Error(result.error||"Arbitration docket registration failed.");
+  $("caseId").value = result.caseId;
+  log("Arbitration docket registered: "+result.caseId);
+  await loadTrade();
 }
 async function resolveDispute() {
   await requireWallet();
   const c = escrowWithSigner();
   if (account.toLowerCase() !== (await c.arbitrator()).toLowerCase()) throw new Error("Connect the named arbitrator wallet.");
+  const caseId = $("caseId").value.trim();
+  if(!/^[0-9a-f-]{36}$/i.test(caseId)) throw new Error("Register or enter a valid arbitration case ID first.");
   const sellerAward = parseAmount($("sellerAward").value);
   const buyerRefund = parseAmount($("buyerRefund").value);
   if (sellerAward > (1n<<128n)-1n || buyerRefund > (1n<<128n)-1n) throw new Error("Split amount too large.");
-  const tx = await c.resolveDispute(sellerAward,buyerRefund,$("decisionHash").value.trim());
-  log("Arbitrator decision submitted " + tx.hash); await tx.wait(); await loadTrade();
+  const decisionHash = $("decisionHash").value.trim();
+  if(!/^0x[0-9a-fA-F]{64}$/.test(decisionHash)) throw new Error("Decision hash must be bytes32.");
+  const deadline = BigInt(Math.floor(Date.now()/1000)+600);
+  const nonce = BigInt($("caseNonce").value.trim());
+  const network = await provider.getNetwork();
+  const domain = {name:"TOMAN Arbitration Docket",version:"1",chainId:Number(network.chainId),verifyingContract:loadedEscrow};
+  const signature = await signer.signTypedData(domain,ARBITRATION_DECISION_TYPES,{
+    tradeId:BigInt(loadedTrade),sellerAward,buyerRefund,decisionHash,deadline,nonce
+  });
+  const response = await fetch(getApiUrl()+"/v1/arbitration/cases/"+caseId+"/decision",{
+    method:"POST",headers:{"content-type":"application/json"},
+    body:JSON.stringify({
+      arbitrator:account,sellerAward:sellerAward.toString(),buyerRefund:buyerRefund.toString(),
+      decisionHash,deadline:deadline.toString(),nonce:nonce.toString(),signature
+    })
+  });
+  const result = await response.json();
+  if(!response.ok) throw new Error(result.error||"Arbitration decision rejected by docket service.");
+  const tx = await c.resolveDispute(sellerAward,buyerRefund,decisionHash);
+  log("Arbitration decision registered. On-chain transaction "+tx.hash);
+  await tx.wait();
+  await loadTrade();
 }
 async function finalizeDispute() {
   await requireWallet();
@@ -429,6 +491,7 @@ $("requestRelease").addEventListener("click",guard(requestRelease));
 $("confirmDelivery").addEventListener("click",guard(confirmDelivery));
 $("finalizeRelease").addEventListener("click",guard(finalizeRelease));
 $("raiseDispute").addEventListener("click",guard(raiseDispute));
+$("registerCase").addEventListener("click",guard(raiseDispute));
 $("resolveDispute").addEventListener("click",guard(resolveDispute));
 $("finalizeDispute").addEventListener("click",guard(finalizeDispute));
 $("requestRefund").addEventListener("click",guard(requestRefund));
