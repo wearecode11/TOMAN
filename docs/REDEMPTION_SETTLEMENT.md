@@ -143,7 +143,7 @@ Separate signer keys, hardware wallets or separately governed multisigs are stro
 - `cancelRedemption(requestId)`
 - `expireRedemption(requestId)`
 - `processingApprovalDigest(requestId, validUntil, nonce)`
-- `payoutAttestationDigest(requestId, payoutReferenceHash, validUntil, nonce)`
+- `payoutAttestationDigest(requestId, payoutReferenceHash, payoutCompletedAt, validUntil, nonce)`
 - `rejectionAttestationDigest(requestId, reasonHash, validUntil, nonce)`
 
 ### ReserveRegistry
