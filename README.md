@@ -59,13 +59,16 @@ Redemption contract and settlement runbook: [docs/REDEMPTION_SETTLEMENT.md](docs
 Emergency council, temporary freezes and appeals: [docs/EMERGENCY_COUNCIL.md](docs/EMERGENCY_COUNCIL.md).
 Delivery plan: [docs/ROADMAP.md](docs/ROADMAP.md).
 
+Liquidity, multi-asset reserve, redemption and spot-market details: [docs/LIQUIDITY_AND_FIAT_SETTLEMENT.md](docs/LIQUIDITY_AND_FIAT_SETTLEMENT.md).  
+DotOne V3 markets, token mapping gates and governed LP-NFT custody: [docs/SPOT_MARKETS_AND_LIQUIDITY.md](docs/SPOT_MARKETS_AND_LIQUIDITY.md).  
+
 The preferred path for a MetaMask account is the local browser deployer:
 
 1. Read [MetaMask mainnet deployment instructions](docs/METAMASK_MAINNET_DEPLOYMENT.md).
 2. From PowerShell at the repository root, run `.\script\prepare-metamask-deploy.ps1`.
 3. Open `http://127.0.0.1:5173` in the same browser profile as MetaMask.
-4. Connect the intended deployer wallet, switch to DotOne (chain ID 505), and enter thirteen unique addresses: reserve attestor, issuer, five redemption signers, identity attestor and five independent emergency signers. The existing `REDEMPTION_OPERATOR` field remains settlement signer 1; the two 3-of-5 groups are separate.
-5. Run preflight, deploy ten contracts with individual MetaMask confirmations, run the configuration/admin-transfer phase, verify on-chain permissions, and export the public deployment manifest.
+4. Connect the intended deployer wallet, switch to DotOne (chain ID 505), and enter thirteen unique role/signing addresses: reserve attestor, issuer, five redemption signers, identity attestor and five independent emergency signers. The existing `REDEMPTION_OPERATOR` field remains settlement signer 1; the two 3-of-5 groups are separate. Confirm the three DotOne V3 candidate contract addresses for Factory, NonfungiblePositionManager and SwapRouter.
+5. Run preflight. It checks all external V3 runtime code, PositionManager/SwapRouter Factory linkage and fee tiers 500/3000/10000. It then deploys twelve TOMAN contracts with individual MetaMask confirmations, including TomanMarketRegistry and TomanGovernedLiquidityVault, transfers market registry administration to Timelock, verifies all links and exports the deployment manifest.
 
 The local app never handles private keys. It stores public deployment addresses, transaction hashes and role addresses in browser local storage so a partially completed process can resume. Generated ABI/bytecode artifacts are copied from Foundry's `out/` directory and are ignored by Git.
 
@@ -80,7 +83,7 @@ The local app never handles private keys. It stores public deployment addresses,
 - A multi-provider or zero-knowledge identity credential system. Current uniqueness depends on trusted attestors.
 - A staffed off-chain emergency case-management service, external evidence review portal, and operational incident-response team. The on-chain 3-of-5 council, 72-hour bounded global pause, temporary freeze and appeal primitives are implemented; independent audit and legal review are still outstanding.
 - Cross-chain burn/mint bridge and replay-protected messaging. No bridge or destination-chain minting is enabled.
-- DotOne Swap V3 pool/LP-position integration and governed liquidity-NFT custody.
+- Live DotOne V3 markets and funded liquidity. The V3 MarketRegistry and Timelock-only LP-position vault are implemented; official USDT/DAI/W-DOTO token mappings remain unconfigured, and no pool or LP NFT has been created.
 - Live reserve custody integrations, independent threshold reserve attestation, authorized bank/payment APIs, production price-oracle polling/signing/submission, and production settlement signer key-management/payment operations.
 - Management dashboard and public holder/governance UI.
 - Legal assessment, independent audits, and testnet/mainnet launch procedures.
@@ -121,6 +124,14 @@ Cross-chain support must not be enabled until the canonical supply model and bri
 - `payoutCompletedAt` is part of the EIP-712 payout proof. A proof may be submitted late only if signers attest that the external payment actually completed before request expiry. Pending requests can auto-expire; Processing/Disputed requests are not auto-refunded and require threshold-signed completion or rejection.
 - Successful settlement burns TOMAN and consumes the exact reserved asset quantity atomically. Off-chain payment itself is not atomic or independently proven by the EVM.
 - Contract interface, state transitions and operational trust boundaries: [docs/REDEMPTION_SETTLEMENT.md](docs/REDEMPTION_SETTLEMENT.md).
+
+## Stage 6 — DotOneSwap V3 market foundation
+
+- `TomanMarketRegistry` binds to the official V3 Factory, NonfungiblePositionManager and SwapRouter, validates chain 505 and their Factory links, and reads fee-tier tick spacing from Factory.
+- Quote asset classes for USDT, DAI and W-DOTO are supported but disabled until their exact DotOne token addresses, runtime code hashes and decimals are independently verified and governance-approved.
+- `TomanGovernedLiquidityVault` is immutably controlled by the dual-chamber Timelock. It holds V3 position NFTs, checks the governance-approved initialization price and live pool price, aligns tick ranges with Factory spacing, and only sends collected assets to Timelock. It has no operator NFT-transfer or arbitrary token-sweep path.
+- Official broadcast candidate addresses and uncompleted token-mapping/pool-funding gates: [docs/SPOT_MARKETS_AND_LIQUIDITY.md](docs/SPOT_MARKETS_AND_LIQUIDITY.md).
+- This is not a live market launch. No TOMAN pool has been created, initialized or funded; market liquidity is not reserve backing and does not increase issuance capacity.
 
 ## Unit conventions
 
