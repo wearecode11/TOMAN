@@ -75,6 +75,14 @@ button:disabled, textarea:disabled { cursor: not-allowed; opacity: .6; }
 .approval-actions button { padding: 8px 14px; border-radius: 9px; font-size: 11px; }
 .approval-approve { border: 1px solid #2e946d; color: #fff; background: #2e946d; }
 .approval-reject { border: 1px solid #e0e4eb; color: #647083; background: white; }
+.specialist-panel { width: min(100%,740px); margin-right: 47px; display: grid; gap: 12px; padding: 15px 17px; background: #f9fafc; border: 1px solid #e3e7ed; border-radius: 14px; }
+.specialist-panel-title { color: #647087; font-size: 11px; }
+.specialist-report { padding-top: 9px; border-top: 1px solid #edf0f4; }
+.specialist-report-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.specialist-report-name { color: #344158; font-size: 11px; font-weight: 600; }
+.specialist-report-status { color: #278767; font-size: 9px; }
+.specialist-report-status.unavailable { color: #ae7a37; }
+.specialist-report-summary { margin: 6px 0 0; color: #6d788c; font-size: 11px; line-height: 1.9; white-space: pre-wrap; }
 .artifact-card { width: min(100%,740px); margin-right: 47px; display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 15px 17px; background: #fff; border: 1px solid #e3e7ed; border-radius: 14px; box-shadow: 0 5px 18px rgba(32,44,65,.035); }
 .artifact-info { min-width: 0; display: grid; gap: 5px; }
 .artifact-info strong { color: #344158; font-size: 12px; line-height: 1.8; }
@@ -110,7 +118,7 @@ button:disabled, textarea:disabled { cursor: not-allowed; opacity: .6; }
   .suggestion-grid { margin-top: 29px; gap: 9px; }
   .suggestion-card { min-height: 88px; padding: 13px; }
   .composer-area { padding: 10px 12px 17px; }
-  .approval-card,.assistant-thinking,.artifact-card { margin-right: 0; }
+  .approval-card,.assistant-thinking,.artifact-card,.specialist-panel { margin-right: 0; }
 }
 @media (max-width: 440px) {
   .suggestion-grid { grid-template-columns: 1fr; }
