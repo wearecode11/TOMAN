@@ -42,23 +42,32 @@ let state = loadState();
 let legacyDeploymentStateDetected = false;
 
 function loadState() {
-  try {
-    const current = localStorage.getItem(STORAGE_KEY);
-    if (current) return JSON.parse(current);
+  const current = localStorage.getItem(STORAGE_KEY);
+  if (current) {
+    try {
+      const parsed = JSON.parse(current);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+    } catch {
+      // A corrupted deployment record is a hard stop, not permission to start over.
+    }
+    legacyDeploymentStateDetected = true;
+    return {};
+  }
 
-    // v3 deploys a new contract set. Never silently discard an older v2 deployment
-    // record, because retrying without inspecting it could create duplicate contracts.
-    const legacy = localStorage.getItem("toman-dotone-deployment-v2");
-    if (legacy) {
+  // v3 deploys a new contract set. Never silently discard an older v2 deployment
+  // record, because retrying without inspecting it could create duplicate contracts.
+  const legacy = localStorage.getItem("toman-dotone-deployment-v2");
+  if (legacy) {
+    try {
       const previous = JSON.parse(legacy);
       const hasContracts = previous?.addresses && Object.keys(previous.addresses).length > 0;
       const hasPending = Array.isArray(previous?.pendingTransactions) && previous.pendingTransactions.length > 0;
       if (hasContracts || hasPending) legacyDeploymentStateDetected = true;
+    } catch {
+      legacyDeploymentStateDetected = true;
     }
-    return {};
-  } catch {
-    return {};
   }
+  return {};
 }
 
 function persist() {
