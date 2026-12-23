@@ -4,7 +4,7 @@
 
 This document defines the required implementation and operating model for TOMAN's first market, multi-asset reserve backing, and redemption paths. The canonical denomination and reserve valuation rules are defined in [TOMAN_ECONOMIC_SPEC.md](TOMAN_ECONOMIC_SPEC.md).
 
-**This is an implementation specification, not evidence that a pool, bank account, reserve, payment integration, or redemption service is live.** The current repository contains the TOMAN ERC-20, ReserveRegistry, IssuanceController, and RedemptionController. It does not yet contain a DotOne Swap V3 integration, LP-position custody flow, bank integration, or production payout attestation service.
+**This is an implementation specification, not evidence that a pool, bank account, reserve, payment integration, or redemption service is live.** The current repository contains the TOMAN ERC-20, ReserveRegistry, IssuanceController, and RedemptionController, plus Phase 1 fixed-point denomination and reserve-valuation arithmetic helpers. The helpers are not yet wired into the reserve or issuance contracts. It does not yet contain a DotOne Swap V3 integration, LP-position custody flow, bank integration, or production payout attestation service.
 
 ## 1. Market design: TOMAN / USDT first; DAI and W-DOTO later
 
