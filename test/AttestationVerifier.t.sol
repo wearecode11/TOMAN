@@ -27,6 +27,7 @@ contract AttestationVerifierTest is Test {
         vm.startPrank(address(this));
         oracleRegistry.setOracle(signerA, claimType, true, 0);
         oracleRegistry.setOracle(signerB, claimType, true, 0);
+        oracleRegistry.setOracle(makeAddr("authorized-but-not-signing"), claimType, true, 0);
         oracleRegistry.setQuorumThreshold(claimType, 2);
         vm.stopPrank();
 
@@ -136,6 +137,30 @@ contract AttestationVerifierTest is Test {
         (address[] memory signers, bytes[] memory signatures) = _signatures(a);
         vm.expectRevert(AttestationVerifier.RequesterMustBeCaller.selector);
         verifier.verifyAndStore(a, makeAddr("other-requester"), signers, signatures);
+    }
+
+    function testSignerWhoActuallySignedCanRevokeAttestation() public {
+        AttestationVerifier.Attestation memory a = _attestation(keccak256("attestation-signer-revoke"), bytes32(0));
+        (address[] memory signers, bytes[] memory signatures) = _signatures(a);
+        verifier.verifyAndStore(a, address(this), signers, signatures);
+
+        assertTrue(verifier.isAttestationSigner(a.attestationId, signerA));
+        vm.prank(signerA);
+        verifier.revoke(a.attestationId);
+        assertFalse(verifier.isValid(a.attestationId, subject, claimType));
+    }
+
+    function testAuthorizedButNonSigningOracleCannotRevokeAttestation() public {
+        AttestationVerifier.Attestation memory a = _attestation(keccak256("attestation-non-signer-revoke"), bytes32(0));
+        (address[] memory signers, bytes[] memory signatures) = _signatures(a);
+        verifier.verifyAndStore(a, address(this), signers, signatures);
+
+        address nonSigner = makeAddr("authorized-but-not-signing");
+        assertFalse(verifier.isAttestationSigner(a.attestationId, nonSigner));
+        vm.prank(nonSigner);
+        vm.expectRevert(AttestationVerifier.UnauthorizedRevocation.selector);
+        verifier.revoke(a.attestationId);
+        assertTrue(verifier.isValid(a.attestationId, subject, claimType));
     }
 
     function testAdminCanRevokeAnchoredAttestation() public {
