@@ -151,8 +151,8 @@ export class ToolRegistry {
     this.byName = new Map(this.definitions.map((definition) => [definition.name, definition]));
   }
 
-  modelTools(): Array<Record<string, unknown>> {
-    return this.definitions.map((definition) => ({
+  modelTools(actor: Principal): Array<Record<string, unknown>> {
+    return this.definitions.filter((definition) => definition.requiredScopes.every((scope) => actor.scopes.includes(scope))).map((definition) => ({
       type: "function",
       function: {
         name: definition.name,
