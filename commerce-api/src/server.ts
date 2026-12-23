@@ -2,13 +2,14 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import {
-  createPublicClient, getAddress, http, isAddress, keccak256, toHex,
+  createPublicClient, getAddress, http, isAddress, keccak256, toHex, encodeFunctionData,
   verifyTypedData, type Address, type Hex
 } from "viem";
 import { factoryAbi, escrowAbi, stateNames, milestoneStateNames } from "./abi.ts";
 import { verifyDeliveryProof } from "./attestations.ts";
 import { EncryptedEvidenceStore } from "./evidence-store.ts";
 import { FileNonceReservations } from "./nonce-store.ts";
+import { ArbitrationCaseStore } from "./case-store.ts";
 
 const MAX_BODY_BYTES = 14 * 1024 * 1024;
 const ALLOWED_CONTENT_TYPES = new Set([
@@ -21,6 +22,7 @@ interface Config {
   factory: Address;
   evidenceDir: string;
   nonceDir: string;
+  caseDir: string;
   evidenceKey: string;
   host: string;
   port: number;
@@ -42,6 +44,7 @@ function readConfig(env: NodeJS.ProcessEnv): Config {
     chainId, rpcUrl, factory: getAddress(factoryValue),
     evidenceDir: env.COMMERCE_EVIDENCE_DIR ?? "./private-evidence",
     nonceDir: env.COMMERCE_NONCE_DIR ?? "./private-evidence/nonces",
+    caseDir: env.COMMERCE_CASE_DIR ?? "./private-evidence/cases",
     evidenceKey, host: env.COMMERCE_HOST ?? "127.0.0.1",
     port, corsOrigin: env.COMMERCE_CORS_ORIGIN ?? "http://127.0.0.1:5180"
   };
@@ -109,7 +112,8 @@ async function main(): Promise<void> {
   const cfg = readConfig(process.env);
   const evidenceStore = new EncryptedEvidenceStore(cfg.evidenceDir, cfg.evidenceKey);
   const nonces = new FileNonceReservations(cfg.nonceDir);
-  await Promise.all([evidenceStore.initialize(), nonces.initialize()]);
+  const caseStore = new ArbitrationCaseStore(cfg.caseDir);
+  await Promise.all([evidenceStore.initialize(), nonces.initialize(), caseStore.initialize()]);
   const client = createPublicClient({ transport: http(cfg.rpcUrl) });
   const requestsByIp = new Map<string, { startedAt: number; count: number }>();
 
@@ -223,6 +227,129 @@ async function main(): Promise<void> {
         resolutionPending, resolutionExecuteAt: resolutionExecuteAt.toString(), resolutionDecisionHash,
         accounting: { liabilities: accounting[0].toString(), tokenBalance: accounting[1].toString(), solvent: accounting[2] }
       });
+      return;
+    }
+
+    if (req.method === "POST" && req.url === "/v1/arbitration/cases") {
+      const body = await bodyJson(req);
+      const tradeId = tradeNumber(fieldString(body, "tradeId"));
+      const address = await escrowForTrade(tradeId);
+      const [buyer, seller, arbitrator, attestor, state, disputeHash] = await Promise.all([
+        client.readContract({address,abi:escrowAbi,functionName:"buyer"}),
+        client.readContract({address,abi:escrowAbi,functionName:"seller"}),
+        client.readContract({address,abi:escrowAbi,functionName:"arbitrator"}),
+        client.readContract({address,abi:escrowAbi,functionName:"deliveryAttestor"}),
+        client.readContract({address,abi:escrowAbi,functionName:"state"}),
+        client.readContract({address,abi:escrowAbi,functionName:"disputeEvidenceHash"})
+      ]);
+      if (Number(state) !== 4) throw new Error("TRADE_NOT_IN_DISPUTED_STATE");
+      const actorText = fieldString(body,"actor");
+      if (!isAddress(actorText)) throw new Error("INVALID_ACTOR");
+      const actor = getAddress(actorText);
+      if (actor.toLowerCase() !== buyer.toLowerCase() && actor.toLowerCase() !== seller.toLowerCase()) {
+        throw new Error("CASE_ACTOR_NOT_A_DISPUTANT");
+      }
+      const evidenceHash = bytes32(fieldString(body,"evidenceHash"),"evidence_hash");
+      if (evidenceHash.toLowerCase() !== disputeHash.toLowerCase()) throw new Error("CASE_HASH_DOES_NOT_MATCH_ONCHAIN_DISPUTE");
+      const evidenceIdsRaw = body.evidenceIds;
+      if (!Array.isArray(evidenceIdsRaw) || evidenceIdsRaw.length === 0 || evidenceIdsRaw.length > 32 ||
+          evidenceIdsRaw.some((x) => typeof x !== "string")) throw new Error("INVALID_EVIDENCE_ID_LIST");
+      const evidenceIds = evidenceIdsRaw as string[];
+      if (new Set(evidenceIds).size !== evidenceIds.length) throw new Error("DUPLICATE_EVIDENCE_ID");
+      for (const id of evidenceIds) {
+        const stored = await evidenceStore.get(id);
+        if (stored.metadata.escrow.toLowerCase() !== address.toLowerCase()) throw new Error("EVIDENCE_FROM_DIFFERENT_TRADE");
+      }
+      const evidenceIdsHash = keccak256(toHex(JSON.stringify(evidenceIds)));
+      if (fieldString(body,"evidenceIdsHash").toLowerCase() !== evidenceIdsHash.toLowerCase()) {
+        throw new Error("EVIDENCE_ID_LIST_HASH_MISMATCH");
+      }
+      const deadline = fieldBigInt(body,"deadline");
+      if (deadline < BigInt(Math.floor(Date.now()/1000))) throw new Error("CASE_REGISTRATION_EXPIRED");
+      const nonce = fieldBigInt(body,"nonce");
+      const sig = signature(fieldString(body,"signature"));
+      const valid = await verifyTypedData({
+        address:actor,
+        domain:{name:"TOMAN Arbitration Docket",version:"1",chainId:cfg.chainId,verifyingContract:address},
+        types:{
+          DisputeRegistration:[
+            {name:"tradeId",type:"uint256"},{name:"actor",type:"address"},
+            {name:"evidenceHash",type:"bytes32"},{name:"evidenceIdsHash",type:"bytes32"},
+            {name:"deadline",type:"uint64"},{name:"nonce",type:"uint256"}
+          ]
+        },
+        primaryType:"DisputeRegistration",
+        message:{tradeId,actor,evidenceHash,evidenceIdsHash,deadline,nonce},
+        signature:sig
+      });
+      if (!valid) throw new Error("INVALID_CASE_REGISTRATION_SIGNATURE");
+      await nonces.reserve(address.toLowerCase()+":"+actor.toLowerCase(),nonce);
+      const record = await caseStore.createCase({
+        tradeId:tradeId.toString(),escrow:address,openedBy:actor,evidenceHash,
+        evidenceIds,evidenceIdsHash,registrationSignature:sig
+      });
+      send(res,201,record);
+      return;
+    }
+
+    const decisionMatch = req.url?.match(/^\/v1\/arbitration\/cases\/([0-9a-f-]{36})\/decision$/i);
+    if (req.method === "POST" && decisionMatch) {
+      const body = await bodyJson(req);
+      const record = await caseStore.getCase(decisionMatch[1]!);
+      const address = getAddress(record.escrow);
+      const [arbitrator,state,remaining] = await Promise.all([
+        client.readContract({address,abi:escrowAbi,functionName:"arbitrator"}),
+        client.readContract({address,abi:escrowAbi,functionName:"state"}),
+        client.readContract({address,abi:escrowAbi,functionName:"remainingBalance"})
+      ]);
+      if (Number(state) !== 4) throw new Error("TRADE_NOT_IN_DISPUTED_STATE");
+      const actorText = fieldString(body,"arbitrator");
+      if (!isAddress(actorText) || getAddress(actorText).toLowerCase() !== arbitrator.toLowerCase()) {
+        throw new Error("UNAUTHORIZED_ARBITRATOR");
+      }
+      const actor = getAddress(actorText);
+      const sellerAward = fieldBigInt(body,"sellerAward");
+      const buyerRefund = fieldBigInt(body,"buyerRefund");
+      if (sellerAward > (1n<<128n)-1n || buyerRefund > (1n<<128n)-1n || sellerAward+buyerRefund !== remaining) {
+        throw new Error("ARBITRATION_SPLIT_MISMATCH");
+      }
+      const decisionHash = bytes32(fieldString(body,"decisionHash"),"decision_hash");
+      const deadline = fieldBigInt(body,"deadline");
+      if (deadline < BigInt(Math.floor(Date.now()/1000))) throw new Error("ARBITRATION_DECISION_EXPIRED");
+      const nonce = fieldBigInt(body,"nonce");
+      const sig = signature(fieldString(body,"signature"));
+      const valid = await verifyTypedData({
+        address:actor,
+        domain:{name:"TOMAN Arbitration Docket",version:"1",chainId:cfg.chainId,verifyingContract:address},
+        types:{
+          ArbitrationDecision:[
+            {name:"tradeId",type:"uint256"},{name:"sellerAward",type:"uint128"},
+            {name:"buyerRefund",type:"uint128"},{name:"decisionHash",type:"bytes32"},
+            {name:"deadline",type:"uint64"},{name:"nonce",type:"uint256"}
+          ]
+        },
+        primaryType:"ArbitrationDecision",
+        message:{tradeId:BigInt(record.tradeId),sellerAward,buyerRefund,decisionHash,deadline,nonce},
+        signature:sig
+      });
+      if (!valid) throw new Error("INVALID_ARBITRATION_SIGNATURE");
+      await nonces.reserve(address.toLowerCase()+":"+actor.toLowerCase(),nonce);
+      const decision = await caseStore.saveDecision({
+        caseId:record.caseId,tradeId:record.tradeId,arbitrator:actor,
+        sellerAward:sellerAward.toString(),buyerRefund:buyerRefund.toString(),
+        decisionHash,deadline:deadline.toString(),nonce:nonce.toString(),signature:sig
+      });
+      const calldata = encodeFunctionData({
+        abi: [{
+          type:"function",name:"resolveDispute",stateMutability:"nonpayable",
+          inputs:[
+            {name:"sellerAward",type:"uint128"},{name:"buyerRefund",type:"uint128"},{name:"decisionHash",type:"bytes32"}
+          ],outputs:[]
+        }],
+        functionName:"resolveDispute",
+        args:[sellerAward,buyerRefund,decisionHash]
+      });
+      send(res,200,{decision,calldata,submitter:actor,notice:"The named arbitrator must submit this call from their own wallet; the API does not control keys or send the transaction."});
       return;
     }
 
