@@ -14,6 +14,8 @@ import {TomanTimelock} from "../src/TomanTimelock.sol";
 import {DualChamberGovernor} from "../src/DualChamberGovernor.sol";
 import {TomanMarketRegistry} from "../src/markets/TomanMarketRegistry.sol";
 import {TomanGovernedLiquidityVault} from "../src/markets/TomanGovernedLiquidityVault.sol";
+import {OracleRegistry} from "../src/oracle/OracleRegistry.sol";
+import {TomanPriceOracle} from "../src/oracle/TomanPriceOracle.sol";
 
 /// @notice Full-system deployment bootstrap. Admin control ends at the governance timelock.
 contract DeployToman is Script {
@@ -28,6 +30,8 @@ contract DeployToman is Script {
         address coalitionManager,
         address governor,
         address timelock,
+        address oracleRegistry,
+        address priceOracle,
         address marketRegistry,
         address governedLiquidityVault
     );
@@ -147,6 +151,8 @@ contract DeployToman is Script {
         token.grantRole(token.FROZEN_REFUND_ROLE(), address(redemption));
 
         TomanTimelock timelock = new TomanTimelock(deployer);
+        OracleRegistry oracleRegistry = new OracleRegistry(deployer, deployer);
+        TomanPriceOracle priceOracle = new TomanPriceOracle(deployer, deployer, oracleRegistry);
 
         // These contracts are bound to the existing dual-chamber timelock from construction.
         // Market tokens (USDT/DAI/W-DOTO) remain unconfigured until their official DotOne token
@@ -156,7 +162,8 @@ contract DeployToman is Script {
             address(token),
             dotOneV3Factory,
             dotOneV3PositionManager,
-            dotOneV3SwapRouter
+            dotOneV3SwapRouter,
+            address(priceOracle)
         );
         TomanGovernedLiquidityVault governedLiquidityVault = new TomanGovernedLiquidityVault(
             address(timelock),
@@ -205,6 +212,16 @@ contract DeployToman is Script {
         redemption.grantRole(redemption.DEFAULT_ADMIN_ROLE(), address(timelock));
         redemption.renounceRole(redemption.DEFAULT_ADMIN_ROLE(), deployer);
 
+        oracleRegistry.grantRole(oracleRegistry.DEFAULT_ADMIN_ROLE(), address(timelock));
+        oracleRegistry.grantRole(oracleRegistry.ORACLE_ADMIN_ROLE(), address(timelock));
+        oracleRegistry.renounceRole(oracleRegistry.DEFAULT_ADMIN_ROLE(), deployer);
+        oracleRegistry.renounceRole(oracleRegistry.ORACLE_ADMIN_ROLE(), deployer);
+
+        priceOracle.grantRole(priceOracle.DEFAULT_ADMIN_ROLE(), address(timelock));
+        priceOracle.grantRole(priceOracle.PRICE_ADMIN_ROLE(), address(timelock));
+        priceOracle.renounceRole(priceOracle.DEFAULT_ADMIN_ROLE(), deployer);
+        priceOracle.renounceRole(priceOracle.PRICE_ADMIN_ROLE(), deployer);
+
         timelock.renounceRole(timelock.DEFAULT_ADMIN_ROLE(), deployer);
 
         vm.stopBroadcast();
@@ -220,6 +237,8 @@ contract DeployToman is Script {
             address(coalitions),
             address(governor),
             address(timelock),
+            address(oracleRegistry),
+            address(priceOracle),
             address(marketRegistry),
             address(governedLiquidityVault)
         );
