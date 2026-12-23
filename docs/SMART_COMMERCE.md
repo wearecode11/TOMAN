@@ -40,6 +40,8 @@ The Commerce API verifies the proof against the on-chain attestor address. The b
 
 **Physical-delivery limitation:** a valid signature proves that the configured attestor key authorized the claim, not that a parcel physically arrived or a service met quality criteria. No carrier API, inspector institution, GPS/IoT device, proof-of-delivery partner, provider KMS/HSM or service contract is connected. A real provider must independently verify its evidence and operate the attestor key under a reviewed contract. A hash, signed statement and timeout are not objective proof of delivery.
 
+**Extensible logistics and arbitration target:** [LOGISTICS_AND_ARBITRATION_ARCHITECTURE.md](LOGISTICS_AND_ARBITRATION_ARCHITECTURE.md) defines replaceable carrier adapters, driver/vehicle onboarding, live tracking, the official-waybill boundary, and party-selected or mutually accepted TOMAN-panel arbitration. None of the listed carriers or arbitration professionals is currently connected or credentialed by this repository. The current escrow version binds one arbitrator and one delivery-attestor address at trade creation; `resolveDispute` can only be called by that exact arbitrator address. A TOMAN roster that appoints a human after a dispute therefore needs a reviewed Factory/Escrow version change, not only an API/database update. The delivery-attestor address is likewise immutable for an existing trade.
+
 ## Refunds and disputes
 
 - The buyer may request a refund only after the agreed `refundAfter` timestamp, for the unallocated remaining balance, when no milestone release is awaiting finalization. A buyer cannot wait until the refund window has opened and only then deposit TOMAN because funding is already closed.
