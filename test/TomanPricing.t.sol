@@ -5,6 +5,18 @@ import {Test} from "forge-std/Test.sol";
 import {TomanPricing} from "../src/libraries/TomanPricing.sol";
 
 contract TomanPricingTest is Test {
+    function callUsdtPerTomanWad(uint256 price) external pure returns (uint256) {
+        return TomanPricing.usdtPerTomanWad(price);
+    }
+
+    function callEligibleReserveValue(uint256 quantity, uint8 decimals_, uint256 price, uint16 haircut)
+        external
+        pure
+        returns (uint256)
+    {
+        return TomanPricing.eligibleReserveValueIrrWad(quantity, decimals_, price, haircut);
+    }
+
     function testOneMillionRialPerUsdtQuotesOneTomanAt000001Usdt() external pure {
         uint256 irrPerUsdtWad = 1_000_000e18;
         assert(TomanPricing.usdtPerTomanWad(irrPerUsdtWad) == 1e13);
@@ -46,13 +58,13 @@ contract TomanPricingTest is Test {
 
     function testRejectsZeroPrice() external {
         vm.expectRevert(TomanPricing.ZeroPrice.selector);
-        TomanPricing.usdtPerTomanWad(0);
+        this.callUsdtPerTomanWad(0);
     }
 
     function testRejectsHaircutAbove100Percent() external {
         vm.expectRevert(
             abi.encodeWithSelector(TomanPricing.InvalidHaircut.selector, uint256(10_001))
         );
-        TomanPricing.eligibleReserveValueIrrWad(1e18, 18, 1e18, 10_001);
+        this.callEligibleReserveValue(1e18, 18, 1e18, 10_001);
     }
 }
