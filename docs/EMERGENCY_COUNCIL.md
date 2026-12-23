@@ -72,7 +72,7 @@ The MetaMask deployment app therefore collects thirteen unique role/signing addr
 - The public reason and evidence fields are hashes. Operators must retain the matching evidence securely and publish review procedures without exposing personal data.
 - Loss or unavailability of three emergency keys prevents immediate council action. Governance can rotate signers through the timelock, but that is not an immediate emergency path.
 - A global pause blocks all token updates, including redemptions and issuance, for at most 72 hours without a fresh 3-of-5 renewal. A frozen Processing/Disputed redemption remains subject to its own settlement signers; the emergency council cannot complete, reject or refund that redemption.
-- Emergency freezes do not transfer, confiscate or burn the target's tokens. They only block token updates involving that address.
+- Emergency freezes do not transfer, confiscate or burn the target's tokens. They block ordinary token updates involving that address; the only inbound exception is a refund from the designated RedemptionController for TOMAN already escrowed before the freeze.
 - No monitoring service, incident-response team, case-management portal, key-management service, or independent security audit is supplied by these contracts.
 - The contracts are not deployed. The design is not audit or legal approval, and does not authorize the use of force-freezing outside applicable law.
 
