@@ -1,11 +1,12 @@
 import {
-  getAddress, isAddress, keccak256, toHex, toUtf8Bytes, encodeAbiParameters,
+  getAddress, isAddress, keccak256, toHex, toUtf8Bytes, encodeAbiParameters, hashTypedData,
   parseAbiParameters, parseAbi, type Address, type Hex, type PublicClient, type WalletClient,
   type Account
 } from "viem";
 
 const factoryAbi = parseAbi([
   "function nextTradeId() view returns (uint256)",
+  "function tradeAgreementDigest(uint256 tradeId,address buyer,(address seller,address arbitrator,address deliveryAttestor,uint128 totalAmount,uint64 fundingDeadline,uint64 refundAfter,bytes32 agreementHash,uint128[] milestoneAmounts,uint64 signatureDeadline) terms) view returns (bytes32)",
   "function tradeEscrow(uint256 tradeId) view returns (address)",
   "function createTrade((address seller,address arbitrator,address deliveryAttestor,uint128 totalAmount,uint64 fundingDeadline,uint64 refundAfter,bytes32 agreementHash,uint128[] milestoneAmounts,uint64 signatureDeadline) terms,bytes sellerSignature) returns (uint256 tradeId,address escrowAddress)"
 ]);
@@ -173,11 +174,19 @@ export class TomanCommerceSdk {
       agreementHash:input.terms.agreementHash,milestoneAmountsHash,
       signatureDeadline:input.terms.signatureDeadline
     };
-    const signature = await this.config.walletClient.signTypedData({
-      account,domain:{name:"TOMAN Trade Factory",version:"1",chainId:this.config.chainId,verifyingContract:this.factory},
-      types:tradeAgreementTypes,primaryType:"TradeAgreement",message
+    const domain = {name:"TOMAN Trade Factory",version:"1",chainId:this.config.chainId,verifyingContract:this.factory};
+    const localDigest = hashTypedData({domain,types:tradeAgreementTypes,primaryType:"TradeAgreement",message});
+    const contractDigest = await this.config.publicClient.readContract({
+      address:this.factory,abi:factoryAbi,functionName:"tradeAgreementDigest",
+      args:[tradeId,buyer,input.terms]
     });
-    return {tradeId,signature,agreementDigest:keccak256(toHex(JSON.stringify(message))) as Hex};
+    if (localDigest.toLowerCase() !== contractDigest.toLowerCase()) {
+      throw new Error("SDK EIP-712 digest does not match the deployed TradeFactory");
+    }
+    const signature = await this.config.walletClient.signTypedData({
+      account,domain,types:tradeAgreementTypes,primaryType:"TradeAgreement",message
+    });
+    return {tradeId,signature,agreementDigest:localDigest};
   }
 
   async createTrade(input:{terms:TradeTerms;sellerSignature:Hex;buyer?:Address}):Promise<Hex>{
