@@ -82,6 +82,13 @@ The local app never handles private keys. It stores public deployment addresses,
 
 Cross-chain support must not be enabled until the canonical supply model and bridge provider are independently reviewed and tested.
 
+## Phase 1 economic primitives
+
+- `TomanUnits` defines the canonical 1 TOMAN = 10 IRR denomination and exact fixed-point conversion.
+- `TomanPricing` provides indicative TOMAN/USDT conversion and conservative per-asset reserve valuation arithmetic with configurable haircut input.
+- These libraries are calculation primitives only. They are not yet wired into `ReserveRegistry` or `IssuanceController`; no live oracle price, custody proof, or multi-asset reserve ledger is implemented by them.
+- Foundry tests are included in `test/TomanUnits.t.sol` and `test/TomanPricing.t.sol`.
+
 ## Unit conventions
 
 - TOMAN uses 18 decimals: `1 TOMAN = 1e18` token base units.
