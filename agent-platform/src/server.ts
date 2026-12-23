@@ -1,4 +1,6 @@
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { TokenAuthenticator, readAuthConfig, AuthenticationError } from "./auth.ts";
 import { createAgentStore, type AgentStore } from "./store.ts";
@@ -337,7 +339,7 @@ async function main(): Promise<void> {
   process.on("SIGTERM", () => { void shutdown(); });
 }
 
-if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
   main().catch((error: unknown) => {
     process.stderr.write((error instanceof Error ? error.message : "STARTUP_FAILED") + "\n");
     process.exitCode = 1;
