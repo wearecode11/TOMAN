@@ -53,6 +53,8 @@ contract AttestationVerifier is AccessControl {
     mapping(bytes32 attestationId => mapping(address signer => bool)) public isAttestationSigner;
     mapping(bytes32 => mapping(uint64 => bool)) public usedNonce;
     mapping(bytes32 claimType => bool required) public consentRequiredForClaim;
+    /// @notice Maximum permitted lifetime in seconds; zero means the claim type is disabled.
+    mapping(bytes32 claimType => uint64 maxLifetime) public maxAttestationLifetime;
     mapping(bytes32 attestationId => bool) public consumedAttestationId;
 
     error InvalidAttestation();
@@ -65,6 +67,8 @@ contract AttestationVerifier is AccessControl {
     error NonceAlreadyUsed(bytes32 subjectAndClaim, uint64 nonce);
     error UnauthorizedRevocation();
     error RequesterMustBeCaller();
+    error ClaimValidityPolicyNotConfigured(bytes32 claimType);
+    error AttestationLifetimeTooLong(uint64 supplied, uint64 maximum);
 
     event AttestationAccepted(
         bytes32 indexed attestationId,
@@ -78,6 +82,7 @@ contract AttestationVerifier is AccessControl {
     );
     event AttestationRevoked(bytes32 indexed attestationId, address indexed revoker);
     event ConsentRequirementChanged(bytes32 indexed claimType, bool required);
+    event ClaimValidityPolicyChanged(bytes32 indexed claimType, uint64 maxLifetime);
 
     constructor(
         address admin,
@@ -133,6 +138,16 @@ contract AttestationVerifier is AccessControl {
         emit ConsentRequirementChanged(claimType, required);
     }
 
+    /// @notice Set the mandatory maximum lifetime for a claim family. Zero is not permitted.
+    function setMaxAttestationLifetime(bytes32 claimType, uint64 maxLifetime)
+        external
+        onlyRole(ATTESTATION_ADMIN_ROLE)
+    {
+        require(claimType != bytes32(0) && maxLifetime > 0, "invalid validity policy");
+        maxAttestationLifetime[claimType] = maxLifetime;
+        emit ClaimValidityPolicyChanged(claimType, maxLifetime);
+    }
+
     /// @notice Verify a threshold of distinct, authorized oracle signatures and consume its nonce.
     function verifyAndStore(
         Attestation calldata a,
@@ -146,6 +161,12 @@ contract AttestationVerifier is AccessControl {
                 || a.issuedAt > block.timestamp || a.expiresAt <= block.timestamp
                 || a.expiresAt <= a.issuedAt || a.schemaVersion == 0 || requester == address(0)
         ) revert InvalidAttestation();
+        uint64 maxLifetime = maxAttestationLifetime[a.claimType];
+        if (maxLifetime == 0) revert ClaimValidityPolicyNotConfigured(a.claimType);
+        uint64 suppliedLifetime = a.expiresAt - a.issuedAt;
+        if (suppliedLifetime > maxLifetime) {
+            revert AttestationLifetimeTooLong(suppliedLifetime, maxLifetime);
+        }
         if (consumedAttestationId[a.attestationId]) {
             revert AttestationAlreadyConsumed(a.attestationId);
         }
