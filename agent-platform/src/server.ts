@@ -1,0 +1,267 @@
+import express, { type Express, type NextFunction, type Request, type Response } from "express";
+import { z } from "zod";
+import { TokenAuthenticator, readAuthConfig, AuthenticationError } from "./auth.ts";
+import { createAgentStore, type AgentStore } from "./store.ts";
+import { LegalKnowledgeService } from "./legal.ts";
+import { ToolRegistry } from "./tools.ts";
+import { createModelProvider } from "./provider.ts";
+import { AgentOrchestrator } from "./orchestrator.ts";
+import { specialistAgents } from "./agents.ts";
+import { mountA2A } from "./a2a-server.ts";
+import { mountMcp } from "./mcp-server.ts";
+import type { Principal, ConversationRecord, PendingApproval } from "./types.ts";
+
+type AuthenticatedRequest = Request & { principal?: Principal };
+
+function requireScopes(req: AuthenticatedRequest, scopes: string[]): void {
+  const principal = req.principal;
+  if (!principal) throw new AuthenticationError();
+  const missing = scopes.filter((scope) => !principal.scopes.includes(scope));
+  if (missing.length) throw new Error("INSUFFICIENT_SCOPE:" + missing.join(","));
+}
+
+function asyncRoute(handler: (req: AuthenticatedRequest, res: Response) => Promise<void>) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    void handler(req as AuthenticatedRequest, res).catch(next);
+  };
+}
+
+function addSecurityHeaders(res: Response): void {
+  res.setHeader("x-content-type-options", "nosniff");
+  res.setHeader("referrer-policy", "no-referrer");
+  res.setHeader("cache-control", "no-store");
+  res.setHeader("content-security-policy", "default-src 'none'; frame-ancestors 'none'");
+}
+
+export interface AgentPlatformRuntime {
+  app: Express;
+  store: AgentStore;
+  close(): Promise<void>;
+}
+
+export async function createAgentPlatform(env: NodeJS.ProcessEnv = process.env): Promise<AgentPlatformRuntime> {
+  const store = await createAgentStore(env);
+  const authConfig = readAuthConfig(env);
+  const authenticator = new TokenAuthenticator(authConfig);
+  const legal = new LegalKnowledgeService(store);
+  const tools = new ToolRegistry(store, legal);
+  const provider = createModelProvider(env);
+  const orchestrator = new AgentOrchestrator(store, provider, tools);
+  const app = express();
+
+  const allowedOrigins = new Set((env.AGENT_CORS_ORIGINS ?? "http://127.0.0.1:5182,http://localhost:5182")
+    .split(",").map((item) => item.trim()).filter(Boolean));
+  app.use((req, res, next) => {
+    addSecurityHeaders(res);
+    const origin = req.headers.origin;
+    if (origin && allowedOrigins.has(origin)) {
+      res.setHeader("access-control-allow-origin", origin);
+      res.setHeader("vary", "Origin");
+      res.setHeader("access-control-allow-headers", "authorization,content-type,a2a-version,mcp-protocol-version");
+      res.setHeader("access-control-allow-methods", "GET,POST,OPTIONS");
+    }
+    if (req.method === "OPTIONS") {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+  app.use(express.json({ limit: "1mb" }));
+
+  const rate = new Map<string, { startedAt: number; count: number }>();
+  app.use((req, res, next) => {
+    const key = req.socket.remoteAddress ?? "unknown";
+    const now = Date.now();
+    const current = rate.get(key);
+    if (!current || now - current.startedAt > 60_000) {
+      rate.set(key, { startedAt: now, count: 1 });
+      next();
+      return;
+    }
+    current.count += 1;
+    if (current.count > 180) {
+      res.status(429).json({ error: "RATE_LIMITED" });
+      return;
+    }
+    next();
+  });
+
+  app.get("/healthz", (_req, res) => {
+    res.status(200).json({
+      ok: true,
+      service: "toman-agent-platform",
+      version: "0.1.0",
+      modelProviderConfigured: Boolean(provider),
+      storage: env.AGENT_DATABASE_URL ? "postgresql-aes-256-gcm" : "development-memory-only",
+      a2aEnabled: Boolean(env.AGENT_PUBLIC_BASE_URL),
+      mcpEnabled: Boolean(env.AGENT_MCP_RESOURCE_URL && env.AGENT_OAUTH_METADATA_JSON)
+    });
+  });
+
+  const authenticate = asyncRoute(async (req, res) => {
+    const principal = await authenticator.authenticateHeader(req.headers.authorization);
+    (req as AuthenticatedRequest).principal = principal;
+    res.status(204).end();
+  });
+
+  // Attach an authenticated principal to all REST routes below.
+  const authenticated = (req: Request, res: Response, next: NextFunction): void => {
+    void authenticator.authenticateHeader(req.headers.authorization)
+      .then((principal) => {
+        (req as AuthenticatedRequest).principal = principal;
+        next();
+      })
+      .catch(next);
+  };
+
+  app.get("/v1/agents", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["agent:read"]);
+    const actor = req.principal!;
+    res.json({
+      agents: specialistAgents.map((agent) => ({
+        id: agent.id,
+        name: agent.name,
+        description: agent.description,
+        available: agent.scopes.every((scope) => actor.scopes.includes(scope))
+      }))
+    });
+  }));
+
+  const chatSchema = z.object({
+    message: z.string().min(1).max(12_000),
+    conversationId: z.string().min(8).max(128).optional()
+  });
+  app.post("/v1/agent/chat", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["agent:chat"]);
+    const input = chatSchema.parse(req.body);
+    const result = await orchestrator.chat(req.principal!, input);
+    res.status(200).json(result);
+  }));
+
+  app.get("/v1/conversations/:id", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["agent:read"]);
+    const actor = req.principal!;
+    const record = await store.get<ConversationRecord>(actor.tenantId, actor.subject, "conversation", req.params.id ?? "");
+    if (!record) { res.status(404).json({ error: "CONVERSATION_NOT_FOUND" }); return; }
+    res.json(record);
+  }));
+
+  app.get("/v1/approvals", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["approval:read"]);
+    const actor = req.principal!;
+    const approvals = await store.list<PendingApproval>(actor.tenantId, actor.subject, "approval");
+    res.json({ approvals });
+  }));
+
+  const approvalDecision = z.object({ reason: z.string().max(1000).optional() });
+  app.post("/v1/approvals/:id/approve", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["approval:decide"]);
+    const actor = req.principal!;
+    const id = req.params.id ?? "";
+    const approval = await store.get<PendingApproval>(actor.tenantId, actor.subject, "approval", id);
+    if (!approval) { res.status(404).json({ error: "APPROVAL_NOT_FOUND" }); return; }
+    if (approval.status !== "pending" || Date.parse(approval.expiresAt) <= Date.now()) {
+      res.status(409).json({ error: "APPROVAL_NOT_PENDING_OR_EXPIRED" }); return;
+    }
+    approval.status = "approved";
+    approval.decidedAt = new Date().toISOString();
+    approval.decisionBy = actor.subject;
+    await store.put(actor.tenantId, actor.subject, "approval", id, approval);
+    await store.appendAudit({
+      id: crypto.randomUUID(), tenantId: actor.tenantId, actorId: actor.subject, agentId: "approval-gate",
+      eventType: "approval.accepted", targetId: id, outcome: "success", createdAt: new Date().toISOString()
+    });
+    res.json({
+      approval,
+      execution: "not_executed",
+      nextStep: "A separate authorized service or connected wallet must execute the approved operation after validating the exact parameters."
+    });
+  }));
+
+  app.post("/v1/approvals/:id/reject", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["approval:decide"]);
+    const actor = req.principal!;
+    const id = req.params.id ?? "";
+    const body = approvalDecision.parse(req.body ?? {});
+    const approval = await store.get<PendingApproval>(actor.tenantId, actor.subject, "approval", id);
+    if (!approval) { res.status(404).json({ error: "APPROVAL_NOT_FOUND" }); return; }
+    if (approval.status !== "pending") { res.status(409).json({ error: "APPROVAL_NOT_PENDING" }); return; }
+    approval.status = "rejected";
+    approval.decidedAt = new Date().toISOString();
+    approval.decisionBy = actor.subject;
+    if (body.reason) approval.input = { ...approval.input, rejectionReason: body.reason };
+    await store.put(actor.tenantId, actor.subject, "approval", id, approval);
+    res.json({ approval });
+  }));
+
+  app.get("/v1/legal/sources/search", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["legal:read"]);
+    const q = typeof req.query.q === "string" ? req.query.q : "";
+    const jurisdiction = typeof req.query.jurisdiction === "string" ? req.query.jurisdiction : "IR";
+    const asOf = typeof req.query.asOf === "string" ? req.query.asOf : new Date().toISOString().slice(0, 10);
+    const results = await legal.search(req.principal!, q, jurisdiction, asOf);
+    res.json({ query: q, jurisdiction, asOf, results, verifiedCoverage: "only sources explicitly ingested and reviewed in this tenant corpus" });
+  }));
+
+  app.post("/v1/legal/sources", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["legal:sources:write"]);
+    const source = await legal.ingest(req.principal!, req.body);
+    res.status(201).json({ source });
+  }));
+
+  const publicBaseUrl = env.AGENT_PUBLIC_BASE_URL ?? "";
+  if (publicBaseUrl) mountA2A(app, orchestrator, authenticator, publicBaseUrl.replace(/\/$/, ""));
+  if (env.AGENT_MCP_RESOURCE_URL && env.AGENT_OAUTH_METADATA_JSON) {
+    mountMcp(app, authenticator, legal, tools, {
+      resourceUrl: env.AGENT_MCP_RESOURCE_URL,
+      oauthMetadataJson: env.AGENT_OAUTH_METADATA_JSON
+    });
+  }
+  if (env.NODE_ENV === "production" && !publicBaseUrl) {
+    await store.close();
+    throw new Error("Production requires AGENT_PUBLIC_BASE_URL for authenticated A2A discovery");
+  }
+
+  app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (res.headersSent) return;
+    const message = error instanceof Error ? error.message : "INTERNAL_ERROR";
+    const status = error instanceof AuthenticationError ? 401 :
+      message.startsWith("INSUFFICIENT_SCOPE") ? 403 :
+      message === "MODEL_PROVIDER_NOT_CONFIGURED" ? 503 :
+      message === "CONVERSATION_NOT_FOUND" ? 404 : 422;
+    if (status >= 500) {
+      res.status(status).json({ error: status === 503 ? message : "INTERNAL_ERROR" });
+    } else {
+      res.status(status).json({ error: message });
+    }
+  });
+
+  return {
+    app,
+    store,
+    async close() { await store.close(); }
+  };
+}
+
+async function main(): Promise<void> {
+  const runtime = await createAgentPlatform();
+  const port = Number(process.env.AGENT_PORT ?? "8790");
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("AGENT_PORT is invalid");
+  const host = process.env.AGENT_HOST ?? "127.0.0.1";
+  const server = runtime.app.listen(port, host, () => {
+    process.stdout.write(`TOMAN Agent Platform listening at http://${host}:${port}\n`);
+  });
+  const shutdown = async (): Promise<void> => {
+    server.close();
+    await runtime.close();
+  };
+  process.on("SIGINT", () => { void shutdown(); });
+  process.on("SIGTERM", () => { void shutdown(); });
+}
+
+if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
+  main().catch((error: unknown) => {
+    process.stderr.write((error instanceof Error ? error.message : "STARTUP_FAILED") + "\n");
+    process.exitCode = 1;
+  });
+}
