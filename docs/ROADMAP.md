@@ -34,7 +34,11 @@ This roadmap follows the approved 11-stage delivery order. A phase is complete o
 
 ## Current implementation snapshot
 
-The development branch contains a separate claims/identity oracle subsystem: Solidity oracle registry, consent registry, attestation verifier, and a provider-neutral TypeScript gateway under `oracle-gateway/`. It includes EIP-712 hashing, scope/evidence hashing, signer selection, and verifier-backed nonce checks. This subsystem is not a market-price oracle and does not provide IRR/USDT or reserve-asset prices. Durable nonce reservations, consent/policy/idempotency/audit services, KMS/HSM signing, authenticated transport, encrypted evidence backend, local-chain end-to-end tests, and authorized provider adapters remain outstanding.
+**Phase 1:** canonical denomination and fixed-point calculation primitives are implemented. The latest full GitHub Actions validation for the Phase 1 baseline passed 65/65 Foundry tests and the MetaMask deployment UI build.
+
+**Phase 2:** the source-aware EIP-712 price aggregation contract is implemented. Its latest CI run passed the Solidity build and all price-oracle tests; provider integration remains incomplete. Bit3's official machine-readable market-data API specification has not been verified, so no live Bit3 adapter or feed is claimed.
+
+The repository also contains a separate claims/identity oracle subsystem: Solidity OracleRegistry, ConsentRegistry, AttestationVerifier, and a provider-neutral TypeScript gateway under `oracle-gateway/`. It includes EIP-712 hashing, scope/evidence hashing, signer selection, and verifier-backed nonce checks. This subsystem is not a market-price oracle. Durable nonce reservations, consent/policy/idempotency/audit services, KMS/HSM signing, authenticated transport, encrypted evidence backend, local-chain end-to-end tests, and authorized provider adapters remain outstanding.
 
 Phase 2 price-oracle design and provider limitations: [PRICE_ORACLE.md](PRICE_ORACLE.md).
 
