@@ -221,7 +221,7 @@ contract TomanPriceOracleTest is Test {
 
         vm.expectRevert(
             abi.encodeWithSelector(
-                TomanPriceOracle.DuplicateSignerAcrossSources.selector, signerA
+                TomanPriceOracle.SignerBoundToDifferentSource.selector, signerA, SOURCE_A, SOURCE_B
             )
         );
         oracle.submitReports(PAIR, reports, signers, signatures);
