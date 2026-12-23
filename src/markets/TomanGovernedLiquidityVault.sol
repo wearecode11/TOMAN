@@ -301,8 +301,8 @@ contract TomanGovernedLiquidityVault is IERC721Receiver {
         _checkDeadline(deadline);
 
         (
-            address token0,
-            address token1,
+            ,
+            ,
             ,
             ,
             ,
@@ -343,9 +343,6 @@ contract TomanGovernedLiquidityVault is IERC721Receiver {
         emit FeesCollected(tokenId, governanceTimelock, collected0, collected1);
         emit LiquidityPositionClosed(tokenId, quoteAsset);
 
-        // These locals make the token ordering explicit in traces and keep the return semantics documented.
-        token0;
-        token1;
     }
 
     /// @notice Adopt an existing position only after governance has transferred its NFT into this vault.
