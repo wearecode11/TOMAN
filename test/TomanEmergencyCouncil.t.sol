@@ -159,6 +159,18 @@ contract TomanEmergencyCouncilTest is Test {
         token.transfer(alice, 1 ether);
     }
 
+    function testRedemptionRefundMayReturnEscrowToFrozenRequester() public {
+        _freeze(alice, 24 hours);
+        token.grantRole(token.FROZEN_REFUND_ROLE(), address(this));
+        token.mint(address(this), 10 ether);
+
+        // Models the only exception: the redemption contract returns its already-held escrow.
+        token.transfer(alice, 5 ether);
+
+        assertEq(token.balanceOf(alice), 105 ether);
+        assertTrue(token.isAccountFrozen(alice));
+    }
+
     function testEmergencyFreezeAutomaticallyExpiresAfterSeventyTwoHours() public {
         _freeze(alice, 72 hours);
         assertTrue(token.isAccountFrozen(alice));
