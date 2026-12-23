@@ -51,7 +51,8 @@ contract TomanGovernedLiquidityVault is IERC721Receiver {
         int24 tickUpper,
         uint128 liquidity,
         uint256 amount0,
-        uint256 amount1
+        uint256 amount1,
+        uint64 oracleObservedAt
     );
     event LiquidityIncreased(uint256 indexed tokenId, uint128 liquidity, uint256 amount0, uint256 amount1);
     event LiquidityDecreased(uint256 indexed tokenId, uint128 liquidity, uint256 amount0, uint256 amount1);
@@ -127,9 +128,9 @@ contract TomanGovernedLiquidityVault is IERC721Receiver {
             tickUpper % spacing != 0
         ) revert InvalidTickRange(tickLower, tickUpper, spacing);
 
-        (uint160 referenceSqrtPriceX96, uint16 maxDeviationBps, bool enabled) =
-            marketRegistry.getMarketPriceConfig(quoteAsset);
-        if (!enabled) revert UnsupportedMarket(token0, token1, fee);
+        // The current reference is read from the freshness-checked on-chain price oracle at execution time.
+        (uint160 referenceSqrtPriceX96, uint16 maxDeviationBps, uint64 oracleObservedAt) =
+            marketRegistry.getCurrentMarketPrice(quoteAsset);
 
         pool = positionManager.createAndInitializePoolIfNecessary(
             token0,
@@ -181,7 +182,8 @@ contract TomanGovernedLiquidityVault is IERC721Receiver {
             tickUpper,
             liquidity,
             amount0,
-            amount1
+            amount1,
+            oracleObservedAt
         );
     }
 
