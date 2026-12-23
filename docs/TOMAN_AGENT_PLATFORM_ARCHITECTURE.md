@@ -228,7 +228,7 @@ The first executable Stage 8 foundation is now present in the repository:
 - Specialist workers: keyword/scope-based selection currently supports legal research, contract drafting, tax/accounting preparation, commerce/logistics, dispute support and administrative workflows. Up to three selected workers run independent, no-tool model calls in parallel. Their bounded reports are audit-logged and passed to the coordinator as untrusted analytical context. This is an initial orchestrator, not yet a durable general-purpose workflow engine.
 - Legal source registry: metadata and source content with publication/effective dates, status, HTTPS reference and digest. Only tenant-curated sources explicitly activated by an authorized verifier are searchable. No official law crawler, amendment monitor or preloaded comprehensive Iranian legal corpus is included.
 - Draft artifacts: contract and general-document draft tools produce private Markdown artifacts with SHA-256 digest and owner/tenant binding; the API exposes scoped retrieval and the UI has a download card. No artifact signing, formal electronic issuance or government filing is performed.
-- `agent-ui/`: separate Persian ChatGPT-style Vite workspace with conversation ID, specialist reports, source citations, approvals and draft downloads. Host SSO token provider and API URL must be injected. File uploads, SSE/token streaming and full rich editor/version comparison remain outstanding.
+- `agent-ui/`: separate Persian ChatGPT-style Vite workspace with conversation ID, specialist reports, source citations, approvals, PDF/TXT/Markdown/CSV/JSON uploads and draft downloads. Host SSO token provider and API URL must be injected. SSE/token streaming and full rich editor/version comparison remain outstanding.
 - `agent-sdk/`: typed REST SDK for chat, legal search, approvals, artifacts, MCP and A2A integrations.
 - MCP: authenticated inbound Streamable HTTP server with legal search and draft tools; outbound MCP registry and read-only-only tool calling. Write/destructive remote MCP operations are rejected in this release.
 - A2A: authenticated inbound A2A v1.0 Agent Card/JSON-RPC/HTTP+JSON endpoints; outbound A2A task submission to an administrator-registered agent requires explicit per-request consent. Inbound tasks use the tenant/user-scoped AgentStore adapter, which is durable in PostgreSQL mode.
@@ -240,7 +240,7 @@ The initial release is not a production-ready public agent network. The model en
 
 1. Multi-provider model registry, routing/fallback policy, usage budgets and per-classification data controls.
 2. Official legal-source connectors/crawler, amendment/version monitoring, source review queue and citation evaluation dataset.
-3. Rich document editor, upload/malware scanning, OCR/extraction where needed, file artifact versioning and streaming responses.
+3. Rich document editor, DOCX/spreadsheet/image support, malware scanning/quarantine, OCR for scanned PDFs, file artifact versioning and streaming responses. The initial text attachment path exists but is not yet a production malware-scanned document pipeline.
 4. Durable resumable workflow/job engine, delegated task callbacks, cancellation, retry/compensation and notifications.
 5. Formal OAuth/OIDC tenant onboarding, org-level RBAC/ABAC, admin UI for tools, models, MCP/A2A integrations and secrets manager/KMS.
 6. Read/write MCP tools with per-action approval and executor model; outbound A2A task lifecycle/polling and agent trust/mandate exchange.
