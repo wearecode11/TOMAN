@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { privateKeyToAccount } from "viem/accounts";
+import type { Hex } from "viem";
 import { verifyDeliveryProof, deliveryAttestationTypes } from "../src/attestations.ts";
 
 const attestor = privateKeyToAccount("0x00000000000000000000000000000000000000000000000000000000000000a1");
@@ -9,7 +10,7 @@ const escrow = "0x0000000000000000000000000000000000000505" as const;
 const domain = { name:"TOMAN Trade Escrow", version:"1", chainId:505, verifyingContract:escrow };
 const deliveredAt = 1_700_000_000n;
 const validUntil = deliveredAt + 24n * 60n * 60n;
-const evidenceHash = ("0x" + "ab".repeat(32)) as const;
+const evidenceHash = ("0x" + "ab".repeat(32)) as Hex;
 
 async function proofFor(signer: typeof attestor, hash = evidenceHash) {
   const message = { tradeId:7n, milestoneId:2n, evidenceHash:hash, deliveredAt, validUntil };
