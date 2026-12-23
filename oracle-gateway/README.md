@@ -36,7 +36,7 @@ Implement and independently review concrete implementations for:
 
 ## Important integration boundary
 
-The current Solidity verifier expects its own exact attestation struct and signature encoding. This package deliberately defines an encoder interface rather than guessing that ABI. Before connecting it, reconcile payload fields, EIP-712 type hash, domain name/version, chain ID, verifying contract, nonce semantics, requester binding, and signature sorting against `src/oracle/AttestationVerifier.sol`. Do not deploy or sign production attestations until that compatibility test passes.
+The payload now mirrors the Solidity `Attestation` struct field-for-field, including consent ID, scopes hash, nonce, and integer widths. The encoder must still implement the exact EIP-712 type hash/domain (name `TOMAN Attestation Verifier`, version `1`, chain ID, verifier address), `keccak256(abi.encode(scopes))` compatibility with ConsentRegistry, and a durable nonce allocator. Signatures are sorted by signer address for OracleRegistry quorum validation. A concrete encoder/chain compatibility test is still required before production signing.
 
 The gateway core is not a production-ready public HTTP service. Put it behind authenticated service-to-service transport, mTLS, network policy, request-size limits, schema validation, and operational monitoring. Never expose provider credentials or signer APIs to browsers.
 
