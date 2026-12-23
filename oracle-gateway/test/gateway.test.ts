@@ -8,7 +8,7 @@ function setup(o: { consentRequired?: boolean; conflict?: boolean; expired?: boo
  const calls = { consent: 0, evidence: 0, audit: [] as string[] };
  const providers: ProviderAdapter[] = ["bank-a","bank-b"].map((providerId,i)=>({providerId,async fetch(){return {providerId,issuerId:providerId,claimValue:{accountOwner:o.conflict&&i===1?"no":"yes"},evidence:new TextEncoder().encode(providerId),issuedAt:900,expiresAt:o.expired?950:1100,schemaVersion:1};}}));
  const policies: PolicyRegistry = {async get(){return {enabled:true,consentRequired:o.consentRequired??true,maxLifetimeSeconds:o.maxLifetime??300,quorum:2,requiredSigners:["0x0000000000000000000000000000000000000002","0x0000000000000000000000000000000000000001"],requiredProviders:["bank-a","bank-b"]};}};
- const consent: ConsentService = {async authorize(input){calls.consent++;assert.equal(input.subjectCommitment,request.subjectCommitment);return {consentId:request.consentId,subjectCommitment:request.subjectCommitment,requester:request.requester,purposeHash:request.purposeHash,scopes:request.scopes,expiresAt:2000,remainingUses:0};}};
+ const consent: ConsentService = {async authorize(input){calls.consent++;assert.equal(input.subjectCommitment,request.subjectCommitment);return {consentId:request.consentId,subjectCommitment:request.subjectCommitment,requester:request.requester,purposeHash:request.purposeHash,scopes:request.scopes,scopesHash:hex("1"),expiresAt:2000,remainingUses:1};}};
  const cipher: EvidenceCipher = {async encrypt(data){return data;}};
  const evidence: EncryptedEvidenceStore = {async put(){calls.evidence++;}};
  const encoder: AttestationEncoder = {
@@ -25,7 +25,7 @@ function setup(o: { consentRequired?: boolean; conflict?: boolean; expired?: boo
 test("builds verifier-compatible payload and sorts signer addresses",async()=>{
  const {gateway,calls}=setup();const result=await gateway.issue(request);
  assert.equal(result.signatures.length,2);assert.equal(result.signatures[0]!.signer,"0x0000000000000000000000000000000000000001");
- assert.equal(result.payload.consentId,request.consentId);assert.equal(result.payload.nonce,7);assert.equal(calls.consent,1);assert.equal(calls.evidence,2);assert.deepEqual(calls.audit,["attestation.issued"]);
+ assert.equal(result.payload.consentId,request.consentId);assert.equal(result.payload.nonce,7n);assert.equal(calls.consent,1);assert.equal(calls.evidence,2);assert.deepEqual(calls.audit,["attestation.issued"]);
 });
 test("rejects sensitive claims without explicit consent",async()=>{const {gateway,calls}=setup();const {consentId: _consentId,...withoutConsent}=request;await assert.rejects(()=>gateway.issue(withoutConsent),{code:"CONSENT_REQUIRED"});assert.equal(calls.evidence,0);});
 test("rejects conflicting provider values",async()=>{const {gateway,calls}=setup({conflict:true});await assert.rejects(()=>gateway.issue(request),{code:"SOURCE_CONFLICT"});assert.equal(calls.evidence,0);});
