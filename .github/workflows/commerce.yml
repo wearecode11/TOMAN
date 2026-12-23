@@ -6,11 +6,13 @@ on:
     paths:
       - "commerce-api/**"
       - "commerce-ui/**"
+      - "commerce-sdk/**"
       - ".github/workflows/commerce.yml"
   pull_request:
     paths:
       - "commerce-api/**"
       - "commerce-ui/**"
+      - "commerce-sdk/**"
       - ".github/workflows/commerce.yml"
 
 jobs:
@@ -44,3 +46,17 @@ jobs:
       - name: Build commerce UI
         working-directory: commerce-ui
         run: npm run build
+
+  commerce-sdk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install SDK dependencies
+        working-directory: commerce-sdk
+        run: npm install
+      - name: Type-check SDK
+        working-directory: commerce-sdk
+        run: npm run typecheck
