@@ -1,5 +1,5 @@
 import {
-  getAddress, isAddress, keccak256, toHex, toUtf8Bytes, encodeAbiParameters, hashTypedData,
+  getAddress, isAddress, keccak256, toHex, encodeAbiParameters, hashTypedData,
   parseAbiParameters, parseAbi, type Address, type Hex, type PublicClient, type WalletClient,
   type Account
 } from "viem";
@@ -141,7 +141,7 @@ export class TomanCommerceSdk {
   private account(): Account {
     const value = this.config.walletClient.account;
     if (!value) throw new Error("WalletClient must be configured with a connected account");
-    return typeof value === "string" ? { address: address(value), type:"json" } as Account : value;
+    return value;
   }
   private async assertChain(): Promise<void> {
     const chain = this.config.walletClient.chain;
@@ -150,10 +150,6 @@ export class TomanCommerceSdk {
       throw new Error("Public client is connected to the wrong chain");
     }
   }
-  private api(path: string): string {
-    return this.config.apiUrl.replace(/\/$/,"") + path;
-  }
-
   async signTradeAgreement(input: { buyer: Address; terms: TradeTerms }): Promise<{ tradeId: bigint; signature: Hex; agreementDigest: Hex }> {
     await this.assertChain();
     const account = this.account();
@@ -193,7 +189,7 @@ export class TomanCommerceSdk {
     await this.assertChain();
     const account=this.account();
     if(input.buyer && account.address.toLowerCase()!==input.buyer.toLowerCase()) throw new Error("Connected wallet must be the buyer");
-    return this.config.walletClient.writeContract({
+    return this.writeContract({
       account,address:this.factory,abi:factoryAbi,functionName:"createTrade",
       args:[input.terms,input.sellerSignature]
     });
@@ -355,6 +351,10 @@ export class TomanCommerceSdk {
       args:[input.sellerAward,input.buyerRefund,input.decisionHash]
     });
     return {caseId:input.caseId,calldata:(result as {calldata:Hex}).calldata,transactionHash:tx};
+  }
+
+  private writeContract(request: unknown): Promise<Hex> {
+    return this.config.walletClient.writeContract(request as never);
   }
 
   private api(path:string):string { return this.config.apiUrl.replace(/\/$/,"")+path; }
