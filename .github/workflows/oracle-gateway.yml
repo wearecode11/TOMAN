@@ -2,7 +2,7 @@ name: Oracle Gateway CI
 
 on:
   push:
-    branches: [feat/toman-oracle-commerce-architecture]
+    branches: ["feat/**"]
     paths:
       - "oracle-gateway/**"
       - ".github/workflows/oracle-gateway.yml"
