@@ -19,11 +19,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Install gateway dependencies
+        working-directory: oracle-gateway
+        run: npm install
       - name: Run gateway tests
         working-directory: oracle-gateway
         run: npm test
       - name: Type-check gateway
         working-directory: oracle-gateway
-        run: |
-          npm install
-          npm run typecheck
+        run: npm run typecheck
