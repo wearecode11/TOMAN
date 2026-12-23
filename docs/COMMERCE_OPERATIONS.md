@@ -66,6 +66,14 @@ The API defaults to 127.0.0.1:8789; the UI defaults its API URL to that address.
 - If the arbitrator does not act and buyer/seller do not mutually agree, funds remain locked. There is no administrator override or automatic release.
 - This is a docket and wallet-verification workflow, not an operating arbitration institution. Before real funds: appoint an independent provider, verify professional authority, sign service-level and conflict-of-interest terms, publish rules, define appeals/recusal, evidence admissibility, fees, jurisdiction and dispute deadlines.
 
+## Future logistics, driver and arbitration integrations
+
+The approved provider-neutral target design is documented in [LOGISTICS_AND_ARBITRATION_ARCHITECTURE.md](LOGISTICS_AND_ARBITRATION_ARCHITECTURE.md). It covers DotOne Logistics as the priority road-freight candidate, SnappBox for urban/last-mile service, Postex for parcel API integration, and future direct Iran Post/Tipax adapters. These are candidates, not connected providers. Never enable an adapter without official API documentation, sandbox verification, authorized credentials and a signed provider agreement.
+
+The driver PWA, load marketplace, vehicle/driver credential registry, append-only location/event journal and official-waybill references are future service modules. A TOMAN-generated trip record is not an official transport waybill unless issued or authorized by the legally competent entity. Precise driver location is restricted to authorized, purpose-bound access and must have consent, retention and deletion controls.
+
+For arbitration, parties may mutually name an eligible professional/institution, or both may expressly accept the TOMAN default panel clause. The default panel assigns a verified human arbitrator under published conflict, recusal and replacement rules. The current Stage 7 contract does not yet support dynamic post-dispute assignment from a roster; a new reviewed Factory/Escrow version is required before that mode can be used in a real escrow.
+
 ## Service production hardening (not implemented)
 
 Before public production deployment:
