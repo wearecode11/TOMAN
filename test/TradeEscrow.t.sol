@@ -482,8 +482,7 @@ contract TradeEscrowTest is Test {
         factory.createTrade(terms, signature);
 
         // Existing escrow remains independently usable while new trade creation is paused.
-        vm.prank(seller);
-        existing.requestMilestoneRelease(1, keccak256("proof"));
+        _requestRelease(existing, 1, keccak256("proof"));
         assertEq(uint256(existing.state()), uint256(TradeEscrow.State.InProgress));
 
         factory.unpauseCreation();
