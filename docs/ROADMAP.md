@@ -45,6 +45,21 @@ The Agent Platform is a first-class Stage 8 workstream, not a chatbot add-on. It
 
 Stage 8 begins with secure platform foundations and one end-to-end human-approved contract-to-commerce workflow. Broad claims of complete legal knowledge, automatic access to all government/bank portals or autonomous legal authority are explicitly out of scope until each source, integration, permission and legal requirement is verified.
 
+## Stage 8 initial implementation snapshot
+
+**Status: foundation implemented and CI-validated; Stage 8 remains in progress.** The current repository includes:
+
+- `agent-platform/`: authenticated Node 22/TypeScript REST service, JWKS/OIDC bearer verification, provider-neutral OpenAI-compatible model adapter, scoped tool allowlist, tenant-scoped conversation/task/approval storage, PostgreSQL AES-256-GCM record encryption and audit events.
+- Independent specialist worker calls for legal research, contract drafting, tax/accounting, commerce/logistics, dispute preparation and administrative workflows. Up to three workers run in parallel with no tools; their reports are passed to the coordinator as untrusted analysis. The initial skill selector is keyword/scope-based and requires dataset-based evaluation before production.
+- Versioned legal source registry with source URL, issuing authority, publication/effective dates, status and SHA-256 digest. Only tenant-curated active records can be searched; no official-law crawler or comprehensive corpus is loaded yet.
+- Draft-only contract/document tools; private Markdown artifacts are stored with tenant/user ownership and exposed through a scoped retrieval endpoint. The Agent UI renders specialist reports, citations, approval requests and downloadable draft artifacts.
+- `agent-ui/`: separate Persian responsive conversational workspace. It uses host-injected auth/token and API configuration.
+- `agent-sdk/`: typed client for chat, sources, approvals, artifacts, MCP and A2A.
+- Inbound/outbound MCP and A2A foundations: outbound MCP tools are allowlisted and read-only-only; outbound A2A task delegation requires per-request external-data-sharing consent; inbound A2A tasks persist in the AgentStore adapter.
+- CI run 109 passed **31 backend tests, backend typecheck, SDK typecheck, UI typecheck and Vite build**: [TOMAN Agent Platform CI run 109](https://github.com/wearecode11/TOMAN/actions/runs/51449826595).
+
+The current service is not deployed and no model, identity provider, database, external MCP/A2A agent, legal-source corpus or live government/bank/tax/carrier/arbitration provider is configured. Approval endpoints record decisions but do not execute external actions. File uploads, streaming responses, rich artifact editing/versioning, official legal-source ingestion and monitoring, full multi-provider routing, durable general workflow engine and real domain connectors remain outstanding. No independent audit or legal opinion has been completed.
+
 ## Current implementation snapshot
 
 **Phase 1:** canonical denomination and fixed-point calculation primitives are implemented. The latest full GitHub Actions validation for the Phase 1 baseline passed 65/65 Foundry tests and the MetaMask deployment UI build.
