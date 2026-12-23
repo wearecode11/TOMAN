@@ -5,7 +5,7 @@
 | Contract | Responsibility |
 | --- | --- |
 | `TomanToken` | TOMAN ERC-20, Permit, token voting checkpoints, holder burn, pause/unpause |
-| `ReserveRegistry` | Off-chain reserve attestations and reported backing accounting |
+| `ReserveRegistry` | Per-asset IRR/USDT/DAI/DOTO quantities; oracle valuation, haircuts, caps, concentration and aggregate issuance backing |
 | `IssuanceController` | Single-use, reserve-capped mint requests |
 | `RedemptionController` | Escrow, cancel/reject and payout-confirmed burn |
 | `IdentityRegistry` | One active identity commitment mapped to one wallet |
@@ -35,8 +35,8 @@ Coalitions organize members but have no independent voting power. Joining a coal
 
 - Identity attestors remain trusted to ensure that different commitments represent different verified people. The on-chain mapping prevents reuse of the same active commitment, not identity fraud using multiple commitments.
 - A revoked representative is immediately blocked from casting Holder Assembly ballots. Members who delegated to that representative must re-delegate to an active member; the contract does not iterate an unbounded list of delegators during revocation.
-- A reserve attestor is trusted to verify bank/custody statements. The registry does not prove that fiat exists.
-- A redemption operator is trusted to send the fiat payout before completing a redemption.
+- A reserve attestor is trusted to verify bank/custody statements. The registry stores quantity deltas and evidence hashes but does not prove that fiat or tokens exist in custody.
+- The current legacy redemption completion callback is rejected by the multi-asset registry because it does not identify the payout asset and quantity. Stage 4 must replace it with asset-specific, threshold-attested settlement.
 - The timelock governs administrative roles. Pause and unpause remain separate operational roles pending the emergency-council phase.
 
 ## Not in this phase
@@ -50,7 +50,7 @@ The accepted design is **multi-oracle**, **privacy-minimal**, and **consent-base
 
 Banking and credit checks require explicit, purpose-bound, scope-limited, time-limited consent and an authorized provider route. Provider examples are integration targets only; no government, bank, or private credit API is represented as connected until access and tests are verified.
 
-See [Oracle Network specification](ORACLE_NETWORK.md).
+Market-price feeds are a separate subsystem from identity/claims attestations. See [PRICE_ORACLE.md](PRICE_ORACLE.md) and [MULTI_ASSET_RESERVES.md](MULTI_ASSET_RESERVES.md), in addition to the [Oracle Network specification](ORACLE_NETWORK.md).
 
 ## Smart commerce and escrow
 
