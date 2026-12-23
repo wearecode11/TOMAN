@@ -253,6 +253,69 @@ contract GovernanceTest is Test {
         holderAssemblyContract.delegate(alice);
     }
 
+    function testOnlyVerifiedMemberCanBeSelectedAsDelegatee() public {
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                HolderAssembly.NotVerifiedMember.selector,
+                outsider
+            )
+        );
+        vm.prank(alice);
+        holderAssemblyContract.delegate(outsider);
+    }
+
+    function testCoalitionRepresentativeMustBeVerified() public {
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                CoalitionManager.NotVerifiedMember.selector,
+                outsider
+            )
+        );
+        vm.prank(alice);
+        coalitions.createCoalition(keccak256("invalid-representative-group"), outsider);
+    }
+
+    function testRevocationInvalidatesPreviouslySignedDelegation() public {
+        uint256 privateKey = 0xCA702;
+        address member = vm.addr(privateKey);
+        identities.registerIdentity(member, keccak256("identity-before-revocation"));
+
+        uint256 deadline = block.timestamp + 1 days;
+        uint256 nonce = holderAssemblyContract.nonces(member);
+        bytes32 domainTypeHash = keccak256(
+            "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"
+        );
+        bytes32 domainSeparator = keccak256(
+            abi.encode(
+                domainTypeHash,
+                keccak256("TOMAN Holder Delegation"),
+                keccak256("1"),
+                block.chainid,
+                address(holderAssemblyContract)
+            )
+        );
+        bytes32 structHash = keccak256(
+            abi.encode(
+                holderAssemblyContract.DELEGATION_TYPEHASH(),
+                member,
+                bob,
+                nonce,
+                deadline
+            )
+        );
+        bytes32 digest = keccak256(abi.encodePacked("\\x19\\x01", domainSeparator, structHash));
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(privateKey, digest);
+        bytes memory signature = abi.encodePacked(r, s, v);
+
+        identities.revokeIdentity(member, keccak256("revocation-reason"));
+        identities.registerIdentity(member, keccak256("identity-after-revocation"));
+
+        assertEq(holderAssemblyContract.nonces(member), nonce + 1);
+        vm.expectRevert(HolderAssembly.InvalidSignature.selector);
+        vm.prank(outsider);
+        holderAssemblyContract.delegateBySig(member, bob, deadline, signature);
+    }
+
 
     function testEIP712DelegationAndDirectChangeInvalidateOldSignature() public {
         uint256 privateKey = 0xA11CE;
@@ -310,8 +373,10 @@ contract GovernanceTest is Test {
 
         address replacement = makeAddr("alice-replacement-wallet");
         bytes32 commitment = identities.identityCommitmentOf(alice);
+        uint256 oldWalletNonce = holderAssemblyContract.nonces(alice);
         identities.replaceWallet(alice, replacement, keccak256("verified-wallet-recovery"));
 
+        assertEq(holderAssemblyContract.nonces(alice), oldWalletNonce + 1);
         assertFalse(identities.isVerified(alice));
         assertTrue(identities.isVerified(replacement));
         assertEq(holderAssemblyContract.memberCount(), 3);
@@ -329,8 +394,10 @@ contract GovernanceTest is Test {
         vm.roll(100);
         uint256 beforeRevocationSnapshot = 99;
 
+        uint256 nonceBeforeRevocation = holderAssemblyContract.nonces(carol);
         identities.revokeIdentity(carol, keccak256("verified-revocation-reason"));
         assertEq(holderAssemblyContract.memberCount(), 2);
+        assertEq(holderAssemblyContract.nonces(carol), nonceBeforeRevocation + 1);
 
         vm.roll(101);
         uint256 afterRevocationSnapshot = 100;
