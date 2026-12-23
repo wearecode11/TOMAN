@@ -87,7 +87,9 @@ contract TomanEmergencyCouncilTest is Test {
             vm.addr(SIGNER_KEY_5)
         ];
 
-        vm.expectRevert(TomanEmergencyCouncil.InvalidSigner.selector);
+        vm.expectRevert(
+            abi.encodeWithSelector(TomanEmergencyCouncil.InvalidSigner.selector, address(token))
+        );
         new TomanEmergencyCouncil(address(this), address(token), signers);
     }
 
@@ -145,7 +147,9 @@ contract TomanEmergencyCouncilTest is Test {
             signatures[i] = abi.encodePacked(r, s, v);
         }
 
-        vm.expectRevert(TomanEmergencyCouncil.InsufficientSignatures.selector);
+        vm.expectRevert(
+            abi.encodeWithSelector(TomanEmergencyCouncil.InsufficientSignatures.selector, 2, 3)
+        );
         council.pauseToken(reasonHash, validUntil, signatures);
         assertFalse(token.paused());
     }
@@ -155,7 +159,9 @@ contract TomanEmergencyCouncilTest is Test {
         uint64 validUntil = uint64(block.timestamp - 1);
         bytes[] memory signatures = _threeSignatures(council.pauseDigest(reasonHash, validUntil));
 
-        vm.expectRevert(TomanEmergencyCouncil.InvalidValidityWindow.selector);
+        vm.expectRevert(
+            abi.encodeWithSelector(TomanEmergencyCouncil.InvalidValidityWindow.selector, validUntil)
+        );
         council.pauseToken(reasonHash, validUntil, signatures);
         assertFalse(token.paused());
     }
@@ -201,7 +207,9 @@ contract TomanEmergencyCouncilTest is Test {
         uint64 freezeUntil = uint64(block.timestamp + 72 hours + 1);
         uint64 validUntil = uint64(block.timestamp + 30 minutes);
 
-        vm.expectRevert(TomanEmergencyCouncil.InvalidFreezeWindow.selector);
+        vm.expectRevert(
+            abi.encodeWithSelector(TomanEmergencyCouncil.InvalidFreezeWindow.selector, freezeUntil)
+        );
         council.freezeAccount(alice, reasonHash, freezeUntil, validUntil, new bytes[](0));
     }
 
@@ -290,8 +298,9 @@ contract TomanEmergencyCouncilTest is Test {
         vm.prank(address(council));
         token.mint(bob, 1 ether);
 
+        bytes32 pauserRole = token.PAUSER_ROLE();
         vm.expectRevert();
         vm.prank(address(council));
-        token.grantRole(token.PAUSER_ROLE(), relayer);
+        token.grantRole(pauserRole, relayer);
     }
 }
