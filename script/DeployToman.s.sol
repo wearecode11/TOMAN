@@ -39,6 +39,16 @@ contract DeployToman is Script {
         address redemptionOperator = vm.envAddress("REDEMPTION_OPERATOR");
         address identityAttestor = vm.envAddress("IDENTITY_ATTESTOR");
 
+        // Separate critical roles so one compromised operator cannot attest and issue against its own report.
+        require(pauser != unpauser, "PAUSE_ROLES_MUST_BE_SEPARATE");
+        require(pauser != deployer && unpauser != deployer, "PAUSE_KEYS_MUST_BE_SEPARATE");
+        require(reserveAttestor != issuer, "RESERVE_ATTESTOR_MUST_BE_INDEPENDENT");
+        require(reserveAttestor != redemptionOperator, "RESERVE_AND_REDEMPTION_MUST_BE_SEPARATE");
+        require(identityAttestor != deployer, "IDENTITY_ATTESTOR_MUST_BE_SEPARATE");
+        require(identityAttestor != reserveAttestor, "IDENTITY_AND_RESERVE_ATTESTORS_MUST_BE_SEPARATE");
+        require(identityAttestor != issuer, "IDENTITY_ATTESTOR_MUST_BE_SEPARATE_FROM_ISSUER");
+        require(identityAttestor != redemptionOperator, "IDENTITY_ATTESTOR_MUST_BE_SEPARATE_FROM_REDEMPTION");
+
         vm.startBroadcast(privateKey);
 
         TomanToken token = new TomanToken(deployer, pauser, unpauser);
