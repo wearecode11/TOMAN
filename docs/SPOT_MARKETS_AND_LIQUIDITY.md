@@ -43,7 +43,7 @@ DotOne Smart Chain's expected network ID is 505. Use the official chain/RPC conf
 
 ### `TomanMarketRegistry`
 
-- Immutable links to TOMAN, V3 Factory, NonfungiblePositionManager and SwapRouter.
+- Immutable links to TOMAN, V3 Factory, NonfungiblePositionManager, SwapRouter and the single W-DOTO address returned by the matching periphery `WETH9()` getters.
 - Constructor requires chain ID 505, non-zero addresses, runtime code at each external contract, and matching Factory references from both periphery contracts.
 - Reads and caches the fee tiers/tick spacing available in the live Factory, but leaves every TOMAN fee tier disabled by default. A fee tier must be explicitly enabled by the dual-chamber Timelock before the MarketRegistry will accept it.
 - Supports three quote-asset classes: USDT, DAI and W-DOTO.
@@ -104,7 +104,7 @@ DAI is not enabled just because DotOne or a bridge lists DAI as a supported asse
 
 ### TOMAN/W-DOTO — later ecosystem pair
 
-DOTO is the native gas asset, while V3 pools require ERC-20 tokens. The V3-side W-DOTO token must be verified against the actual periphery integration. A wrapped-DOTO address seen in the separate V2 Router deployment must not be copied as the V3 W-DOTO address without proof that both deployments use the same compatible token.
+DOTO is the native gas asset, while V3 pools require ERC-20 tokens. The V3-side W-DOTO token is discovered directly from the official V3 `NonfungiblePositionManager.WETH9()` and `SwapRouter.WETH9()` getters. The TOMAN Registry requires both getters to return the same non-zero deployed ERC-20 address, stores it as `wrappedNativeToken`, and accepts only that exact address for the `WDOTO` quote-asset kind. The MetaMask preflight verifies runtime bytecode at the wrapper and records the address in the deployment manifest. A wrapped-DOTO address shown by DotOne Bridge on the BNB Smart Chain is a token on the destination chain; it must not be copied as a DotOne-side market token.
 
 ## 5. Separate accounting ledgers
 
@@ -134,7 +134,7 @@ The deployment app's v4 local-storage schema deliberately blocks if a previous v
 | Registry with chain/code/factory/fee/token-codehash checks | Implemented; fee tiers are discovered but disabled until governance enables one; Foundry validation pending |
 | Timelock-only LP-NFT custody contract | Implemented; Foundry validation pending |
 | MetaMask/Foundry deployment integration | Implemented; CI validation pending |
-| Official V3 deployment addresses | Candidate addresses recorded in official broadcast manifests; live runtime/source verification is repeated by the deployment preflight |
+| Official V3 deployment addresses | Candidate addresses recorded in official broadcast manifests; live runtime/source verification is repeated by the deployment preflight, including the matching WETH9() wrapper getters |
 | Exact DotOne USDT token address and code hash | Not verified/configured |
 | Exact DotOne DAI token address and code hash | Not verified/configured |
 | Exact V3 W-DOTO token address and code hash | Not verified/configured |
