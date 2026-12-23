@@ -34,7 +34,7 @@ This roadmap follows the approved 11-stage delivery order. A phase is complete o
 
 ## Current implementation snapshot
 
-The development branch contains the Solidity oracle registry, consent registry, and attestation verifier, plus a provider-neutral TypeScript gateway core under `oracle-gateway/`. It now includes concrete viem EIP-712 hashing, scope/evidence hashing, claim-specific signer selection, a verifier-backed nonce source, and a client that checks the on-chain digest before submitting `verifyAndStore`. Gateway CI runs Node tests and TypeScript type-check. Phase 3 is still partial: durable nonce reservations, consent/policy/idempotency/audit services, KMS/HSM signing, authenticated transport, encrypted evidence backend, a local-chain end-to-end test, and authorized provider adapters remain outstanding.
+The development branch contains a separate claims/identity oracle subsystem: Solidity oracle registry, consent registry, attestation verifier, and a provider-neutral TypeScript gateway under `oracle-gateway/`. It includes EIP-712 hashing, scope/evidence hashing, signer selection, and verifier-backed nonce checks. This subsystem is not a market-price oracle and does not provide IRR/USDT or reserve-asset prices. Durable nonce reservations, consent/policy/idempotency/audit services, KMS/HSM signing, authenticated transport, encrypted evidence backend, local-chain end-to-end tests, and authorized provider adapters remain outstanding.
 
 ## Completion reporting
 
