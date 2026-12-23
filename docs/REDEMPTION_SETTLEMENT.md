@@ -75,7 +75,7 @@ After the external payout is actually completed, the configured signers attest t
 - unique payout reference hash;
 - request-local attestation nonce and `validUntil`.
 
-The digest uses the EIP-712 domain `TOMAN Redemption Controller`, version `1`, the current chain ID, and the deployed controller address. The contract exposes digest helper functions for integrators.
+The digest uses the EIP-712 domain `TOMAN Redemption Controller`, version `1`, the current chain ID, and the deployed controller address. It also binds `payoutCompletedAt`, the signed time at which the off-chain payment was actually completed. The contract exposes digest helper functions for integrators. The payout attestation itself must be freshly valid when submitted (maximum one-hour validity window), even if the payment timestamp is earlier.
 
 A submission must contain at least the configured threshold of valid signatures. Signatures must be sorted by recovered signer address; duplicate signers and unconfigured signers are rejected. The nonce starts at 1 per request and advances after every successful threshold-attested state transition. The payout reference hash is globally single-use.
 
@@ -100,12 +100,10 @@ If burning, reserve consumption, report uniqueness, or the solvency check fails,
 | Processing | Completed | Threshold payout attestation |
 | Processing | Disputed | Requester |
 | Processing | Rejected | Threshold settlement signers |
-| Processing | Expired | Anyone, after `expiresAt` |
 | Disputed | Completed | Threshold payout attestation |
 | Disputed | Rejected | Threshold settlement signers |
-| Disputed | Expired | Anyone, after `expiresAt` |
 
-Cancellation, rejection, and expiry release the reserve lock and return the escrowed TOMAN. A Disputed request remains locked until a threshold-signed payout completion, threshold-signed rejection, or the expiry path resolves it. Dispute evidence itself is kept off-chain; only a reason hash is recorded.
+Cancellation, rejection, and expiry release the reserve lock and return the escrowed TOMAN. Only a request that remains Pending can be automatically expired and refunded. Once it enters Processing or Disputed, it may already have caused an external payment; it cannot be automatically refunded solely because the deadline passed. It remains locked until a threshold-signed payout completion or threshold-signed rejection resolves it. Rejection may be attested after the request deadline with a fresh signature window, so signers can confirm that no payment occurred and safely return the TOMAN. Dispute evidence itself is kept off-chain; only a reason hash is recorded.
 
 ### Off-chain / on-chain timing risk
 
@@ -113,11 +111,13 @@ An external bank or payment gateway transfer cannot be made atomic with an EVM t
 
 - never send payment before the Processing transaction has finalised;
 - never initiate payment after the request expiry;
-- avoid initiating payment near expiry, leaving enough time for bank settlement and on-chain finality;
+- avoid initiating payment near expiry, leaving enough time for bank settlement;
+- include the actual payment-completion timestamp in the payout attestation. If payment occurred before expiry but the chain submission is delayed, signers can attest to that pre-expiry timestamp and submit a fresh signature after expiry;
 - monitor payout references and submit the signed completion promptly;
+- if no payment occurred by expiry, obtain threshold-signed rejection before releasing a Processing/Disputed request;
 - escalate a payout with missing on-chain completion to human review.
 
-If an external payout is sent but the on-chain completion cannot be submitted before expiry, the chain cannot independently distinguish that event from an unpaid request. This is a material operational trust boundary and must be addressed in the payment-service runbook, with settlement-provider reconciliation and dispute handling. Do not describe the off-chain payout as atomic or trustless.
+If an external payout is sent before expiry but the on-chain completion is delayed, the signer quorum must attest the actual pre-expiry `payoutCompletedAt` timestamp. The EVM still cannot independently verify that timestamp; it trusts the configured quorum. If the quorum is unavailable, the request remains locked rather than being automatically refunded, avoiding a possible double payout. This is a material liveness and trust boundary; Stage 5 emergency governance/recovery procedures and the payment-service runbook must cover signer unavailability. Do not describe the off-chain payout as atomic or trustless.
 
 ## 6. Settlement signer administration
 
@@ -137,7 +137,7 @@ Separate signer keys, hardware wallets or separately governed multisigs are stro
 
 - `requestRedemption(tomanAmount, assetId, beneficiaryCommitment, minPayoutAmount, expiresAt)`
 - `startProcessing(requestId, validUntil, nonce, signatures)`
-- `completeRedemption(requestId, payoutReferenceHash, validUntil, nonce, signatures)`
+- `completeRedemption(requestId, payoutReferenceHash, payoutCompletedAt, validUntil, nonce, signatures)`
 - `rejectRedemption(requestId, reasonHash, validUntil, nonce, signatures)`
 - `openDispute(requestId, reasonHash)`
 - `cancelRedemption(requestId)`
