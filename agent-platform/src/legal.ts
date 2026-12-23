@@ -46,7 +46,10 @@ export class LegalKnowledgeService {
 
   async ingest(actor: Principal, input: unknown): Promise<LegalSourceRecord> {
     const value = sourceInputSchema.parse(input);
-    if (value.status === "active" && !actor.scopes.includes("legal:sources:verify")) {
+    if (value.status === "active" && (
+      !actor.scopes.includes("legal:sources:verify") ||
+      !actor.roles.includes("legal_source_verifier")
+    )) {
       throw new Error("LEGAL_SOURCE_VERIFICATION_SCOPE_REQUIRED");
     }
     const record: LegalSourceRecord = {
