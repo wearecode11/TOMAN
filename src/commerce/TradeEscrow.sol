@@ -330,7 +330,7 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
         if (block.timestamp - deliveredAt > MAX_DELIVERY_ATTESTATION_AGE) {
             revert DeliveryAttestationStale(deliveredAt);
         }
-        if (validUntil < block.timestamp || uint256(validUntil) > uint256(deliveredAt) + MAX_DELIVERY_SIGNATURE_LIFETIME) {
+        if (validUntil < block.timestamp || uint256(validUntil) > block.timestamp + MAX_DELIVERY_SIGNATURE_LIFETIME) {
             revert DeliveryAttestationExpired(validUntil);
         }
 
