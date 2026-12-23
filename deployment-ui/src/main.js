@@ -104,7 +104,16 @@ async function ensureWallet() {
   }
   state.deployer = deployer;
   state.chainId = Number(CHAIN_ID);
-  state.roles = readRoles();
+  const enteredRoles = readRoles();
+  if (state.addresses && Object.keys(state.addresses).length > 0 && state.roles) {
+    for (const key of Object.keys(enteredRoles)) {
+      if (enteredRoles[key].toLowerCase() !== state.roles[key].toLowerCase()) {
+        throw new Error("Operational role addresses are locked after the first deployment. Restore the originally saved role addresses to resume.");
+      }
+    }
+  } else {
+    state.roles = enteredRoles;
+  }
   persist();
 }
 
