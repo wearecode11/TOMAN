@@ -222,7 +222,7 @@ contract MultiAssetReserveRegistryTest is Test {
         ReserveRegistry withoutOracle = new ReserveRegistry(address(this), address(token), address(this));
         withoutOracle.setAggregateReserveCap(1_000_000 ether);
         withoutOracle.configureAsset(
-            withoutOracle.USDT(),
+            USDT_ID,
             _config(
                 ReserveRegistry.AssetKind.ERC20,
                 address(0x1001),
@@ -236,7 +236,7 @@ contract MultiAssetReserveRegistryTest is Test {
             )
         );
         vm.expectRevert(ReserveRegistry.PriceOracleNotConfigured.selector);
-        withoutOracle.recordAssetIncrease(keccak256("no-oracle"), withoutOracle.USDT(), 1e6, keccak256("evidence"));
+        withoutOracle.recordAssetIncrease(keccak256("no-oracle"), USDT_ID, 1e6, keccak256("evidence"));
     }
 
     function testReserveDecreaseCannotUndercollateralizeOutstandingSupply() public {
