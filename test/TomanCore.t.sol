@@ -29,10 +29,32 @@ contract TomanCoreTest is Test {
 
         token.setIssuanceController(address(issuance));
         reserves.grantRole(reserves.REDEMPTION_CONTROLLER_ROLE(), address(redemption));
+        reserves.setAggregateReserveCap(1_000_000_000 ether);
+        reserves.configureAsset(
+            reserves.IRR(),
+            ReserveRegistry.AssetConfig({
+                kind: ReserveRegistry.AssetKind.Offchain,
+                assetAddress: address(0),
+                decimals: 0,
+                haircutBps: 0,
+                maxConcentrationBps: 10_000,
+                maxPriceAgeSeconds: 0,
+                maxQuantity: type(uint128).max,
+                maxEligibleValueIrrWad: type(uint256).max,
+                pricePairId: bytes32(0),
+                enabled: true
+            })
+        );
     }
 
     function _addBacking(uint256 amount, bytes32 reportId) internal {
-        reserves.recordBackingIncrease(reportId, amount, keccak256(abi.encode("evidence", reportId)));
+        uint256 rialQuantity = (amount / 1 ether) * 10;
+        reserves.recordAssetIncrease(
+            reportId,
+            reserves.IRR(),
+            rialQuantity,
+            keccak256(abi.encode("evidence", reportId))
+        );
     }
 
     function _issueToAlice(uint256 amount) internal {
@@ -82,14 +104,15 @@ contract TomanCoreTest is Test {
                 100 ether
             )
         );
-        reserves.recordBackingDecrease(
+        reserves.recordAssetDecrease(
             keccak256("reduce-too-far"),
-            1 ether,
+            reserves.IRR(),
+            10,
             keccak256("reduction-evidence")
         );
     }
 
-    function testRedemptionAtomicallyBurnsTokensAndConsumesBacking() public {
+    function testLegacyRedemptionCompletionFailsClosedWithoutAssetSelection() public {
         _issueToAlice(100 ether);
 
         vm.startPrank(alice);
@@ -101,14 +124,15 @@ contract TomanCoreTest is Test {
         assertEq(token.totalSupply(), 100 ether);
 
         bytes32 payoutHash = keccak256("bank-transfer-reference");
+        vm.expectRevert(ReserveRegistry.AssetSpecificRedemptionRequired.selector);
         redemption.completeRedemption(requestId, payoutHash);
 
-        assertEq(token.totalSupply(), 60 ether);
-        assertEq(reserves.verifiedBacking(), 60 ether);
+        assertEq(token.totalSupply(), 100 ether);
+        assertEq(reserves.verifiedBacking(), 100 ether);
         assertEq(reserves.availableBacking(), 0);
-        assertEq(redemption.payoutReferences(requestId), payoutHash);
+        assertEq(redemption.payoutReferences(requestId), bytes32(0));
         (,,, RedemptionController.Status status) = redemption.requests(requestId);
-        assertEq(uint256(status), uint256(RedemptionController.Status.Completed));
+        assertEq(uint256(status), uint256(RedemptionController.Status.Pending));
     }
 
     function testRequesterCanCancelPendingRedemption() public {
