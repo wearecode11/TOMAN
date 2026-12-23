@@ -45,12 +45,12 @@ DotOne Smart Chain's expected network ID is 505. Use the official chain/RPC conf
 
 - Immutable links to TOMAN, V3 Factory, NonfungiblePositionManager and SwapRouter.
 - Constructor requires chain ID 505, non-zero addresses, runtime code at each external contract, and matching Factory references from both periphery contracts.
-- Reads supported fee tiers from the live Factory. It does not assume a fee tier is active merely because it appears in this document.
+- Reads and caches the fee tiers/tick spacing available in the live Factory, but leaves every TOMAN fee tier disabled by default. A fee tier must be explicitly enabled by the dual-chamber Timelock before the MarketRegistry will accept it.
 - Supports three quote-asset classes: USDT, DAI and W-DOTO.
 - Quote-asset configuration requires an administrator-supplied expected runtime code hash matching the token's current `codehash`; it reads and stores the token's on-chain `decimals()`.
 - Quote assets are disabled by default after configuration. Enabling one also requires a governance-set price reference.
 - An address cannot be simultaneously configured as two different quote-asset kinds.
-- Supported markets are only TOMAN paired with an enabled, configured quote asset and an enabled Factory fee tier.
+- Supported markets are only TOMAN paired with an enabled, configured quote asset and a Factory fee tier that has been separately enabled by governance.
 
 The current contract configuration deliberately does not pre-fill or enable USDT, DAI or W-DOTO token addresses. A market token is not accepted from a symbol or a bridge route description alone; its exact DotOne address, deployed code, code hash, decimals, canonical bridge mapping and custody/transfer behavior must be independently reviewed.
 
@@ -131,7 +131,7 @@ The deployment app's v4 local-storage schema deliberately blocks if a previous v
 | Item | Status |
 | --- | --- |
 | Minimal V3 Factory/Pool/PositionManager/Router interfaces | Implemented from official DotOne V3 repositories |
-| Registry with chain/code/factory/fee/token-codehash checks | Implemented; Foundry validation pending |
+| Registry with chain/code/factory/fee/token-codehash checks | Implemented; fee tiers are discovered but disabled until governance enables one; Foundry validation pending |
 | Timelock-only LP-NFT custody contract | Implemented; Foundry validation pending |
 | MetaMask/Foundry deployment integration | Implemented; CI validation pending |
 | Official V3 deployment addresses | Candidate addresses recorded in official broadcast manifests; live runtime/source verification is repeated by the deployment preflight |
