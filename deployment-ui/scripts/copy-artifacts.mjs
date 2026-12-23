@@ -7,7 +7,8 @@ const repoRoot = path.resolve(here, "../..");
 const outputDir = path.join(path.dirname(here), "public", "artifacts");
 const contracts = [
   "TomanToken", "TomanEmergencyCouncil", "ReserveRegistry", "IssuanceController", "RedemptionController",
-  "TomanTimelock", "IdentityRegistry", "HolderAssembly", "CoalitionManager", "DualChamberGovernor"
+  "TomanTimelock", "IdentityRegistry", "HolderAssembly", "CoalitionManager", "DualChamberGovernor",
+  "TomanMarketRegistry", "TomanGovernedLiquidityVault"
 ];
 
 await mkdir(outputDir, { recursive: true });
