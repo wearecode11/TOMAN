@@ -1,0 +1,158 @@
+# TOMAN liquidity, fiat reserves, and redemption
+
+## Status
+
+This document defines the required implementation and operating model for TOMAN's first market and its fiat redemption path.
+
+**This is an implementation specification, not evidence that a pool, bank account, reserve, payment integration, or redemption service is live.** The current repository contains the TOMAN ERC-20, ReserveRegistry, IssuanceController, and RedemptionController. It does not yet contain a DotOne Swap V3 integration, LP-position custody flow, bank integration, or production payout attestation service.
+
+## 1. Market design: TOMAN / DOTO
+
+DotOne's published Swap product describes concentrated-liquidity positions with selectable fee tiers and price ranges. The intended first market is displayed to users as **TOMAN/DOTO**.
+
+A V3-style pool is an ERC-20-to-ERC-20 pool. DOTO is the chain's native gas asset, so the implementation must identify and verify the official wrapped-DOTO ERC-20 contract (W-DOTO) used by the DotOne Swap periphery. Do not invent or copy a wrapped-token address from another chain. The user-facing pair may be labelled TOMAN/DOTO, while the actual pool pair is expected to be TOMAN/W-DOTO.
+
+Before any transaction, verify on DotOne chain ID 505:
+
+- The official V3 factory address and deployed bytecode.
+- The official NonfungiblePositionManager/periphery address and deployed bytecode.
+- The official W-DOTO address, name, symbol, decimals, and wrap/unwrap behavior.
+- The factory's enabled fee tiers and tick spacing.
+- The pool address returned by the factory for the exact TOMAN/W-DOTO/fee tuple.
+- The explorer verification/source match for each external contract.
+
+The DotOne core repository's public broadcast record lists a V3 factory deployment at \`0x97dbc1528eba37d8c35ae54bd21f2c9fe08d6e5e\`. Treat this as a candidate reference only: a deployment record is not a substitute for checking \`eth_getCode\`, the live factory, and the explorer on chain 505. Do not hard-code it into production configuration until those checks pass.
+
+## 2. Initial liquidity: where each asset comes from
+
+The initial position requires two independently funded assets:
+
+1. **TOMAN inventory:** may be minted only after an actual, reconciled fiat reserve has been received and the reserve report has been approved under the reserve-attestation policy. A planned deposit, an investor commitment, DOTO, or the LP position itself is not fiat backing.
+2. **DOTO inventory:** comes from a separately approved treasury/market-making budget. DOTO is used to form the market; it is not counted in \`ReserveRegistry.verifiedBacking\`.
+
+The initial token ratio must be derived from a documented TOMAN fiat denomination, a current DOTO/fiat reference price, and a reviewed launch price. Do not choose an arbitrary starting ratio: the first V3 pool initialization fixes the initial on-chain exchange price and can be vulnerable to arbitrage if it differs from external markets.
+
+No fixed token quantity, DOTO quantity, fee tier, or price range is pre-approved by this document. Those values must be generated from live, independently checked inputs and explicitly reviewed before signing.
+
+### V3 position rules
+
+- Read fee tiers and tick spacing from the deployed factory; never assume a fee tier.
+- Set the initial price from a reviewed oracle/reference quote, respecting token0/token1 address ordering.
+- Select a range wide enough for the intended launch risk and operational capacity. A concentrated position can become out of range and stop earning trading fees; it may also become mostly one asset as price moves.
+- Set non-zero minimum amounts, a short transaction deadline, and a reviewed slippage limit.
+- Test exact factory/periphery behavior and the token order on a fork before using real funds.
+- Do not advertise a pool as deep or stable merely because the first position exists.
+
+## 3. LP-position custody and governance
+
+A V3 liquidity position is normally represented by an NFT. The NFT is control over the position: its holder can increase/decrease liquidity and collect fees.
+
+The target custody is the TOMAN governance timelock (or a dedicated vault whose only manager is that timelock). This keeps the LP position outside any one operator's personal wallet and subjects material changes to both governance chambers and the existing minimum 72-hour timelock.
+
+The integration must prove that the selected position manager can mint/transfer the position to the chosen custody contract. If it cannot safely do so, stop and implement/test a receiver-compatible governed vault; do not leave the NFT in an operator wallet as a shortcut.
+
+Only governance-approved operations may:
+- create or increase a TOMAN/W-DOTO position;
+- change a fee tier or price range by closing/reopening a position;
+- collect trading fees;
+- remove liquidity or transfer the position NFT.
+
+Emergency pauser roles do not receive LP-NFT ownership and must not gain a direct withdrawal path. Emergency token pause and LP custody are separate controls.
+
+## 4. Accounting: market liquidity is not reserve backing
+
+Keep three ledgers separate:
+
+| Ledger | What it contains | Can authorize TOMAN minting? |
+| --- | --- | --- |
+| Fiat reserve | Reconciled, legally held fiat reserves eligible under the published reserve policy | Yes, up to verified unused backing |
+| Market liquidity | TOMAN and W-DOTO deposited into the V3 position | No |
+| Treasury/revenue | DOTO budget, collected swap fees, and other operating assets | No, unless separately converted into eligible fiat reserves and attested |
+
+The invariant remains:
+
+\`totalSupply(TOMAN) <= verifiedFiatBacking\`
+
+DOTO value, the LP NFT's estimated value, uncollected fees, expected future revenue, and market capitalization must never be added to fiat backing. Trading fees are treasury income, not proof of reserve.
+
+## 5. Fiat reserve and issuance flow
+
+The required issuance sequence is:
+
+1. A customer or funding party transfers fiat into the legally designated, segregated reserve account.
+2. The banking/finance operator reconciles the actual settled amount, account, currency, value date, and any restrictions.
+3. Independent reserve attestations are produced under a documented multi-person policy. The on-chain record stores only a report ID and evidence hash; raw bank data and personal information remain off-chain and encrypted.
+4. An authorized reserve attestor records the eligible backing increase in \`ReserveRegistry\`.
+5. An authorized issuer may mint no more than \`availableBacking()\`, using a unique issuance ID.
+6. Reconciliation, bank statements, attestations, and on-chain report IDs are retained for independent audit.
+
+The existing \`ReserveRegistry\` is an accounting and audit-reference contract. Its report hash does **not** independently prove a bank balance. Production issuance therefore depends on genuine custody, a reconciled source record, independent signers, and an audit trail outside the chain.
+
+Before launch, publish the legal denomination precisely (including whether a TOMAN unit means one toman or another rial conversion), eligible reserve assets, fees, cutoff times, redemption limits, and customer eligibility. Do not infer the legal peg from the token ticker or decimals.
+
+## 6. Fiat redemption flow
+
+The intended customer path is:
+
+1. The holder creates a redemption request and transfers TOMAN into the redemption contract's escrow.
+2. The off-chain service validates eligibility, beneficiary instructions, sanctions/AML requirements where applicable, and the bank payout route under the approved legal policy.
+3. The payout is made from the segregated reserve account.
+4. A payout confirmation is matched to the exact on-chain request, amount, beneficiary commitment, currency, nonce, and expiry.
+5. The required independent settlement signers attest to the completed payout.
+6. The contract burns the escrowed TOMAN and reduces recorded fiat backing by the same amount in one atomic transaction.
+7. The holder receives a receipt containing the on-chain request ID and a private off-chain payment reference.
+
+Only minimal hashes/commitments go on-chain. Do not place bank account numbers, names, national IDs, statements, or payment-provider credentials in transaction calldata or events.
+
+### Required change to the current RedemptionController
+
+The current contract lets a single \`REDEMPTION_OPERATOR_ROLE\` call \`completeRedemption\` with an arbitrary non-zero payout-reference hash. That hash is not proof of payment. This is not sufficient for production.
+
+Before real-money use, replace this trust assumption with:
+- a versioned EIP-712 payout attestation tied to request ID, exact amount, beneficiary commitment, currency/denomination, unique payout reference hash, nonce, and expiry;
+- a configurable threshold of independent settlement signers, with signer rotation/revocation and replay protection;
+- explicit request states for pending, accepted/processing, completed, rejected, and expired/disputed;
+- a documented cancellation cutoff and a safe refund/timeout path for requests that have not been paid;
+- tests covering duplicate proofs, wrong amount/beneficiary, expired proof, revoked signer, insufficient quorum, replay, cancel-vs-payout races, and atomic burn/backing reduction.
+
+A signed bank/API response still attests to what the source/provider reports; it does not make the blockchain independently know that a bank transfer occurred. A live banking API or legally authorized reconciliation process is required. Never claim a bank connection unless it is actually authorized, connected, and tested.
+
+## 7. Oracle and operational controls
+
+- Use multiple independent price sources for DOTO/fiat and any other conversion needed to calculate the TOMAN/W-DOTO reference price.
+- Reject stale, divergent, or insufficient oracle observations; halt new issuance on reserve or oracle uncertainty.
+- Separate reserve attestors, issuers, redemption settlement signers, LP custodians, and emergency pause roles.
+- Keep provider credentials in a KMS/HSM-backed off-chain service, never in contracts, a browser bundle, Git, or chat.
+- Publish reserve reports, outstanding TOMAN supply, redemption queue totals, LP token ID/range/fee tier, and collected fees in a read-only transparency dashboard. Redact personal and bank data.
+- Define incident handling for bank outages, delayed redemptions, signer compromise, stale price feeds, pool manipulation, and loss of the LP NFT.
+
+## 8. Launch gates
+
+Do not seed the mainnet pool or market the token as redeemable until all applicable gates pass:
+
+- [ ] The legal unit and fiat redemption terms are published and reviewed.
+- [ ] The reserve account and custody arrangement are live, segregated, and independently reconciled.
+- [ ] Reserve attestation and issuer separation are configured and tested.
+- [ ] Redemption threshold attestations and safe refund/timeout behavior are implemented and tested.
+- [ ] DotOne V3 factory, position manager, W-DOTO, fee tiers, and pool behavior are verified on chain 505.
+- [ ] The LP NFT is held by the timelock/governed vault, not an individual operator.
+- [ ] Fork tests cover pool initialization, liquidity mint, collect, increase/decrease, out-of-range behavior, and custody.
+- [ ] Independent smart-contract/security audit and operational/legal review are complete.
+- [ ] A controlled launch limit and incident/rollback procedure are approved.
+
+DotOne's developer guide currently labels its dedicated testnet as coming soon. Until a supported testnet is available, use local/fork testing against a pinned mainnet block and treat every mainnet transaction as a real irreversible action.
+
+## 9. Current implementation boundary
+
+| Capability | Repository status |
+| --- | --- |
+| ERC-20 TOMAN and reserve-capped issuance | Implemented; reserve truth still depends on off-chain attestations |
+| Reserve report references and backing invariant | Implemented; not a bank proof |
+| Escrow request, cancel, reject, operator-confirmed burn | Implemented; payout proof/quorum and race-safe lifecycle still required |
+| DotOne Swap V3 pool/position integration | Not implemented |
+| Governed LP-NFT custody | Not implemented |
+| Bank custody/API and fiat settlement | Not implemented |
+| Production oracle/price feeds and reserve dashboard | Not implemented |
+| Audit and legal authorization | Not completed |
+
+The first engineering milestone is to verify the exact DotOne V3 periphery and W-DOTO deployments, then implement the redemption attestation/state-machine upgrade and fork-tested liquidity tooling. No contract in this document has been deployed or funded by this change.
