@@ -16,6 +16,7 @@ import {TomanMarketRegistry} from "../src/markets/TomanMarketRegistry.sol";
 import {TomanGovernedLiquidityVault} from "../src/markets/TomanGovernedLiquidityVault.sol";
 import {OracleRegistry} from "../src/oracle/OracleRegistry.sol";
 import {TomanPriceOracle} from "../src/oracle/TomanPriceOracle.sol";
+import {TradeFactory} from "../src/commerce/TradeFactory.sol";
 
 /// @notice Full-system deployment bootstrap. Admin control ends at the governance timelock.
 contract DeployToman is Script {
@@ -33,7 +34,8 @@ contract DeployToman is Script {
         address oracleRegistry,
         address priceOracle,
         address marketRegistry,
-        address governedLiquidityVault
+        address governedLiquidityVault,
+        address tradeFactory
     );
 
     function run() external {
@@ -151,6 +153,7 @@ contract DeployToman is Script {
         token.grantRole(token.FROZEN_REFUND_ROLE(), address(redemption));
 
         TomanTimelock timelock = new TomanTimelock(deployer);
+        TradeFactory tradeFactory = new TradeFactory(address(timelock), address(token));
         OracleRegistry oracleRegistry = new OracleRegistry(deployer, deployer);
         TomanPriceOracle priceOracle = new TomanPriceOracle(deployer, deployer, oracleRegistry);
 
@@ -240,7 +243,8 @@ contract DeployToman is Script {
             address(oracleRegistry),
             address(priceOracle),
             address(marketRegistry),
-            address(governedLiquidityVault)
+            address(governedLiquidityVault),
+            address(tradeFactory)
         );
     }
 }
