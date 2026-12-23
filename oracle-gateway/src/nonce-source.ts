@@ -19,11 +19,15 @@ export interface NonceReservationStore {
 }
 
 export class VerifierNonceSource implements NonceSource {
-  constructor(
-    private readonly publicClient: PublicClient,
-    private readonly verifierAddress: Address,
-    private readonly reservations: NonceReservationStore,
-  ) {}
+  private readonly publicClient: PublicClient;
+  private readonly verifierAddress: Address;
+  private readonly reservations: NonceReservationStore;
+
+  constructor(publicClient: PublicClient, verifierAddress: Address, reservations: NonceReservationStore) {
+    this.publicClient = publicClient;
+    this.verifierAddress = verifierAddress;
+    this.reservations = reservations;
+  }
 
   async next(subjectCommitment: Hex, claimType: Hex): Promise<bigint> {
     const chainId = await this.publicClient.getChainId();
