@@ -73,6 +73,7 @@ contract TomanPriceOracle is AccessControl, EIP712 {
     error InvalidSourceNonce(bytes32 sourceId, uint64 supplied, uint64 previous);
     error SignatureCountMismatch();
     error InvalidPriceSignature(address expected, address recovered);
+    error DuplicateSignerAcrossSources(address signer);
     error PriceStale(bytes32 pairId, uint64 observedAt);
     error PriceNotAvailable(bytes32 pairId);
     error PriceDeviationExceeded(uint256 deviationBps, uint256 maximumBps);
@@ -210,6 +211,13 @@ contract TomanPriceOracle is AccessControl, EIP712 {
             if (signers[i].length != signatures[i].length) revert SignatureCountMismatch();
             bytes32 reportDigest = digest(report);
             for (uint256 j; j < signers[i].length; ++j) {
+                for (uint256 priorSource; priorSource < i; ++priorSource) {
+                    for (uint256 priorSigner; priorSigner < signers[priorSource].length; ++priorSigner) {
+                        if (signers[i][j] == signers[priorSource][priorSigner]) {
+                            revert DuplicateSignerAcrossSources(signers[i][j]);
+                        }
+                    }
+                }
                 address recovered = ECDSA.recover(reportDigest, signatures[i][j]);
                 if (recovered != signers[i][j]) {
                     revert InvalidPriceSignature(signers[i][j], recovered);
