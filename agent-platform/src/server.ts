@@ -106,7 +106,6 @@ export async function createAgentPlatform(env: NodeJS.ProcessEnv = process.env):
       storage: env.AGENT_DATABASE_URL ? "postgresql-aes-256-gcm" : "development-memory-only",
       a2aEnabled: Boolean(env.AGENT_PUBLIC_BASE_URL),
       inboundMcpEnabled: Boolean(env.AGENT_MCP_RESOURCE_URL && env.AGENT_OAUTH_METADATA_JSON),
-      inboundMcpEnabled: Boolean(env.AGENT_MCP_RESOURCE_URL && env.AGENT_OAUTH_METADATA_JSON),
       outboundMcpConfigured: Boolean(env.AGENT_REMOTE_MCP_REGISTRY_JSON),
       outboundA2AConfigured: Boolean(env.AGENT_REMOTE_A2A_REGISTRY_JSON)
     });
