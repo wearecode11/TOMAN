@@ -15,18 +15,18 @@ The factory deploys one `TradeEscrow` implementation from its constructor. The i
 
 ## Agreement and trade creation
 
-1. Buyer submits `createTrade` with the seller, independent arbitrator, total TOMAN amount, milestone amounts, refund-after timestamp and a non-zero agreement digest.
+1. Buyer submits `createTrade` with the seller, independent arbitrator, total TOMAN amount, milestone amounts, a funding deadline, a separate refund-after timestamp and a non-zero agreement digest.
 2. The buyer's transaction is the buyer's on-chain acceptance.
-3. The seller signs an EIP-712 `TradeAgreement` digest. It binds the factory domain, chain, trade ID, buyer, seller, arbitrator, total amount, refund timestamp, agreement digest, exact milestone array hash and signature deadline. EOA and ERC-1271 seller signatures are supported by OpenZeppelin `SignatureChecker`.
-4. The factory checks that milestone amounts are positive, there are 1–32 milestones, and their sum equals the exact trade amount. It then clones and initializes the escrow in the same transaction.
+3. The seller signs an EIP-712 `TradeAgreement` digest. It binds the factory domain, chain, trade ID, buyer, seller, arbitrator, total amount, funding deadline, refund-after timestamp, agreement digest, exact milestone array hash and signature deadline. EOA and ERC-1271 seller signatures are supported by OpenZeppelin `SignatureChecker`.
+4. The factory checks that the funding deadline is at least 24 hours after creation, the seller-signature deadline does not exceed the funding deadline, and the refund-after time is at least 24 hours after the funding deadline. It also checks that milestone amounts are positive, there are 1–32 milestones, and their sum equals the exact trade amount. It then clones and initializes the escrow in the same transaction.
 5. The agreement document and private attachments stay off-chain. Only their digest and the minimum operational evidence hashes are stored on-chain.
 
-The arbitrator must be a non-zero third party, distinct from both buyer and seller. Seller acceptance cannot be replayed for another buyer, trade ID, chain or factory.
+The arbitrator must be a non-zero third party, distinct from both buyer and seller. Seller acceptance cannot be replayed for another buyer, trade ID, chain or factory. Changing either deadline changes the signed digest.
 
 ## Funding and accounting
 
 - The configured TOMAN token is immutable; no other ERC-20 can be deposited.
-- Only the buyer may fund, once, for the exact agreed total. The escrow measures the balance delta and rejects fee-on-transfer or short deposits.
+- Only the buyer may fund, once, before the seller-signed funding deadline, for the exact agreed total. Funding after the deadline is rejected; either party can cancel the still-unfunded trade. The refund-after timestamp is separate and at least 24 hours after the funding deadline, giving the seller a minimum buffer even when the buyer funds at the last allowed moment. The escrow measures the balance delta and rejects fee-on-transfer or short deposits.
 - Each trade keeps a separate ledger: `remainingBalance`, `totalClaimable`, `totalAllocated` and `totalClaimed`.
 - Core conservation invariant after funding: `totalFunded = totalAllocated + remainingBalance`. On-chain token liability is `remainingBalance + totalClaimable`; the contract checks that its TOMAN balance is not below this amount after settlement operations.
 - Releases and refunds create pull claims. Beneficiaries must call `claim()`; the contract pays only the caller's own wallet. A relayer cannot redirect someone else's claim.
@@ -40,7 +40,7 @@ The signed agreement must make this no-objection timeout rule explicit: a hash a
 
 ## Refunds and disputes
 
-- The buyer may request a refund only after the agreed `refundAfter` timestamp, for the unallocated remaining balance, when no milestone release is awaiting finalization.
+- The buyer may request a refund only after the agreed `refundAfter` timestamp, for the unallocated remaining balance, when no milestone release is awaiting finalization. A buyer cannot wait until the refund window has opened and only then deposit TOMAN because funding is already closed.
 - Refund request starts a separate 24-hour seller challenge window. It does not pay automatically at the deadline.
 - Buyer or seller can open a dispute while value remains in escrow. A dispute freezes only that trade; other escrows and ordinary TOMAN transfers remain unaffected.
 - The named arbitrator may propose an exact seller/buyer split of the remaining balance. The resolution gets a further 24-hour execution delay.
