@@ -97,9 +97,9 @@ Aggregate eligible backing is calculated asset-by-asset using verified quantity,
 
 The required issuance sequence is:
 
-1. A customer or funding party transfers fiat into the legally designated, segregated reserve account.
-2. The banking/finance operator reconciles the actual settled amount, account, currency, value date, and any restrictions.
-3. Independent reserve attestations are produced under a documented multi-person policy. The on-chain record stores only a report ID and evidence hash; raw bank data and personal information remain off-chain and encrypted.
+1. A reserve asset is transferred or otherwise demonstrably held in its approved, segregated custody arrangement.
+2. The custodian/provider record is reconciled for quantity, asset identifier, chain/network, value date, restrictions, and beneficial control. For IRR, this includes the legally designated bank account and actual settlement.
+3. Independent reserve attestations are produced under a documented multi-person policy. The on-chain record stores only a report ID and evidence hash; raw bank data, custody secrets, and personal information remain off-chain and encrypted.
 4. An authorized reserve attestor records the eligible backing increase in \`ReserveRegistry\`.
 5. An authorized issuer may mint no more than \`availableBacking()\`, using a unique issuance ID.
 6. Reconciliation, bank statements, attestations, and on-chain report IDs are retained for independent audit.
