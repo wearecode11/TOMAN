@@ -106,6 +106,7 @@ Cross-chain support must not be enabled until the canonical supply model and bri
 - `IssuanceController` consumes `availableBacking()` from the new multi-asset calculation. A stale/missing required price or breached concentration limit fails closed.
 - Asset reports remain authorized-attestor statements with evidence hashes; on-chain code does not independently prove a bank balance or custodian control. No actual custody provider or live price feed is connected.
 - The old redemption callback without an asset identifier now reverts. Stage 4 must bind redemption to a selected payout asset and exact reserve quantity before a redemption can complete.
+- Each current reserve quantity report is submitted by one authorized `ATTESTOR_ROLE` account. Independent threshold reserve attestations and custody reconciliation remain production requirements; the report hash is not proof of custody.
 
 ## Unit conventions
 
