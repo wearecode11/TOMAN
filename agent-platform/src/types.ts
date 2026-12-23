@@ -113,6 +113,30 @@ export interface ProviderResult {
   finishReason: string | null;
 }
 
+export interface AgentArtifactRecord {
+  id: string;
+  tenantId: string;
+  ownerId: string;
+  conversationId: string;
+  artifactType: string;
+  title: string;
+  mimeType: string;
+  content: string;
+  status: "draft_only" | "reviewed" | "final";
+  sha256: string;
+  createdAt: string;
+}
+
+export interface AgentArtifactMetadata {
+  id: string;
+  artifactType: string;
+  title: string;
+  mimeType: string;
+  status: "draft_only" | "reviewed" | "final";
+  sha256: string;
+  createdAt: string;
+}
+
 export interface AgentChatResult {
   conversationId: string;
   message: string;
@@ -121,4 +145,5 @@ export interface AgentChatResult {
   pendingApprovals: PendingApproval[];
   requiresHumanReview: boolean;
   citations: Array<{ sourceId: string; title: string; url: string; publicationDate: string; status: string }>;
+  artifacts: AgentArtifactMetadata[];
 }
