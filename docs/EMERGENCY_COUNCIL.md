@@ -1,0 +1,78 @@
+# TOMAN emergency security and appeals
+
+## Scope
+
+Phase 5 introduces a separate 3-of-5 Emergency Council. Its signer set is independent of the five RedemptionController settlement signers. A normal TOMAN transfer, market swap, or third-party smart-contract call does not ask the Emergency Council for signatures.
+
+The council can only:
+- pause all TOMAN token movement;
+- unpause after a reviewed incident;
+- temporarily freeze one address;
+- remove a temporary freeze directly or through an accepted on-chain appeal;
+- record a threshold-signed appeal decision.
+
+The council cannot mint or burn another user's TOMAN, transfer or seize anyone's balance, withdraw reserve assets, change reserve quantities, change oracle prices, modify redemption requests, or administer its own signer set.
+
+## 3-of-5 authorization
+
+Exactly five signer addresses are configured at deployment. The threshold is fixed at three signatures. Every action is an EIP-712 typed message bound to the chain and the deployed council contract, action-specific parameters, a global monotonic nonce and a short validity deadline (at most one hour).
+
+Signatures must recover to configured signers and be supplied in strictly ascending recovered-address order. A third party may submit a valid signed action; the submitter does not gain any council authority. Nonces and action type hashes prevent replay or cross-action reuse.
+
+The five emergency signers must be distinct from the five redemption settlement signers and from the reserve, issuer and identity-attestor wallets. Prefer separate hardware-backed keys or independently governed multisigs. Five addresses controlled by one recovery phrase are not five independent trust domains.
+
+Signer rotation is controlled by the Emergency Council's DEFAULT_ADMIN_ROLE. In the deployment configuration that role is transferred to TomanTimelock and removed from the deployer. A rotation therefore requires the dual-chamber Governor and at least 72 hours of timelock delay.
+
+## Global pause
+
+Three signatures can pause or unpause the token, each action requiring a non-zero reason hash and fresh validity window. While paused, OpenZeppelin ERC20Pausable blocks token updates, including ordinary transfers and token mint/burn updates. A pause is a system-wide stop, not the normal operating mode.
+
+The Council holds the immediate 3-of-5 pause and unpause roles. TomanTimelock also holds those two token roles as a delayed governance recovery path if the council becomes unavailable. The deployer's temporary bootstrap pause roles are revoked during configuration. No individual operational wallet retains unilateral pause or unpause authority after deployment.
+
+## Temporary account freeze
+
+Three signatures can freeze an address for a maximum of 72 hours. The action binds the account, a non-zero reason hash, the exact expiry and the short signature deadline.
+
+While the freeze is active, the account cannot send or receive TOMAN. Transfers into and out of the frozen address revert. Minting to and burning from the frozen address also revert. The freeze expires automatically when the timestamp passes; no keeper transaction is needed.
+
+An account cannot be emergency-frozen again while its current emergency freeze remains active. An address with a long-term governance freeze cannot have that restriction removed by the Emergency Council.
+
+## Appeals and evidence privacy
+
+The affected address can call `fileFreezeAppeal(evidenceHash)` while its emergency freeze is active. The contract stores only the evidence commitment, appeal sequence number and event. Identity documents, personal data, bank details, screenshots and unencrypted case text must not be put on-chain.
+
+The actual case file and supporting evidence must be handled off-chain through a lawful, access-controlled and auditable process. The Council then records a 3-of-5 signed decision:
+- accepted/release: removes the emergency freeze immediately;
+- rejected/upheld: records the decision but leaves the freeze in place until its original expiry.
+
+Only one unresolved appeal per address is allowed. A new appeal can be filed after the previous appeal is resolved. If the freeze expires before a decision, the address is already transferable again. An accepted emergency appeal cannot overturn a separate governance freeze.
+
+This contract provides an on-chain appeal record and control path; it does not itself provide a staffed case-management service, legal adjudicator, evidence verification or external appeals portal.
+
+## Long-term restrictions and governance
+
+A restriction lasting beyond the emergency 72-hour window must be approved through the dual-chamber governance process. The governance proposal must pass both the TOMAN-weighted Token Chamber and the one-verified-human-one-vote Holder Assembly, then wait at least 72 hours in TomanTimelock before the token's `setGovernanceFrozen(account, frozen, reasonHash)` can be executed.
+
+The Emergency Council has no permission to call this governance-only function. Long-term freeze and unfreeze events remain publicly observable through the token contract.
+
+## Deployment roles
+
+The final deployment configuration:
+- grants `PAUSER_ROLE`, `UNPAUSER_ROLE` and `ACCOUNT_FREEZER_ROLE` to TomanEmergencyCouncil;
+- grants only `PAUSER_ROLE` and `UNPAUSER_ROLE` to TomanTimelock for delayed recovery;
+- grants TomanEmergencyCouncil's admin role to TomanTimelock;
+- revokes the deployer's temporary PAUSER and UNPAUSER roles;
+- keeps RedemptionController's separate 3-of-5 settlement signers unchanged.
+
+The MetaMask deployment app therefore collects thirteen unique role/signing addresses: reserve attestor, issuer, five redemption signers, identity attestor and five emergency signers. There is no longer an individually assigned PAUSER or UNPAUSER address.
+
+## Limitations and production requirements
+
+- The contract enforces threshold signatures and on-chain limits; it does not prove that an incident allegation or the off-chain evidence is true.
+- The public reason and evidence fields are hashes. Operators must retain the matching evidence securely and publish review procedures without exposing personal data.
+- Loss or unavailability of three emergency keys prevents immediate council action. Governance can rotate signers through the timelock, but that is not an immediate emergency path.
+- A global pause blocks all token updates, including redemptions and issuance, until the Council or delayed Timelock path unpauses.
+- Emergency freezes do not transfer, confiscate or burn the target's tokens. They only block token updates involving that address.
+- No monitoring service, incident-response team, case-management portal, key-management service, or independent security audit is supplied by these contracts.
+- The contracts are not deployed. The design is not audit or legal approval, and does not authorize the use of force-freezing outside applicable law.
+
