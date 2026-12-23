@@ -733,10 +733,15 @@ contract TomanMarketRegistryTest is Test {
         (uint256 tokenId,,,) = _createPosition();
         priceOracle.setStale(keccak256("IRR_PER_USDT"), true);
 
+        address token0 = address(toman) < address(usdt) ? address(toman) : address(usdt);
+        address token1 = address(toman) < address(usdt) ? address(usdt) : address(toman);
+        assertFalse(registry.isSupportedMarket(token0, token1, 500));
         vm.expectRevert(
             abi.encodeWithSelector(
-                MockTomanMarketPriceOracle.MockPriceUnavailable.selector,
-                keccak256("IRR_PER_USDT")
+                TomanGovernedLiquidityVault.UnsupportedMarket.selector,
+                token0,
+                token1,
+                500
             )
         );
         vault.increaseLiquidity(tokenId, 100, 100, 1, 1, block.timestamp + 5 minutes);
@@ -863,10 +868,15 @@ contract TomanMarketRegistryTest is Test {
     function testStalePriceOracleFailsClosedForPoolCreation() public {
         priceOracle.setStale(keccak256("IRR_PER_USDT"), true);
 
+        address token0 = address(toman) < address(usdt) ? address(toman) : address(usdt);
+        address token1 = address(toman) < address(usdt) ? address(usdt) : address(toman);
+        assertFalse(registry.isSupportedMarket(token0, token1, 500));
         vm.expectRevert(
             abi.encodeWithSelector(
-                MockTomanMarketPriceOracle.MockPriceUnavailable.selector,
-                keccak256("IRR_PER_USDT")
+                TomanGovernedLiquidityVault.UnsupportedMarket.selector,
+                token0,
+                token1,
+                500
             )
         );
         vault.createPosition(
