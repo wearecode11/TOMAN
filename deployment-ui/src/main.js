@@ -12,7 +12,7 @@ const CHAIN_ID = 505n;
 const CHAIN_HEX = "0x1f9";
 const RPC_URL = "https://rpc.dotone.online";
 const EXPLORER_URL = "https://dotscan.one";
-const STORAGE_KEY = "toman-dotone-deployment-v1";
+const STORAGE_KEY = "toman-dotone-deployment-v2";
 const ZERO = ZeroAddress;
 
 const $ = (id) => document.getElementById(id);
@@ -22,6 +22,10 @@ const roleFields = {
   reserveAttestor: "reserveAttestor",
   issuerOperator: "issuerOperator",
   redemptionOperator: "redemptionOperator",
+  redemptionSigner2: "redemptionSigner2",
+  redemptionSigner3: "redemptionSigner3",
+  redemptionSigner4: "redemptionSigner4",
+  redemptionSigner5: "redemptionSigner5",
   identityAttestor: "identityAttestor"
 };
 
@@ -78,7 +82,7 @@ function readRoles() {
     roles[key] = normalizeAddress($(id).value.trim(), id.toUpperCase());
   }
   const lower = Object.values(roles).map((a) => a.toLowerCase());
-  if (new Set(lower).size !== lower.length) throw new Error("All six operational role addresses must be different.");
+  if (new Set(lower).size !== lower.length) throw new Error("All ten operational role and settlement-signer addresses must be different.");
   for (const address of Object.values(roles)) {
     if (address.toLowerCase() === deployer.toLowerCase()) {
       throw new Error("The deployer wallet cannot also hold an operational role.");
@@ -188,7 +192,7 @@ async function preflight() {
     "TomanTimelock", "IdentityRegistry", "HolderAssembly", "CoalitionManager", "DualChamberGovernor"
   ];
   for (const name of names) await loadArtifact(name);
-  log("Preflight passed: chain ID, deployer account, six role wallets and nine compiled artifacts are present.");
+  log("Preflight passed: chain ID, deployer account, ten unique operational/settlement wallets and nine compiled artifacts are present.");
   log("DOTO balance: " + formatEther(balance) + ". Exact cost depends on live gas and bytecode; this tool does not promise that a fixed balance is sufficient.");
   return { roles: state.roles, balance };
 }
@@ -336,7 +340,14 @@ async function deployCore() {
   const token = await deployOne("TomanToken", [deployer, state.roles.pauser, state.roles.unpauser]);
   const reserves = await deployOne("ReserveRegistry", [deployer, token, state.roles.reserveAttestor]);
   await deployOne("IssuanceController", [deployer, token, reserves, state.roles.issuerOperator]);
-  const redemption = await deployOne("RedemptionController", [deployer, token, reserves, state.roles.redemptionOperator]);
+  const settlementSigners = [
+    state.roles.redemptionOperator,
+    state.roles.redemptionSigner2,
+    state.roles.redemptionSigner3,
+    state.roles.redemptionSigner4,
+    state.roles.redemptionSigner5
+  ];
+  const redemption = await deployOne("RedemptionController", [deployer, token, reserves, settlementSigners, 3]);
   const timelock = await deployOne("TomanTimelock", [deployer]);
   const identities = await deployOne("IdentityRegistry", [deployer, state.roles.identityAttestor]);
   const holderAssembly = await deployOne("HolderAssembly", [identities]);
@@ -485,13 +496,26 @@ async function verifySystem() {
   if (!(await token.hasRole(await token.UNPAUSER_ROLE(), r.unpauser))) throw new Error("UNPAUSER role address mismatch.");
   if (!(await reserves.hasRole(await reserves.ATTESTOR_ROLE(), r.reserveAttestor))) throw new Error("RESERVE_ATTESTOR role address mismatch.");
   if (!(await issuance.hasRole(await issuance.ISSUER_ROLE(), r.issuerOperator))) throw new Error("ISSUER_OPERATOR role address mismatch.");
-  if (!(await redemption.hasRole(await redemption.REDEMPTION_OPERATOR_ROLE(), r.redemptionOperator))) throw new Error("REDEMPTION_OPERATOR role address mismatch.");
+  const settlementSigners = [
+    r.redemptionOperator,
+    r.redemptionSigner2,
+    r.redemptionSigner3,
+    r.redemptionSigner4,
+    r.redemptionSigner5
+  ];
+  eq(await redemption.settlementThreshold(), 3n, "RedemptionController settlement threshold");
+  eq(await redemption.settlementSignerCount(), 5n, "RedemptionController settlement signer count");
+  for (const settlementSigner of settlementSigners) {
+    if (!(await redemption.settlementSigners(settlementSigner))) {
+      throw new Error("Settlement signer is not configured: " + settlementSigner);
+    }
+  }
   if (!(await identities.hasRole(await identities.IDENTITY_ATTESTOR_ROLE(), r.identityAttestor))) throw new Error("IDENTITY_ATTESTOR role address mismatch.");
 
   state.verifiedAt = new Date().toISOString();
   state.verifiedBlock = await provider.getBlockNumber();
   persist();
-  log("SUCCESS: contracts, links, operator roles, admin removal, Timelock self-admin, Governor proposer/canceller, open executor and 72-hour minimum were verified on-chain.");
+  log("SUCCESS: contracts, links, operational roles, 3-of-5 redemption signer quorum, admin removal, Timelock self-admin, Governor proposer/canceller, open executor and 72-hour minimum were verified on-chain.");
 }
 
 function renderAddresses() {
