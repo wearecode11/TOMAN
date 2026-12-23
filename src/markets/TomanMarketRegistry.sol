@@ -335,9 +335,39 @@ contract TomanMarketRegistry is AccessControl {
         if (
             !quoteConfig.enabled ||
             quoteConfig.token.codehash != quoteConfig.runtimeCodeHash ||
-            IERC20Metadata(quoteConfig.token).decimals() != quoteConfig.decimals
+            IERC20Metadata(quoteConfig.token).decimals() != quoteConfig.decimals ||
+            !_priceConfigs[kind].configured
         ) return false;
-        return _priceConfigs[kind].configured;
+        return _hasFreshOraclePrice(kind);
+    }
+
+    /// @dev Fail-closed market availability check: all pair reads must be enabled and fresh.
+    function _hasFreshOraclePrice(QuoteAssetKind kind) private view returns (bool) {
+        if (kind == QuoteAssetKind.USDT) {
+            try priceOracle.getPrice(IRR_PER_USDT) returns (uint256 priceWad, uint64) {
+                return priceWad != 0;
+            } catch {
+                return false;
+            }
+        }
+        if (kind == QuoteAssetKind.DAI) {
+            try priceOracle.getPrice(IRR_PER_DAI) returns (uint256 priceWad, uint64) {
+                return priceWad != 0;
+            } catch {
+                return false;
+            }
+        }
+
+        try priceOracle.getPrice(USDT_PER_DOTO) returns (uint256 usdtPerDotoWad, uint64) {
+            if (usdtPerDotoWad == 0) return false;
+            try priceOracle.getPrice(IRR_PER_USDT) returns (uint256 irrPerUsdtWad, uint64) {
+                return irrPerUsdtWad != 0;
+            } catch {
+                return false;
+            }
+        } catch {
+            return false;
+        }
     }
 
     function getMarketPriceConfig(address quoteToken)
