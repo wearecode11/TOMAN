@@ -231,11 +231,11 @@ export class TomanCommerceSdk {
       this.config.publicClient.readContract({address:target,abi:escrowAbi,functionName:"totalAmount"})
     ]);
     if(account.address.toLowerCase()!==buyer.toLowerCase()) throw new Error("Only the buyer can fund");
-    const approval=await this.config.walletClient.writeContract({
+    const approval=await this.writeContract({
       account,address:token,abi:tokenAbi,functionName:"approve",args:[target,amount]
     });
     await this.config.publicClient.waitForTransactionReceipt({hash:approval});
-    return this.config.walletClient.writeContract({account,address:target,abi:escrowAbi,functionName:"fund"});
+    return this.writeContract({account,address:target,abi:escrowAbi,functionName:"fund"});
   }
 
   async signDeliveryAttestation(input:{escrow:Address;tradeId:bigint;milestoneId:bigint;evidenceHash:Hex;deliveredAt:bigint;validUntil:bigint}):Promise<Hex>{
@@ -256,7 +256,7 @@ export class TomanCommerceSdk {
     const account=this.account(), target=address(input.escrow);
     const seller=await this.config.publicClient.readContract({address:target,abi:escrowAbi,functionName:"seller"});
     if(account.address.toLowerCase()!==seller.toLowerCase()) throw new Error("Only seller can request release");
-    return this.config.walletClient.writeContract({
+    return this.writeContract({
       account,address:target,abi:escrowAbi,functionName:"requestMilestoneRelease",
       args:[input.milestoneId,input.evidenceHash,input.deliveredAt,input.validUntil,input.attestorSignature]
     });
@@ -305,7 +305,7 @@ export class TomanCommerceSdk {
     if(account.address.toLowerCase()!==buyer.toLowerCase() && account.address.toLowerCase()!==seller.toLowerCase()){
       throw new Error("Only buyer or seller can open a dispute");
     }
-    const tx=await this.config.walletClient.writeContract({account,address:target,abi:escrowAbi,functionName:"raiseDispute",args:[input.evidenceHash]});
+    const tx=await this.writeContract({account,address:target,abi:escrowAbi,functionName:"raiseDispute",args:[input.evidenceHash]});
     await this.config.publicClient.waitForTransactionReceipt({hash:tx});
     const ids=[...input.evidenceIds].sort();
     const evidenceIdsHash=keccak256(toHex(JSON.stringify(ids)));
@@ -346,7 +346,7 @@ export class TomanCommerceSdk {
     });
     const result=await response.json() as {calldata:Hex}|{error:string};
     if(!response.ok) throw new Error(responseError(result));
-    const tx=await this.config.walletClient.writeContract({
+    const tx=await this.writeContract({
       account,address:target,abi:escrowAbi,functionName:"resolveDispute",
       args:[input.sellerAward,input.buyerRefund,input.decisionHash]
     });
