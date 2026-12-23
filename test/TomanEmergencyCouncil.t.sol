@@ -91,6 +91,33 @@ contract TomanEmergencyCouncilTest is Test {
         assertFalse(token.paused());
     }
 
+    function testGlobalPauseAutomaticallyExpiresAndTransfersResume() public {
+        _pause();
+        assertTrue(token.isEffectivelyPaused());
+        assertTrue(token.paused());
+
+        vm.warp(block.timestamp + 72 hours + 1);
+        assertFalse(token.isEffectivelyPaused());
+
+        // The first token update clears the expired OpenZeppelin pause flag before processing the transfer.
+        vm.prank(alice);
+        token.transfer(bob, 1 ether);
+
+        assertFalse(token.paused());
+        assertEq(token.balanceOf(bob), 1 ether);
+    }
+
+    function testGlobalPauseCanBeRenewedOnlyWithFreshThresholdSignatures() public {
+        _pause();
+        vm.warp(block.timestamp + 72 hours + 1);
+
+        // A fresh action uses the next council nonce and starts a new 72-hour pause window.
+        _pause();
+        assertTrue(token.isEffectivelyPaused());
+        assertEq(token.globalPauseExpiresAt(), block.timestamp + 72 hours);
+        assertEq(council.nonce(), 2);
+    }
+
     function testTwoSignaturesCannotPause() public {
         bytes32 reasonHash = keccak256("incident");
         uint64 validUntil = uint64(block.timestamp + 30 minutes);
