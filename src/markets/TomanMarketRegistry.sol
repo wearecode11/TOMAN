@@ -54,6 +54,7 @@ contract TomanMarketRegistry is AccessControl {
     error ExternalContractHasNoCode(address target);
     error ExternalFactoryMismatch(address expected, address actual);
     error ExternalWrappedNativeMismatch(address expected, address actual);
+    error InvalidWrappedNativeToken(address wrapper);
     error InvalidQuoteAsset(address token);
     error QuoteAssetAlreadyUsed(address token);
     error QuoteAssetNotConfigured(QuoteAssetKind kind);
@@ -114,6 +115,12 @@ contract TomanMarketRegistry is AccessControl {
             managerWrappedNative == address(0) ||
             routerWrappedNative != managerWrappedNative
         ) revert ExternalWrappedNativeMismatch(managerWrappedNative, routerWrappedNative);
+        if (
+            managerWrappedNative == tomanToken_ ||
+            managerWrappedNative == factory_ ||
+            managerWrappedNative == positionManager_ ||
+            managerWrappedNative == swapRouter_
+        ) revert InvalidWrappedNativeToken(managerWrappedNative);
         _requireCode(managerWrappedNative);
 
         tomanToken = tomanToken_;
