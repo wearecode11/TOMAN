@@ -5,13 +5,13 @@ import { ServerCallContext, type User } from "@a2a-js/sdk/server";
 import { AgentStoreA2ATaskStore } from "../src/a2a-task-store.ts";
 import { MemoryAgentStore } from "../src/store.ts";
 
-function context(tenantId: string, subject: string): ServerCallContext {
+function context(tenantId: string, subject: string, requestTenant = ""): ServerCallContext {
   const user = {
     isAuthenticated: true,
     userName: subject,
     principal: { tenantId }
   } as unknown as User;
-  return new ServerCallContext({ tenant: "", user });
+  return new ServerCallContext({ tenant: requestTenant, user });
 }
 
 function task(id: string, contextId: string, timestamp: string, state = TaskState.TASK_STATE_COMPLETED): Task {
@@ -79,4 +79,12 @@ test("A2A TaskStore rejects malformed page cursors", async () => {
   await assert.rejects(() => store.list({
     pageToken: "not-a-page-token"
   } as ListTasksRequest, context("tenant", "user")), /INVALID_A2A_PAGE_TOKEN/);
+});
+
+
+test("A2A request tenant cannot override the authenticated tenant claim", async () => {
+  const store = new AgentStoreA2ATaskStore(new MemoryAgentStore());
+  await store.save(task("tenant-bound-task", "ctx", "2026-12-24T10:00:00.000Z"), context("tenant-real", "user-real", "tenant-attacker"));
+  assert.equal((await store.load("tenant-bound-task", context("tenant-real", "user-real", "tenant-attacker")))?.id, "tenant-bound-task");
+  assert.equal(await store.load("tenant-bound-task", context("tenant-attacker", "user-real", "tenant-attacker")), undefined);
 });
