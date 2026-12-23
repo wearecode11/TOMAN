@@ -1,0 +1,31 @@
+name: Solidity CI
+
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  foundry:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+
+      - name: Install pinned dependencies
+        run: |
+          forge install OpenZeppelin/openzeppelin-contracts@v5.6.0 --no-commit
+          forge install foundry-rs/forge-std@v1.9.7 --no-commit
+
+      - name: Build contracts and deployment scripts
+        run: forge build --sizes
+
+      - name: Run tests
+        run: forge test -vvv
