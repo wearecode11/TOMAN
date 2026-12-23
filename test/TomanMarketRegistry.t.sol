@@ -293,6 +293,7 @@ contract TomanMarketRegistryTest is Test {
             address(manager),
             address(router)
         );
+        registry.setFeeTierEnabled(500, true);
 
         registry.configureQuoteAsset(
             TomanMarketRegistry.QuoteAssetKind.USDT,
@@ -314,11 +315,12 @@ contract TomanMarketRegistryTest is Test {
         assertEq(address(registry.positionManager()), address(manager));
         assertEq(address(registry.swapRouter()), address(router));
         assertTrue(registry.feeTierEnabled(500));
-        assertTrue(registry.feeTierEnabled(3_000));
-        assertTrue(registry.feeTierEnabled(10_000));
+        assertFalse(registry.feeTierEnabled(3_000));
+        assertFalse(registry.feeTierEnabled(10_000));
+        assertEq(registry.factoryFeeTickSpacing(500), 10);
+        assertEq(registry.factoryFeeTickSpacing(3_000), 60);
+        assertEq(registry.factoryFeeTickSpacing(10_000), 200);
         assertEq(registry.tickSpacing(500), 10);
-        assertEq(registry.tickSpacing(3_000), 60);
-        assertEq(registry.tickSpacing(10_000), 200);
     }
 
     function testMarketMustBeTomanAndEnabledQuoteAssetAndFee() public view {
