@@ -6,7 +6,7 @@ This package is the first executable backend foundation for the TOMAN Agent Plat
 
 - Authenticated REST API for listing specialist agents, sending chat requests, retrieving conversations, searching/ingesting legal sources and reviewing approval requests.
 - Provider adapter for an OpenAI-compatible chat-completions API with explicit tool calling and bounded request timeouts.
-- Central tool allowlist and specialist selection for legal research, contract drafting, tax/accounting preparation, commerce/logistics, dispute preparation and administrative workflows.
+- Central tool allowlist and specialist selection for legal research, contract drafting, tax/accounting preparation, commerce/logistics, dispute preparation and administrative workflows. Selected specialists run as separate parallel model calls with isolated no-tool prompts; their reports are handed to the coordinator as untrusted analytical context and surfaced in the response/UI.
 - Draft-only contract and general-document generation (letters, memos, reports, checklists, commercial offers, invoice drafts and meeting minutes). Generated Markdown artifacts are private per-user records encrypted in PostgreSQL at rest and retrievable through a scoped API. Approval-request creation records a human decision only; it does not execute a carrier booking, bank transfer, government filing, escrow release or blockchain transaction.
 - Tenant-owned conversation and private approval records.
 - PostgreSQL record storage with AES-256-GCM encrypted payloads, plus a non-persistent in-memory adapter for local development.
@@ -18,9 +18,9 @@ This package is the first executable backend foundation for the TOMAN Agent Plat
 
 - No legal texts are automatically fetched from official sites; the corpus is empty until a qualified curator ingests and verifies sources. The registry does not currently crawl, parse, consolidate or monitor amendments automatically.
 - No law library can truthfully be described as exhaustive or fully current yet.
-- No external LLM provider is configured by default. Configure a verified OpenAI-compatible endpoint to enable chat.
+- No external LLM provider is configured by default. Configure a verified OpenAI-compatible endpoint to enable chat. The provider adapter exists, but multi-provider failover/routing and per-data-classification policy are not implemented yet.
 - Outbound MCP client and A2A delegation client foundations are implemented for administrator-registered integrations. MCP execution is read-only-only; A2A task submission requires explicit per-request data-sharing consent. No external partner is preconfigured or connected.
-- A2A task storage currently uses the SDK's in-memory task store and is not durable across service restarts.
+- A2A inbound task records use the tenant/user-scoped AgentStore adapter; they persist in PostgreSQL mode and use the development memory adapter locally.
 - No real government, tax, bank, carrier, inspector or arbitration-provider integration is connected.
 - The Agent UI is a separate Vite client with a ChatGPT-style conversational workspace and downloadable private Markdown artifacts. File attachments, token streaming, a full rich artifact editor/version compare and production SSO host integration are still pending.
 - No legal advice, legal opinion, binding signature, official filing or binding arbitral decision is produced by the model.
@@ -136,6 +136,10 @@ Default development listener: `http://127.0.0.1:8790`.
 - `POST /v1/legal/sources` — `legal:sources:write`; marking a source active additionally requires `legal:sources:verify`
 
 Every route requires a bearer token. Legal source search only queries this tenant's curated registry. A missing result means the current tenant corpus does not contain a matching approved record; it does not mean no law exists.
+
+## Specialist orchestration
+
+The orchestrator uses keyword/scope-based specialist selection (maximum three workers). Each selected specialist receives an independent no-tools model call; reports are length-limited, audit-logged, and delivered to the coordinator as untrusted analysis. The coordinator remains responsible for source verification, tool execution, approvals and final synthesis. This first selector is rule-based and must be expanded/evaluated against real multilingual request datasets before production.
 
 ## Private artifacts
 
