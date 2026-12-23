@@ -1,0 +1,461 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.27;
+
+import {Test} from "forge-std/Test.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {IERC721Receiver} from "@openzeppelin/contracts/token/ERC721/IERC721Receiver.sol";
+
+import {TomanMarketRegistry} from "../src/markets/TomanMarketRegistry.sol";
+import {TomanGovernedLiquidityVault} from "../src/markets/TomanGovernedLiquidityVault.sol";
+import {IDotOneV3PositionManager} from "../src/markets/interfaces/IDotOneV3PositionManager.sol";
+
+contract MockMarketERC20 {
+    string public name;
+    string public symbol;
+    uint8 public immutable decimals;
+    mapping(address => uint256) public balanceOf;
+    mapping(address => mapping(address => uint256)) public allowance;
+
+    constructor(string memory name_, string memory symbol_, uint8 decimals_) {
+        name = name_;
+        symbol = symbol_;
+        decimals = decimals_;
+    }
+
+    function mint(address to, uint256 amount) external {
+        balanceOf[to] += amount;
+    }
+
+    function approve(address spender, uint256 amount) external returns (bool) {
+        allowance[msg.sender][spender] = amount;
+        return true;
+    }
+
+    function transfer(address to, uint256 amount) external returns (bool) {
+        balanceOf[msg.sender] -= amount;
+        balanceOf[to] += amount;
+        return true;
+    }
+
+    function transferFrom(address from, address to, uint256 amount) external returns (bool) {
+        uint256 allowed = allowance[from][msg.sender];
+        if (allowed != type(uint256).max) allowance[from][msg.sender] = allowed - amount;
+        balanceOf[from] -= amount;
+        balanceOf[to] += amount;
+        return true;
+    }
+}
+
+contract MockMarketPool {
+    uint160 public sqrtPriceX96 = uint160(1 << 96);
+
+    function setSqrtPrice(uint160 value) external {
+        sqrtPriceX96 = value;
+    }
+
+    function slot0()
+        external
+        view
+        returns (uint160, int24, uint16, uint16, uint16, uint8, bool)
+    {
+        return (sqrtPriceX96, 0, 0, 1, 1, 0, true);
+    }
+}
+
+contract MockMarketFactory {
+    mapping(uint24 => int24) public feeAmountTickSpacing;
+    mapping(address => mapping(address => mapping(uint24 => address))) private _pools;
+
+    function setFee(uint24 fee, int24 spacing) external {
+        feeAmountTickSpacing[fee] = spacing;
+    }
+
+    function setPool(address tokenA, address tokenB, uint24 fee, address pool) external {
+        _pools[tokenA][tokenB][fee] = pool;
+        _pools[tokenB][tokenA][fee] = pool;
+    }
+
+    function getPool(address tokenA, address tokenB, uint24 fee) external view returns (address) {
+        return _pools[tokenA][tokenB][fee];
+    }
+}
+
+contract MockMarketRouter {
+    address public immutable factory;
+    address public immutable WETH9;
+
+    constructor(address factory_) {
+        factory = factory_;
+        WETH9 = address(0);
+    }
+}
+
+contract MockMarketPositionManager {
+    address public immutable factory;
+    address public immutable WETH9;
+    address public immutable pool;
+    uint256 public nextTokenId = 1;
+
+    mapping(uint256 => address) private _owners;
+    mapping(uint256 => address) private _token0;
+    mapping(uint256 => address) private _token1;
+    mapping(uint256 => uint24) private _fee;
+    mapping(uint256 => int24) private _tickLower;
+    mapping(uint256 => int24) private _tickUpper;
+    mapping(uint256 => uint128) private _liquidity;
+
+    constructor(address factory_, address pool_) {
+        factory = factory_;
+        WETH9 = address(0);
+        pool = pool_;
+    }
+
+    function ownerOf(uint256 tokenId) external view returns (address) {
+        require(_owners[tokenId] != address(0), "ERC721: invalid token ID");
+        return _owners[tokenId];
+    }
+
+    function createAndInitializePoolIfNecessary(address, address, uint24, uint160)
+        external
+        view
+        returns (address)
+    {
+        return pool;
+    }
+
+    function mint(IDotOneV3PositionManager.MintParams calldata params)
+        external
+        returns (uint256 tokenId, uint128 liquidity, uint256 amount0, uint256 amount1)
+    {
+        require(params.deadline >= block.timestamp, "expired");
+        IERC20(params.token0).transferFrom(msg.sender, address(this), params.amount0Desired);
+        IERC20(params.token1).transferFrom(msg.sender, address(this), params.amount1Desired);
+
+        tokenId = nextTokenId++;
+        liquidity = uint128(params.amount0Desired + params.amount1Desired);
+        amount0 = params.amount0Desired;
+        amount1 = params.amount1Desired;
+        _owners[tokenId] = params.recipient;
+        _token0[tokenId] = params.token0;
+        _token1[tokenId] = params.token1;
+        _fee[tokenId] = params.fee;
+        _tickLower[tokenId] = params.tickLower;
+        _tickUpper[tokenId] = params.tickUpper;
+        _liquidity[tokenId] = liquidity;
+
+        IERC721Receiver(params.recipient).onERC721Received(msg.sender, address(0), tokenId, "");
+    }
+
+    function increaseLiquidity(IDotOneV3PositionManager.IncreaseLiquidityParams calldata)
+        external
+        pure
+        returns (uint128, uint256, uint256)
+    {
+        revert("not implemented in mock");
+    }
+
+    function decreaseLiquidity(IDotOneV3PositionManager.DecreaseLiquidityParams calldata)
+        external
+        pure
+        returns (uint256, uint256)
+    {
+        revert("not implemented in mock");
+    }
+
+    function collect(IDotOneV3PositionManager.CollectParams calldata)
+        external
+        pure
+        returns (uint256, uint256)
+    {
+        revert("not implemented in mock");
+    }
+
+    function burn(uint256) external pure {
+        revert("not implemented in mock");
+    }
+
+    function positions(uint256 tokenId)
+        external
+        view
+        returns (
+            uint96,
+            address,
+            address,
+            address,
+            uint24,
+            int24,
+            int24,
+            uint128,
+            uint256,
+            uint256,
+            uint128,
+            uint128
+        )
+    {
+        require(_owners[tokenId] != address(0), "invalid token");
+        return (
+            0,
+            address(0),
+            _token0[tokenId],
+            _token1[tokenId],
+            _fee[tokenId],
+            _tickLower[tokenId],
+            _tickUpper[tokenId],
+            _liquidity[tokenId],
+            0,
+            0,
+            0,
+            0
+        );
+    }
+}
+
+contract TomanMarketRegistryTest is Test {
+    uint256 internal constant CHAIN_ID = 505;
+
+    MockMarketERC20 internal toman;
+    MockMarketERC20 internal usdt;
+    MockMarketFactory internal factory;
+    MockMarketRouter internal router;
+    MockMarketPositionManager internal manager;
+    MockMarketPool internal pool;
+    TomanMarketRegistry internal registry;
+    TomanGovernedLiquidityVault internal vault;
+
+    function setUp() public {
+        vm.chainId(CHAIN_ID);
+
+        toman = new MockMarketERC20("Iranian Toman", "TOMAN", 18);
+        usdt = new MockMarketERC20("USD Tether", "USDT", 6);
+        factory = new MockMarketFactory();
+        factory.setFee(500, 10);
+        factory.setFee(3_000, 60);
+        factory.setFee(10_000, 200);
+        pool = new MockMarketPool();
+
+        manager = new MockMarketPositionManager(address(factory), address(pool));
+        router = new MockMarketRouter(address(factory));
+
+        factory.setPool(address(toman), address(usdt), 500, address(pool));
+
+        registry = new TomanMarketRegistry(
+            address(this),
+            address(toman),
+            address(factory),
+            address(manager),
+            address(router)
+        );
+
+        registry.configureQuoteAsset(
+            TomanMarketRegistry.QuoteAssetKind.USDT,
+            address(usdt),
+            address(usdt).codehash
+        );
+        registry.setMarketPriceConfig(
+            TomanMarketRegistry.QuoteAssetKind.USDT,
+            uint160(1 << 96),
+            500
+        );
+        registry.setQuoteAssetEnabled(TomanMarketRegistry.QuoteAssetKind.USDT, true);
+
+        vault = new TomanGovernedLiquidityVault(address(this), address(registry), address(manager));
+    }
+
+    function testOfficialFactoryLinkagesAndFeeTiersAreCached() public view {
+        assertEq(address(registry.v3Factory()), address(factory));
+        assertEq(address(registry.positionManager()), address(manager));
+        assertEq(address(registry.swapRouter()), address(router));
+        assertTrue(registry.feeTierEnabled(500));
+        assertTrue(registry.feeTierEnabled(3_000));
+        assertTrue(registry.feeTierEnabled(10_000));
+        assertEq(registry.tickSpacing(500), 10);
+        assertEq(registry.tickSpacing(3_000), 60);
+        assertEq(registry.tickSpacing(10_000), 200);
+    }
+
+    function testMarketMustBeTomanAndEnabledQuoteAssetAndFee() public view {
+        assertTrue(registry.isSupportedMarket(address(toman), address(usdt), 500));
+        assertTrue(registry.isSupportedMarket(address(usdt), address(toman), 500));
+        assertFalse(registry.isSupportedMarket(address(toman), address(usdt), 3_000));
+        assertFalse(registry.isSupportedMarket(address(usdt), address(0xBEEF), 500));
+    }
+
+    function testQuoteAssetCodeHashAndDecimalsAreRecorded() public view {
+        (address configured, bytes32 codeHash, uint8 decimals, bool enabled) =
+            registry.quoteAsset(TomanMarketRegistry.QuoteAssetKind.USDT);
+        assertEq(configured, address(usdt));
+        assertEq(codeHash, address(usdt).codehash);
+        assertEq(decimals, 6);
+        assertTrue(enabled);
+    }
+
+    function testWrongChainIsRejected() public {
+        vm.chainId(1);
+        vm.expectRevert(abi.encodeWithSelector(TomanMarketRegistry.WrongChain.selector, 1));
+        new TomanMarketRegistry(
+            address(this),
+            address(toman),
+            address(factory),
+            address(manager),
+            address(router)
+        );
+    }
+
+    function testPositionManagerMustReferenceSameFactory() public {
+        MockMarketFactory otherFactory = new MockMarketFactory();
+        MockMarketPositionManager mismatchedManager =
+            new MockMarketPositionManager(address(otherFactory), address(pool));
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                TomanMarketRegistry.ExternalFactoryMismatch.selector,
+                address(factory),
+                address(otherFactory)
+            )
+        );
+        new TomanMarketRegistry(
+            address(this),
+            address(toman),
+            address(factory),
+            address(mismatchedManager),
+            address(router)
+        );
+    }
+
+    function testQuoteAssetCannotBeConfiguredWithWrongCodeHash() public {
+        MockMarketERC20 other = new MockMarketERC20("other", "OTHER", 18);
+        vm.expectRevert(TomanMarketRegistry.InvalidRuntimeCodeHash.selector);
+        registry.configureQuoteAsset(
+            TomanMarketRegistry.QuoteAssetKind.DAI,
+            address(other),
+            bytes32(uint256(1))
+        );
+    }
+
+    function testQuoteAssetCannotBeUsedForAnotherKind() public {
+        vm.expectRevert(
+            abi.encodeWithSelector(TomanMarketRegistry.QuoteAssetAlreadyUsed.selector, address(usdt))
+        );
+        registry.configureQuoteAsset(
+            TomanMarketRegistry.QuoteAssetKind.DAI,
+            address(usdt),
+            address(usdt).codehash
+        );
+    }
+
+    function testFeeTierCannotBeEnabledUnlessFactorySupportsIt() public {
+        vm.expectRevert(
+            abi.encodeWithSelector(TomanMarketRegistry.InvalidFeeTier.selector, 2_500)
+        );
+        registry.setFeeTierEnabled(2_500, true);
+    }
+
+    function testMarketPriceConfigurationRequiresQuoteAssetAndBoundedDeviation() public {
+        vm.expectRevert(TomanMarketRegistry.InvalidPriceConfiguration.selector);
+        registry.setMarketPriceConfig(
+            TomanMarketRegistry.QuoteAssetKind.DAI,
+            uint160(1 << 96),
+            500
+        );
+
+        vm.expectRevert(TomanMarketRegistry.InvalidPriceConfiguration.selector);
+        registry.setMarketPriceConfig(
+            TomanMarketRegistry.QuoteAssetKind.USDT,
+            uint160(1 << 96),
+            1_001
+        );
+    }
+
+    function testOnlyGovernanceCanCreateGovernedPosition() public {
+        vm.prank(address(0xBEEF));
+        vm.expectRevert(
+            abi.encodeWithSelector(TomanGovernedLiquidityVault.UnauthorizedGovernance.selector, address(0xBEEF))
+        );
+        vault.createPosition(
+            address(usdt),
+            500,
+            -100,
+            100,
+            1_000,
+            1_000,
+            1,
+            1,
+            block.timestamp + 5 minutes
+        );
+    }
+
+    function testGovernanceCanCreateAndCustodyV3PositionNft() public {
+        address token0 = address(toman) < address(usdt) ? address(toman) : address(usdt);
+        address token1 = address(toman) < address(usdt) ? address(usdt) : address(toman);
+        MockMarketERC20(token0).mint(address(vault), 10_000);
+        MockMarketERC20(token1).mint(address(vault), 10_000);
+
+        (
+            uint256 tokenId,
+            uint128 liquidity,
+            uint256 amount0,
+            uint256 amount1,
+            address createdPool
+        ) = vault.createPosition(
+            address(usdt),
+            500,
+            -100,
+            100,
+            1_000,
+            2_000,
+            100,
+            200,
+            block.timestamp + 5 minutes
+        );
+
+        assertEq(tokenId, 1);
+        assertEq(liquidity, 3_000);
+        assertEq(amount0, 1_000);
+        assertEq(amount1, 2_000);
+        assertEq(createdPool, address(pool));
+        assertTrue(vault.managedPositions(tokenId));
+        assertEq(vault.positionQuoteAsset(tokenId), address(usdt));
+        assertEq(manager.ownerOf(tokenId), address(vault));
+    }
+
+    function testExistingPoolPriceMustBeWithinGovernedDeviation() public {
+        pool.setSqrtPrice(uint160(2 << 96));
+        address token0 = address(toman) < address(usdt) ? address(toman) : address(usdt);
+        address token1 = address(toman) < address(usdt) ? address(usdt) : address(toman);
+        MockMarketERC20(token0).mint(address(vault), 10_000);
+        MockMarketERC20(token1).mint(address(vault), 10_000);
+
+        vm.expectRevert(TomanGovernedLiquidityVault.PoolPriceOutsideGovernedRange.selector);
+        vault.createPosition(
+            address(usdt),
+            500,
+            -100,
+            100,
+            1_000,
+            1_000,
+            1,
+            1,
+            block.timestamp + 5 minutes
+        );
+    }
+
+    function testTickRangeMustRespectFactorySpacing() public {
+        address token0 = address(toman) < address(usdt) ? address(toman) : address(usdt);
+        address token1 = address(toman) < address(usdt) ? address(usdt) : address(toman);
+        MockMarketERC20(token0).mint(address(vault), 10_000);
+        MockMarketERC20(token1).mint(address(vault), 10_000);
+
+        vm.expectRevert(TomanGovernedLiquidityVault.InvalidTickRange.selector);
+        vault.createPosition(
+            address(usdt),
+            500,
+            -101,
+            100,
+            1_000,
+            1_000,
+            1,
+            1,
+            block.timestamp + 5 minutes
+        );
+    }
+}
