@@ -2,7 +2,7 @@
 
 ## Status and scope
 
-Stage 6 adds the TOMAN spot-market allowlist, DotOneSwap V3 interfaces, and a Timelock-only vault for V3 liquidity-position NFTs. The approved market order remains:
+Stage 6 adds the TOMAN spot-market allowlist, DotOneSwap V3 interfaces, a Timelock-only vault for V3 liquidity-position NFTs, and an on-chain price path from the existing source-aware TomanPriceOracle. The approved market order remains:
 
 1. **TOMAN/USDT** as the first target market.
 2. **TOMAN/DAI** only after its official DotOne token mapping and separate market budget are verified.
@@ -43,14 +43,14 @@ DotOne Smart Chain's expected network ID is 505. Use the official chain/RPC conf
 
 ### `TomanMarketRegistry`
 
-- Immutable links to TOMAN, V3 Factory, NonfungiblePositionManager, SwapRouter and the single W-DOTO address returned by the matching periphery `WETH9()` getters.
+- Immutable links to TOMAN, V3 Factory, NonfungiblePositionManager, SwapRouter, TomanPriceOracle, and the single W-DOTO address returned by the matching periphery `WETH9()` getters.
 - Constructor requires chain ID 505, non-zero addresses, runtime code at each external contract, and matching Factory references from both periphery contracts.
 - Reads and caches the fee tiers/tick spacing available in the live Factory, but leaves every TOMAN fee tier disabled by default. A fee tier must be explicitly enabled by the dual-chamber Timelock before the MarketRegistry will accept it.
 - Supports three quote-asset classes: USDT, DAI and W-DOTO.
 - Quote-asset configuration requires an administrator-supplied expected runtime code hash matching the token's current `codehash`; it reads and stores the token's on-chain `decimals()`.
-- Quote assets are disabled by default after configuration. Enabling one also requires a governance-set price reference.
+- Quote assets are disabled by default after configuration. The Timelock approves only a maximum pool-price deviation with `setMarketPricePolicy`; it does not enter a stale/static pool price. To enable use, the price-oracle pair must separately be configured with source-specific quorums and fresh reports.
 - An address cannot be simultaneously configured as two different quote-asset kinds.
-- Supported markets are only TOMAN paired with an enabled, configured quote asset and a Factory fee tier that has been separately enabled by governance.
+- Supported markets are only TOMAN paired with an enabled, configured quote asset and a Factory fee tier that has been separately enabled by governance. Actual pool creation and liquidity increases additionally read the current price from the freshness-checked price oracle and revert if the pair is disabled, stale or circuit-broken.
 
 The current contract configuration deliberately does not pre-fill or enable USDT, DAI or W-DOTO token addresses. A market token is not accepted from a symbol or a bridge route description alone; its exact DotOne address, deployed code, code hash, decimals, canonical bridge mapping and custody/transfer behavior must be independently reviewed.
 
@@ -59,7 +59,8 @@ The current contract configuration deliberately does not pre-fill or enable USDT
 - Immutable reference to the TOMAN Timelock, MarketRegistry and official position manager.
 - Accepts ERC-721 callbacks only from the configured position manager.
 - The only caller allowed to create, increase, decrease, collect or close a position is the governance Timelock. In the deployed TOMAN design, actions must be approved by both governance chambers and wait the existing minimum 72-hour delay.
-- New pool initialization is bound to the reference `sqrtPriceX96` set in MarketRegistry; after pool initialization, the live pool's `slot0` price is checked against the approved price range before position minting.
+- New pool initialization reads a fresh reference price from `TomanPriceOracle` at execution time; after pool initialization, the live pool's `slot0` price is checked against the approved deviation from that reference before position minting. The event records the oracle observation timestamp used.
+- Increasing an existing LP position also reads a fresh oracle price and checks the current pool price against the same deviation policy. If prices become stale, unavailable or circuit-broken, new pool creation and liquidity increases fail closed; reducing, collecting and closing existing positions remain available to Timelock.
 - The price deviation check squares the Q96 square-root ratio so the configured BPS limit is a **price** deviation, not a linear square-root deviation.
 - Tick bounds must be ordered and aligned with the Factory's reported tick spacing.
 - ERC-20 approvals are set to the exact requested amounts for the NPM call and reset to zero after it.
@@ -77,11 +78,11 @@ V3 stores pool price as Q96 square-root price and orders assets by address (`tok
 Before initializing a pool:
 1. Determine the actual token0/token1 order from the verified token addresses.
 2. Read the live token decimals from both contracts.
-3. Obtain a fresh IRR/USDT or IRR/DAI reference from the approved price-oracle pipeline. For W-DOTO, compose the approved DOTO/USDT and IRR/USDT observations; do not use an unverified wrapper or single source.
-4. Convert the human-unit reference into raw token1/token0 units and compute the Q96 square-root value off-chain with independently reviewed arithmetic.
-5. Present the price, token ordering, raw amounts, fee tier, tick range and minimum amounts for explicit two-chamber governance approval.
-6. Set the value in MarketRegistry through the Timelock. MarketRegistry caps the permitted deviation at 10% (1,000 BPS); a tighter value should be used when justified by the observed market and risk analysis.
-7. Initialize the pool and mint the position only through the vault.
+3. Configure the relevant on-chain `TomanPriceOracle` pair through the Timelock: `IRR_PER_USDT` for USDT, `IRR_PER_DAI` for DAI, or both `USDT_PER_DOTO` and `IRR_PER_USDT` for W-DOTO. Configure independent source claim types/quorums in `OracleRegistry`, then enable the pair with a reviewed minimum-source count, freshness age, future-skew and circuit-breaker deviation policy.
+4. Submit fresh source-signed observations to `TomanPriceOracle`. Its median aggregation, per-source nonce/replay checks and circuit breaker are applied before a price is readable. No price pair is enabled at initial deployment.
+5. Configure the quote-token address/code hash and `setMarketPricePolicy(kind,maxDeviationBps)` through the Timelock, and explicitly enable the selected Factory fee tier. The pool's actual Q96 reference is computed on-chain at execution from current oracle price and token decimals; the operator does not supply a static or manually calculated sqrt price.
+6. Present the oracle pair configuration, sources/quorums, latest observations, quote token, token order/decimals, fee tier, tick range, raw amounts and minimum amounts for approval through both governance chambers.
+7. Initialize the pool and mint the position only through the vault. The vault checks that the live pool `slot0` is within the approved price deviation (maximum policy cap: 1,000 BPS, or 10%; a tighter bound is preferable where the market supports it).
 
 The canonical liability denomination remains **1 TOMAN = 10 IRR**. An LP price is a market quote and does not create an unconditional peg guarantee. Pool price can diverge from redemption value and arbitrage can occur.
 
@@ -118,30 +119,33 @@ LP positions, trading fees, pool balances and their market mark-to-market value 
 
 ## 6. Deployment integration
 
-The current development deployment flow adds two TOMAN contracts:
-- `TomanMarketRegistry`, whose DEFAULT_ADMIN_ROLE is assigned to the existing Timelock at construction;
-- `TomanGovernedLiquidityVault`, whose immutable governance authority is the existing Timelock.
+The current development deployment flow adds four contracts to the earlier system, for fourteen TOMAN contracts total:
+- `OracleRegistry`, whose signer authorization and claim-specific quorum administration are transferred to Timelock;
+- `TomanPriceOracle`, whose pair policies and price-administration role are transferred to Timelock;
+- `TomanMarketRegistry`, whose DEFAULT_ADMIN_ROLE is assigned to Timelock at construction and which reads live prices from `TomanPriceOracle`;
+- `TomanGovernedLiquidityVault`, whose immutable governance authority is Timelock.
 
-The deployment preflight accepts the three candidate DotOne V3 addresses, requires live runtime code, verifies the periphery factory links, and confirms the 500/3000/10000 fee tiers before deploying TOMAN contracts. Deployment then verifies the TOMAN token, Timelock, Registry, Vault and external contract links. The tool records the addresses and transaction hashes in the public deployment manifest.
+The deployment preflight accepts the three candidate DotOne V3 addresses, requires live runtime code, verifies the periphery Factory and WETH9 wrapper links, and confirms that the Factory exposes fee tiers 500/3000/10000 before deploying TOMAN contracts. All TOMAN fee tiers are initially disabled. Deployment then verifies the TOMAN token, Timelock, OracleRegistry, TomanPriceOracle, MarketRegistry, Vault and external contract links; it also confirms that all three market-price pairs and all three quote-token kinds start disabled/unconfigured. The tool records fourteen contract addresses and transaction hashes, plus the discovered W-DOTO wrapper address, in the public deployment manifest.
 
-The deployment app's v4 local-storage schema deliberately blocks if a previous v2/v3 deployment record exists. Do not clear the old record to bypass the migration guard or deploy a second system accidentally.
+The deployment app's v5 local-storage schema deliberately blocks if a previous v2/v3/v4 deployment record exists. Do not clear the old record to bypass the migration guard or deploy a second or incompatible TOMAN system accidentally.
 
 ## 7. Remaining Stage 6 gates
 
 | Item | Status |
 | --- | --- |
 | Minimal V3 Factory/Pool/PositionManager/Router interfaces | Implemented from official DotOne V3 repositories |
-| Registry with chain/code/factory/fee/token-codehash checks | Implemented; fee tiers are discovered but disabled until governance enables one; Foundry validation pending |
-| Timelock-only LP-NFT custody contract | Implemented; Foundry validation pending |
-| MetaMask/Foundry deployment integration | Implemented; CI validation pending |
+| Registry with chain/code/factory/fee/token-codehash checks | Implemented; fee tiers are discovered but disabled until governance enables one; live oracle prices and code/decimals integrity are checked |
+| Timelock-only LP-NFT custody contract | Implemented; Foundry tests cover create/increase/decrease/collect/close and price guards |
+| MetaMask/Foundry deployment integration | Implemented for fourteen contracts; latest Solidity CI includes build, tests and deployment UI artifact generation |
 | Official V3 deployment addresses | Candidate addresses recorded in official broadcast manifests; live runtime/source verification is repeated by the deployment preflight, including the matching WETH9() wrapper getters |
 | Exact DotOne USDT token address and code hash | Not verified/configured |
 | Exact DotOne DAI token address and code hash | Not verified/configured |
 | Exact V3 W-DOTO token address and code hash | Not verified/configured |
-| TOMAN/USDT pool initialization | Not created |
-| TOMAN/DAI and TOMAN/W-DOTO pools | Not created |
+| OracleRegistry signer and pair-source quorums | Not configured; all market price pairs remain disabled |
+| TOMAN/USDT pool initialization | Not created; requires fresh IRR_PER_USDT reports |
+| TOMAN/DAI and TOMAN/W-DOTO pools | Not created; require their own token mappings and fresh oracle pair reports |
 | Reserve-backed TOMAN and separate quote-asset liquidity budget | Not funded |
 | LP position NFT custody | Vault implemented; no LP NFT minted or funded |
 | Independent audit, legal review and operational controls | Not complete |
 
-No mainnet transaction, market creation or liquidity funding was performed by this Stage 6 code change. This document and CI results do not replace independent security audit, governance approval, verified token mappings or legal/operational launch authorization.
+No mainnet transaction, market creation, oracle signer configuration, live price-feed connection or liquidity funding was performed by this Stage 6 code change. This document and CI results do not replace independent security audit, governance approval, verified token mappings or legal/operational launch authorization.
