@@ -113,6 +113,7 @@ export class AttestationVerifierClient {
         signed.signatures.map((entry) => entry.signature),
       ],
       account: requester,
+      chain: null,
     });
     return hash;
   }
