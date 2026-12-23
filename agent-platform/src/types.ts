@@ -145,6 +145,19 @@ export interface AgentChatResult {
   toolResults: Array<{ name: string; result: unknown }>;
   pendingApprovals: PendingApproval[];
   requiresHumanReview: boolean;
-  citations: Array<{ sourceId: string; title: string; url: string; publicationDate: string; status: string }>;
+  citations: Array<{
+    sourceId: string;
+    title: string;
+    issuingAuthority: string;
+    jurisdiction: string;
+    documentType: string;
+    officialIdentifier?: string;
+    url: string;
+    publicationDate: string;
+    effectiveFrom?: string;
+    effectiveTo?: string;
+    status: string;
+    sourceSha256: string;
+  }>;
   artifacts: AgentArtifactMetadata[];
 }
