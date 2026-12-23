@@ -19,6 +19,11 @@ This roadmap is the delivery order for the proposed TOMAN system. A phase is com
 
 ## Fixed architectural decisions
 
+- Canonical denomination: **1 TOMAN = 10 IRR**; 1,000 TOMAN = 10,000 IRR. See [TOMAN_ECONOMIC_SPEC.md](TOMAN_ECONOMIC_SPEC.md), which supersedes older 1,000-IRR-per-TOMAN text.
+- Intended reserve asset classes are IRR, USDT, DAI, and DOTO, each with separate accounting, valuation, haircuts, caps, freshness rules, and eligibility. This is a target policy, not a claim that any reserve is currently held or verified.
+- Reserve backing, market liquidity, and per-trade escrow are three distinct ledgers. Only verified haircut-adjusted eligible reserve value can support issuance.
+
+
 - DotOne is the intended canonical chain; no live chain ID or RPC is assumed until verified.
 - TOMAN is the governance voting asset; Token Chamber and one-verified-human-one-vote Holder Assembly both approve governance proposals.
 - Multi-oracle, provider-independent adapters are mandatory for the verification network.
@@ -50,7 +55,7 @@ These work items are required before TOMAN can be presented as a live, reserve-b
 | Redemption settlement | Request-bound threshold payout attestations, signer rotation/revocation, replay protection, timeout/refund and race-condition tests | Current operator/hash flow is insufficient for production |
 | Legal and security gates | Published denomination/terms, legal authorization, independent contract audit and controlled-launch procedure | Not completed |
 
-Accounting invariant: only eligible, verified fiat reserve may support issuance. DOTO, liquidity positions, market value and trading fees are not reserve backing. See [LIQUIDITY_AND_FIAT_SETTLEMENT.md](LIQUIDITY_AND_FIAT_SETTLEMENT.md) for the full design and launch gates.
+Accounting invariant: only verified, haircut-adjusted eligible reserve value under the multi-asset policy may support issuance. DOTO, liquidity positions, market value and trading fees are not reserve backing. See [LIQUIDITY_AND_FIAT_SETTLEMENT.md](LIQUIDITY_AND_FIAT_SETTLEMENT.md) for the full design and launch gates.
 
 The official DotOne Swap product describes concentrated-liquidity positions with selectable fee tiers and price ranges. The pool must be integrated against the verified DotOne V3 contracts. Since native DOTO is not an ERC-20 token, the implementation must verify the official wrapped-DOTO ERC-20 used by the V3 periphery rather than assuming an address or using the native-coin ticker as a contract address.
 
@@ -58,4 +63,4 @@ The existing RedemptionController only accepts a non-zero payout-reference hash 
 
 ### Supported dollar-market assets
 
-The intended initial primary market is TOMAN/USDT. TOMAN/DAI is an additional supported market after the official DotOne-side DAI token mapping, bridge route, contract behavior, and pool liquidity are verified. Do not divide a small launch budget among several shallow pools. Keep future compatibility for Sky USDS. USDT, DAI, USDS and DOTO in pools are trading/liquidity assets, not fiat reserve backing; only eligible settled and independently reconciled fiat reserves support the 1 TOMAN = 1,000 IRR issuance ceiling.
+The intended initial primary market is TOMAN/USDT. TOMAN/DAI is an additional supported market after the official DotOne-side DAI token mapping, bridge route, contract behavior, and pool liquidity are verified. Do not divide a small launch budget among several shallow pools. Keep future compatibility for Sky USDS. USDT, DAI, USDS and DOTO in pools are trading/liquidity assets, not fiat reserve backing; only eligible settled and independently reconciled fiat reserves support the 1 TOMAN = 10 IRR issuance ceiling.
