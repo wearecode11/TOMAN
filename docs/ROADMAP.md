@@ -36,6 +36,8 @@ This roadmap follows the approved 11-stage delivery order. A phase is complete o
 
 The development branch contains a separate claims/identity oracle subsystem: Solidity oracle registry, consent registry, attestation verifier, and a provider-neutral TypeScript gateway under `oracle-gateway/`. It includes EIP-712 hashing, scope/evidence hashing, signer selection, and verifier-backed nonce checks. This subsystem is not a market-price oracle and does not provide IRR/USDT or reserve-asset prices. Durable nonce reservations, consent/policy/idempotency/audit services, KMS/HSM signing, authenticated transport, encrypted evidence backend, local-chain end-to-end tests, and authorized provider adapters remain outstanding.
 
+Phase 2 price-oracle design and provider limitations: [PRICE_ORACLE.md](PRICE_ORACLE.md).
+
 ## Completion reporting
 
 For each phase, report: changed files, contract/service interfaces, test commands and results, unresolved risks, deployment status, and whether any external provider is actually connected. Never describe a mock adapter or a planned integration as a live connection.
