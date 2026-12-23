@@ -46,7 +46,11 @@ The repository also contains a separate claims/identity oracle subsystem: Solidi
 
 **Phase 3 (reserve ledger and issuance capacity implemented):** `ReserveRegistry` now maintains independent IRR/USDT/DAI/DOTO balances and audit reports, values USDT/DAI with their IRR price pairs, values DOTO through USDT-per-DOTO × IRR-per-USDT, applies per-asset haircuts, quantity and eligible-value caps, concentration limits, price-age checks, and a global aggregate reserve cap. `IssuanceController` consumes the resulting `availableBacking()` in TOMAN base units. `TomanPricing` now uses full-precision direct normalization to avoid intermediate overflow. Foundry coverage includes multi-asset aggregation, DOTO cross-price composition, haircuts, caps, stale prices, concentration and solvency.
 
-The legacy redemption callback that does not identify the payout asset now fails closed. Stage 4 must add asset-specific payout quantity, request-bound threshold settlement attestations, and a race-safe redemption state machine. No reserve custody or market-price feed has been connected, and no asset balances are recorded as actual funds.
+**Phase 4 (redemption contract and settlement state machine implemented):** requests bind the selected asset, exact oracle-derived payout quantity, beneficiary commitment, quote snapshot and expiry. `ReserveRegistry` locks the matching asset quantity to prevent overbooking; the holder can cancel only before threshold-approved processing starts. The deployed configuration path initializes five distinct settlement signers with a 3-of-5 EIP-712 quorum. A processing approval is required before off-chain payout; after the actual payout, a second request-bound attestation binds the exact asset/amount, beneficiary commitment, unique payout-reference hash, nonce and expiry. Completion atomically burns TOMAN and consumes the exact reserved reserve quantity. Rejection, requester dispute, cancellation and timeout/refund paths release the lock. Foundry coverage includes quote conversion for IRR/USDT/DAI/DOTO, overbooking prevention, exact consumption, signature quorum, replay/nonces, duplicate payout references, dispute and race-state boundaries.
+
+The contract does not make an external bank transfer atomic or independently prove that payment occurred. The signer quorum attests to off-chain evidence. Production still requires a legally authorized payment rail, independent settlement keys, signer/HSM operations, reserve custody and reconciliation. The current reserve quantity reporting path still accepts one authorized reserve attestor per update. No live bank, payment, custodian, price feed or signer service is connected; no asset balance is claimed as actual funds.
+
+Detailed redemption interface, states and operational boundaries: [REDEMPTION_SETTLEMENT.md](REDEMPTION_SETTLEMENT.md).
 
 Detailed reserve contract and operating boundaries: [MULTI_ASSET_RESERVES.md](MULTI_ASSET_RESERVES.md).
 
@@ -66,14 +70,14 @@ These work items are required before TOMAN can be presented as a live, reserve-b
 | Governed LP custody | LP position NFT held by TomanTimelock or a dedicated vault controlled only by it; no individual operator withdrawal path | Not implemented |
 | Initial liquidity funding | TOMAN inventory issued only against eligible, reconciled multi-asset backing; market-making inventory held in a separate ledger | Not funded |
 | Reserve operations | Segregated custody per enabled reserve asset, reconciliation, independent valuations/attestations, haircuts, caps and auditable reporting | Not operational |
-| Redemption settlement | Request-bound threshold payout attestations, signer rotation/revocation, replay protection, timeout/refund and race-condition tests | Current operator/hash flow is insufficient for production |
+| Redemption settlement | Request-bound asset quote/lock, 3-of-5 EIP-712 processing and payout attestations, replay protection, dispute, timeout/refund and race-condition tests | Contract/state machine implemented; production bank/payment rail, signer service and independent audit outstanding |
 | Legal and security gates | Published denomination/terms, legal authorization, independent contract audit and controlled-launch procedure | Not completed |
 
 Accounting invariant: only verified, haircut-adjusted eligible reserve value under the multi-asset policy may support issuance. DOTO, liquidity positions, market value and trading fees are not reserve backing. See [LIQUIDITY_AND_FIAT_SETTLEMENT.md](LIQUIDITY_AND_FIAT_SETTLEMENT.md) for the full design and launch gates.
 
 The official DotOne Swap product describes concentrated-liquidity positions with selectable fee tiers and price ranges. The pool must be integrated against the verified DotOne V3 contracts. Since native DOTO is not an ERC-20 token, the implementation must verify the official wrapped-DOTO ERC-20 used by the V3 periphery rather than assuming an address or using the native-coin ticker as a contract address.
 
-The existing RedemptionController only accepts a non-zero payout-reference hash from one operator; this is not cryptographic proof of a fiat payment. Threshold, request-bound payout attestations and a race-safe redemption state machine are required before real-money use.
+RedemptionController now requires a 3-of-5 request-bound EIP-712 approval before processing and a second 3-of-5 payout attestation after the external payment. This is stronger on-chain accountability, not proof generated by the EVM that a bank transfer occurred. Real-money use still requires authorized payment rails, independent reconciliation, signer key management, incident procedures, legal review and an audit.
 
 ### Supported dollar-market assets
 
