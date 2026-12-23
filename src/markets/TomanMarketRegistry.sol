@@ -57,6 +57,7 @@ contract TomanMarketRegistry is AccessControl {
     error QuoteAssetStillEnabled(QuoteAssetKind kind);
     error InvalidRuntimeCodeHash(bytes32 expected, bytes32 actual);
     error UnsupportedDecimals(uint8 decimals);
+    error QuoteAssetDecimalsChanged(address token, uint8 expected, uint8 actual);
     error FeeTierNotEnabled(uint24 fee);
     error InvalidFeeTier(uint24 fee);
     error InvalidPriceConfiguration();
@@ -115,6 +116,17 @@ contract TomanMarketRegistry is AccessControl {
         _cacheFactoryFeeTier(500);
         _cacheFactoryFeeTier(3_000);
         _cacheFactoryFeeTier(10_000);
+    }
+
+    function _assertQuoteAssetIntegrity(QuoteAssetConfig storage config) private view {
+        bytes32 actualCodeHash = config.token.codehash;
+        if (actualCodeHash != config.runtimeCodeHash) {
+            revert InvalidRuntimeCodeHash(config.runtimeCodeHash, actualCodeHash);
+        }
+        uint8 actualDecimals = IERC20Metadata(config.token).decimals();
+        if (actualDecimals != config.decimals) {
+            revert QuoteAssetDecimalsChanged(config.token, config.decimals, actualDecimals);
+        }
     }
 
     function _requireCode(address target) private view {
@@ -177,7 +189,10 @@ contract TomanMarketRegistry is AccessControl {
     {
         QuoteAssetConfig storage config = _quoteAssets[kind];
         if (config.token == address(0)) revert QuoteAssetNotConfigured(kind);
-        if (enabled && !_priceConfigs[kind].configured) revert InvalidPriceConfiguration();
+        if (enabled) {
+            if (!_priceConfigs[kind].configured) revert InvalidPriceConfiguration();
+            _assertQuoteAssetIntegrity(config);
+        }
         config.enabled = enabled;
         emit QuoteAssetEnabled(kind, config.token, enabled);
     }
@@ -198,8 +213,9 @@ contract TomanMarketRegistry is AccessControl {
         uint16 maxDeviationBps
     ) external onlyRole(DEFAULT_ADMIN_ROLE) {
         QuoteAssetConfig storage quote = _quoteAssets[kind];
+        if (quote.token == address(0)) revert InvalidPriceConfiguration();
+        _assertQuoteAssetIntegrity(quote);
         if (
-            quote.token == address(0) ||
             referenceSqrtPriceX96 <= MIN_SQRT_PRICE_X96 ||
             referenceSqrtPriceX96 >= MAX_SQRT_PRICE_X96 ||
             maxDeviationBps > MAX_SQRT_PRICE_DEVIATION_BPS
@@ -243,7 +259,12 @@ contract TomanMarketRegistry is AccessControl {
         if (quote == address(0) || !isKnownQuoteAsset[quote]) return false;
         QuoteAssetKind kind = _quoteKindByToken[quote];
         QuoteAssetConfig memory quoteConfig = _quoteAssets[kind];
-        return quoteConfig.enabled && _priceConfigs[kind].configured;
+        if (
+            !quoteConfig.enabled ||
+            quoteConfig.token.codehash != quoteConfig.runtimeCodeHash ||
+            IERC20Metadata(quoteConfig.token).decimals() != quoteConfig.decimals
+        ) return false;
+        return _priceConfigs[kind].configured;
     }
 
     function getMarketPriceConfig(address quoteToken)
@@ -257,7 +278,10 @@ contract TomanMarketRegistry is AccessControl {
         return (
             config.referenceSqrtPriceX96,
             config.maxDeviationBps,
-            _quoteAssets[kind].enabled && config.configured
+            _quoteAssets[kind].enabled &&
+            _quoteAssets[kind].token.codehash == _quoteAssets[kind].runtimeCodeHash &&
+            IERC20Metadata(_quoteAssets[kind].token).decimals() == _quoteAssets[kind].decimals &&
+            config.configured
         );
     }
 
