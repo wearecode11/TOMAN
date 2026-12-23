@@ -54,5 +54,5 @@ export const specialistAgents: readonly AgentDefinition[] = [
 export function selectSpecialists(text: string): AgentDefinition[] {
   const normalized = text.toLocaleLowerCase();
   const matches = specialistAgents.filter((agent) => agent.keywords.some((keyword) => normalized.includes(keyword)));
-  return matches.length ? matches.slice(0, 3) : [specialistAgents[0]!];
+  return matches.slice(0, 3);
 }
