@@ -11,7 +11,7 @@ import { mountA2A } from "./a2a-server.ts";
 import { mountMcp } from "./mcp-server.ts";
 import { createRemoteMcpService } from "./mcp-client.ts";
 import { createRemoteA2AService } from "./a2a-client.ts";
-import type { Principal, ConversationRecord, PendingApproval } from "./types.ts";
+import type { Principal, AgentArtifactRecord, ConversationRecord, PendingApproval } from "./types.ts";
 
 type AuthenticatedRequest = Request & { principal?: Principal };
 
@@ -161,6 +161,23 @@ export async function createAgentPlatform(env: NodeJS.ProcessEnv = process.env):
     const record = await store.get<ConversationRecord>(actor.tenantId, actor.subject, "conversation", routeParam(req, "id"));
     if (!record) { res.status(404).json({ error: "CONVERSATION_NOT_FOUND" }); return; }
     res.json(record);
+  }));
+
+  app.get("/v1/artifacts/:id", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["artifacts:read"]);
+    const actor = req.principal!;
+    const artifact = await store.get<AgentArtifactRecord>(actor.tenantId, actor.subject, "artifact", routeParam(req, "id"));
+    if (!artifact) { res.status(404).json({ error: "ARTIFACT_NOT_FOUND" }); return; }
+    res.json({
+      id: artifact.id,
+      title: artifact.title,
+      artifactType: artifact.artifactType,
+      mimeType: artifact.mimeType,
+      content: artifact.content,
+      status: artifact.status,
+      sha256: artifact.sha256,
+      createdAt: artifact.createdAt
+    });
   }));
 
   app.get("/v1/approvals", authenticated, asyncRoute(async (req, res) => {
