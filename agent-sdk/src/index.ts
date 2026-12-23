@@ -26,6 +26,20 @@ export interface AgentApproval {
   expiresAt: string;
 }
 
+export interface AgentArtifactMetadata {
+  id: string;
+  artifactType: string;
+  title: string;
+  mimeType: string;
+  status: "draft_only" | "reviewed" | "final";
+  sha256: string;
+  createdAt: string;
+}
+
+export interface AgentArtifact extends AgentArtifactMetadata {
+  content: string;
+}
+
 export interface AgentChatResponse {
   conversationId: string;
   message: string;
@@ -34,6 +48,7 @@ export interface AgentChatResponse {
   pendingApprovals: AgentApproval[];
   requiresHumanReview: boolean;
   citations: AgentCitation[];
+  artifacts: AgentArtifactMetadata[];
 }
 
 export interface LegalSourceSearchResponse {
@@ -137,6 +152,10 @@ export class TomanAgentClient {
 
   async getConversation(id: string): Promise<unknown> {
     return this.request(`/v1/conversations/${encodeURIComponent(id)}`);
+  }
+
+  async getArtifact(id: string): Promise<AgentArtifact> {
+    return this.request(`/v1/artifacts/${encodeURIComponent(id)}`);
   }
 
   async listApprovals(): Promise<{ approvals: AgentApproval[] }> {
