@@ -192,7 +192,8 @@ contract RedemptionSettlementTest is Test {
 
         assertEq(token.totalSupply(), 90 ether);
         assertEq(token.balanceOf(address(redemption)), 0);
-        assertEq(reserves.assetBalances(IRR_ID).quantity, 900);
+        (uint256 remainingReserveQuantity,,) = reserves.assetBalances(IRR_ID);
+        assertEq(remainingReserveQuantity, 900);
         assertEq(reserves.reservedRedemptionQuantity(IRR_ID), 0);
         assertEq(reserves.availableBacking(), 0);
         assertEq(redemption.payoutReferences(requestId), payoutHash);
