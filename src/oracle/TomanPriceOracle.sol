@@ -196,6 +196,7 @@ contract TomanPriceOracle is AccessControl, EIP712 {
                 report.reportId == bytes32(0) || report.pairId != pairId
                     || report.sourceId == bytes32(0) || report.priceWad == 0
                     || report.observedAt == 0 || report.validUntil <= block.timestamp
+                    || report.validUntil <= report.observedAt
                     || uint256(report.observedAt) > block.timestamp + config.maxFutureSkew
                     || block.timestamp > uint256(report.observedAt) + config.maxAge
                     || uint256(report.validUntil) > uint256(report.observedAt) + config.maxAge
