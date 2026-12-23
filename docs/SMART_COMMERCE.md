@@ -1,6 +1,6 @@
 # TOMAN Smart Commerce & Escrow
 
-**Status:** Stage 7 implementation is present on `feat/toman-phase-01-economic-spec`; CI and independent security review are separate validation gates. No commerce escrow has been deployed to a public network or funded.
+**Status:** Stage 7 implementation is present on `feat/toman-phase-01-economic-spec` and CI-validated on source commit `b16a4058b30faa0fb21fb319e66bfe50580f90b6` (177 Foundry tests, no failures or skipped tests; MetaMask UI build and 15 deployment artifacts passed). Independent security review remains outstanding. No commerce escrow has been deployed to a public network or funded.
 
 ## Scope and separation of funds
 
@@ -80,6 +80,6 @@ Milestones independently move from `Pending → ReleasePending → Released`. A 
 - Deployment flow: `TradeFactory` is the fifteenth top-level deployment item. Its constructor also deploys the shared `TradeEscrow` implementation used by its clones.
 - The MetaMask deployment UI verifies the factory's TOMAN token, implementation bytecode, Timelock admin and pause roles.
 
-The Solidity tests cover isolated clone creation, seller-signature binding and replay, exact funding, milestone delay, buyer confirmation, dispute freeze, arbitrator split, mutual signed resolution, refund delay, refund dispute, pull-claim isolation and pausing new creation without disabling existing trades.
+The Solidity tests cover isolated clone creation, seller-signature binding and replay, funding-deadline expiry and minimum refund buffer, exact funding, milestone delay, buyer confirmation, dispute freeze, arbitrator split, mutual signed resolution, refund delay, refund dispute, pull-claim isolation and pausing new creation without disabling existing trades.
 
 **Not a production launch:** no escrow is deployed or funded, no arbitrator service or evidence backend is connected, no front-end/API/SDK is provided in this stage, and no independent audit or legal review has been completed. Do not use real funds until the contract audit, arbitration rules, consumer/merchant terms, jurisdictional review and operational evidence process are approved.
