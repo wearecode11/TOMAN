@@ -55,13 +55,14 @@ function collectText(result: unknown): string[] {
     const parts = (result as { parts?: Array<{ content?: { $case?: string; value?: string } }> }).parts ?? [];
     return parts.flatMap((part) => part.content?.$case === "text" && typeof part.content.value === "string" ? [part.content.value] : []);
   }
-  if ("artifacts" in result && Array.isArray((result as { artifacts?: unknown }).artifacts)) {
-    const artifacts = (result as { artifacts: Array<{ parts?: Array<{ content?: { $case?: string; value?: string } }> }> }).artifacts;
-    return artifacts.flatMap((artifact) => (artifact.parts ?? []).flatMap((part) =>
-      part.content?.$case === "text" && typeof part.content.value === "string" ? [part.content.value] : []
-    ));
-  }
-  return [];
+  const record = result as {
+    artifacts?: Array<{ parts?: Array<{ content?: { $case?: string; value?: string } }> }>;
+    history?: Array<{ parts?: Array<{ content?: { $case?: string; value?: string } }> }>;
+  };
+  const collections = [...(record.artifacts ?? []), ...(record.history ?? [])];
+  return collections.flatMap((item) => (item.parts ?? []).flatMap((part) =>
+    part.content?.$case === "text" && typeof part.content.value === "string" ? [part.content.value] : []
+  ));
 }
 
 function stateName(result: unknown): string {
@@ -141,6 +142,14 @@ export class RemoteA2AService {
     }));
     const client = await factory.createFromUrl(agent.baseUrl);
     try {
+      const remoteCard = await client.getAgentCard();
+      const selectedSkill = input.skillId
+        ? remoteCard.skills.find((skill) => skill.id === input.skillId)
+        : undefined;
+      if (input.skillId && !selectedSkill) throw new Error("REMOTE_A2A_SKILL_NOT_PUBLISHED");
+      const delegatedText = input.skillId
+        ? `Requested published skill: ${selectedSkill!.name} (id: ${selectedSkill!.id})\\n\\n${input.task}`
+        : input.task;
       const message: SendMessageRequest = {
         tenant: "",
         metadata: {},
@@ -148,7 +157,7 @@ export class RemoteA2AService {
           messageId: randomUUID(),
           role: Role.ROLE_USER,
           parts: [{
-            content: { $case: "text", value: input.task },
+            content: { $case: "text", value: delegatedText },
             metadata: undefined,
             filename: "",
             mediaType: "text/plain"
