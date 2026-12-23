@@ -8,6 +8,7 @@ This package is the first executable backend foundation for the TOMAN Agent Plat
 - Provider adapter for an OpenAI-compatible chat-completions API with explicit tool calling and bounded request timeouts.
 - Central tool allowlist and specialist selection for legal research, contract drafting, tax/accounting preparation, commerce/logistics, dispute preparation and administrative workflows. Selected specialists run as separate parallel model calls with isolated no-tool prompts; their reports are handed to the coordinator as untrusted analytical context and surfaced in the response/UI.
 - Draft-only contract and general-document generation (letters, memos, reports, checklists, commercial offers, invoice drafts and meeting minutes). Generated Markdown artifacts are private per-user records encrypted in PostgreSQL at rest and retrievable through a scoped API. Approval-request creation records a human decision only; it does not execute a carrier booking, bank transfer, government filing, escrow release or blockchain transaction.
+- Private conversation attachments: PDF text extraction and UTF-8 TXT/Markdown/CSV/JSON extraction, file SHA-256, 8 MiB per file, five files per chat request and 100,000 extracted characters total. Original bytes and extracted text are stored inside the encrypted record payload. Scanned PDFs return `no_text` and require OCR/manual review; DOCX, image uploads and OCR are not supported in this initial version.
 - Tenant-owned conversation and private approval records.
 - PostgreSQL record storage with AES-256-GCM encrypted payloads, plus a non-persistent in-memory adapter for local development.
 - Tenant legal-source registry with publication/effective dates, document status, issuing authority, HTTPS source reference and SHA-256 content digest. Only sources explicitly marked active by a principal with `legal:sources:verify` are returned in legal search.
@@ -22,7 +23,7 @@ This package is the first executable backend foundation for the TOMAN Agent Plat
 - Outbound MCP client and A2A delegation client foundations are implemented for administrator-registered integrations. MCP execution is read-only-only; A2A task submission requires explicit per-request data-sharing consent. No external partner is preconfigured or connected.
 - A2A inbound task records use the tenant/user-scoped AgentStore adapter; they persist in PostgreSQL mode and use the development memory adapter locally.
 - No real government, tax, bank, carrier, inspector or arbitration-provider integration is connected.
-- The Agent UI is a separate Vite client with a ChatGPT-style conversational workspace and downloadable private Markdown artifacts. File attachments, token streaming, a full rich artifact editor/version compare and production SSO host integration are still pending.
+- The Agent UI is a separate Vite client with a ChatGPT-style conversational workspace, supported document attachments and downloadable private Markdown artifacts. Token streaming, a full rich artifact editor/version compare and production SSO host integration are still pending.
 - No legal advice, legal opinion, binding signature, official filing or binding arbitral decision is produced by the model.
 
 ## Environment configuration
@@ -130,12 +131,21 @@ Default development listener: `http://127.0.0.1:8790`.
 - `GET /v1/agents` — `agent:read`
 - `POST /v1/agent/chat` — `agent:chat`
 - `GET /v1/conversations/:id` — `agent:read`
-- `GET /v1/artifacts/:id` — `artifacts:read`, private to the authenticated tenant/user\n- `GET /v1/approvals` — `approval:read`
+- `GET /v1/artifacts/:id` — `artifacts:read`, private to the authenticated tenant/user
+- `POST /v1/conversations/:id/attachments?fileName=...` — `attachments:write`, raw `application/octet-stream` body and `x-file-mime` header
+- `GET /v1/conversations/:id/attachments` — `attachments:read`
+- `GET /v1/approvals` — `approval:read`
 - `POST /v1/approvals/:id/approve` and `/reject` — `approval:decide`
 - `GET /v1/legal/sources/search?q=...` — `legal:read`
 - `POST /v1/legal/sources` — `legal:sources:write`; marking a source active additionally requires `legal:sources:verify`
 
 Every route requires a bearer token. Legal source search only queries this tenant's curated registry. A missing result means the current tenant corpus does not contain a matching approved record; it does not mean no law exists.
+
+## Document attachments
+
+The UI uploads supported files as raw `application/octet-stream` bytes to the conversation-specific endpoint. The server validates the extension/MIME combination, size and PDF signature, extracts text, computes SHA-256 and stores the original bytes plus extracted text in the tenant/user-scoped attachment record. In PostgreSQL mode the entire record is encrypted with AES-256-GCM. Chat requests may reference up to five IDs, and the server verifies that every attachment belongs to the authenticated tenant/user and same conversation before adding its bounded extracted text to model context. Document contents are explicitly treated as untrusted data.
+
+Supported initial formats: PDF (selectable text only), TXT, Markdown, CSV and JSON. Limits: 8 MiB per file, 40 PDF pages, 80,000 extracted characters per file and 100,000 total characters per chat request. A scanned PDF with no selectable text is retained but marked `no_text`; no OCR is run. DOCX, spreadsheets, image files, malware scanning and automatic document classification are not implemented. Before production uploads, add antivirus/quarantine scanning, object-storage lifecycle policies, malware sandboxing, retention/deletion controls, quota/rate limits and a reviewed PDF parser isolation strategy.
 
 ## Specialist orchestration
 
