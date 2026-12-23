@@ -272,7 +272,7 @@ export async function createAgentPlatform(env: NodeJS.ProcessEnv = process.env):
   }));
 
   const publicBaseUrl = env.AGENT_PUBLIC_BASE_URL ?? "";
-  if (publicBaseUrl) mountA2A(app, orchestrator, authenticator, publicBaseUrl.replace(/\/$/, ""));
+  if (publicBaseUrl) mountA2A(app, orchestrator, authenticator, publicBaseUrl.replace(/\/$/, ""), store);
   if (env.AGENT_MCP_RESOURCE_URL && env.AGENT_OAUTH_METADATA_JSON) {
     mountMcp(app, authenticator, legal, tools, {
       resourceUrl: env.AGENT_MCP_RESOURCE_URL,
