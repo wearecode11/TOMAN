@@ -128,7 +128,7 @@ export class OracleGateway {
         const code = error instanceof GatewayError ? error.code : "UPSTREAM_FAILURE";
         await this.deps.audit.append({ ...auditBase, event: "attestation.rejected", outcome: "rejected", reasonCode: code });
         if (error instanceof GatewayError) throw error;
-        throw new GatewayError("UPSTREAM_FAILURE", error instanceof Error ? error.message : "Oracle request could not be completed");
+        throw new GatewayError("UPSTREAM_FAILURE", "Oracle request could not be completed");
       }
     });
   }
