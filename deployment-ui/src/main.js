@@ -194,7 +194,7 @@ async function preflight() {
 
 async function waitTx(tx, label, onConfirmed) {
   log(label + " — submitted: " + tx.hash);
-  const receipt = await tx.wait(1);
+  const receipt = await tx.wait(2);
   if (!receipt || receipt.status !== 1) throw new Error(label + " failed or was reverted. Tx: " + tx.hash);
   state.transactions = state.transactions || [];
   state.transactions.push({
