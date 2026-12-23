@@ -29,4 +29,4 @@ npm run dev
 
 Provide the runtime config script through the local development host or a proxy. The page remains in a disconnected state and disables sending until the host injects an API URL and token provider.
 
-The UI currently supports text conversation, retrieved-source citations, specialist labels and the approval-request display. File upload, streaming tokens, full artifact editor and external actions are subsequent work items; they are not simulated by this build.
+The UI currently supports text conversation, retrieved-source citations, specialist labels, approval-request display and download of private Markdown draft artifacts produced by the contract/document tools. File upload, streaming tokens, a full artifact editor/version history and external action execution are subsequent work items; they are not simulated by this build.
