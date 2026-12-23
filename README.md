@@ -9,7 +9,7 @@ A Foundry/Solidity codebase for a proposed reserve-backed TOMAN token on an EVM-
 ### Reserve-backed token core
 
 - **TomanToken** — ERC-20 named `Iranian Toman`, symbol `TOMAN`, 18 decimals, Permit, Votes checkpoints, holder burn, and emergency pause. Pausing and unpausing are separate roles. The mint controller is configured exactly once.
-- **ReserveRegistry (legacy single-value model)** — records unique off-chain report references and one aggregate backing number denominated in TOMAN base units. It does not yet maintain separate IRR/USDT/DAI/DOTO balances, oracle valuations, haircuts, or concentration caps; it is not the final multi-asset reserve implementation.
+- **ReserveRegistry (multi-asset ledger)** — records separate IRR/USDT/DAI/DOTO quantities, values priced assets through the source-aware oracle, applies haircuts, per-asset quantity/value caps, concentration limits and a global reserve cap, then exposes unused backing in TOMAN base units. Quantities remain off-chain custody attestations, not on-chain proof of bank or custodian balances. Legacy redemption backing consumption is fail-closed until Stage 4 identifies the exact payout asset and quantity.
 - **IssuanceController** — only authorized issuers can mint, and each issuance is capped by `verifiedBacking - totalSupply`. Each issuance ID is single-use.
 - **RedemptionController (current limited flow)** — escrows holder tokens; the requester may cancel, an operator may reject and return them, or a single operator may complete using a non-zero payout-reference hash. The hash is not proof of payment and this flow is not production-ready.
 
@@ -76,7 +76,7 @@ The local app never handles private keys. It stores public deployment addresses,
 - A formal emergency council, selective freezing, appeals/dispute handling, and narrowly scoped emergency powers.
 - Cross-chain burn/mint bridge and replay-protected messaging. No bridge or destination-chain minting is enabled.
 - DotOne Swap V3 pool/LP-position integration and governed liquidity-NFT custody.
-- Per-asset IRR/USDT/DAI/DOTO reserve accounting, live custody integrations, bank APIs, price-oracle feed submission, valuation/haircut enforcement, and production threshold-based redemption settlement.
+- Live reserve custody integrations, bank APIs, production price-oracle polling/signing/submission, and production threshold-based asset-specific redemption settlement.
 - Management dashboard and public holder/governance UI.
 - Legal assessment, independent audits, and testnet/mainnet launch procedures.
 
@@ -86,7 +86,7 @@ Cross-chain support must not be enabled until the canonical supply model and bri
 
 - `TomanUnits` defines the canonical 1 TOMAN = 10 IRR denomination and exact fixed-point conversion.
 - `TomanPricing` provides indicative TOMAN/USDT conversion and conservative per-asset reserve valuation arithmetic with configurable haircut input.
-- These libraries are calculation primitives only. They are not yet wired into `ReserveRegistry` or `IssuanceController`; no live oracle price, custody proof, or multi-asset reserve ledger is implemented by them.
+- `TomanPricing` is used by `ReserveRegistry` to value each configured reserve asset in IRR WAD with full-precision base-unit normalization and conservative round-down. It does not provide a live price or custody proof.
 - Foundry tests are included in `test/TomanUnits.t.sol` and `test/TomanPricing.t.sol`.
 
 ## Phase 2 price-oracle core
@@ -97,6 +97,15 @@ Cross-chain support must not be enabled until the canonical supply model and bri
 - The Nobitex and Wallex adapters can be configured as two separate source IDs with a pair quorum of two. DotOne's returned pool and wrapped-DOTO addresses still require independent on-chain verification. These adapters are not yet connected to a live polling/signer/submission service.
 - Bit3's official machine-readable market-data API remains unverified; no undocumented endpoint or scraping is used.
 - Details and operating boundaries: [docs/PRICE_ORACLE.md](docs/PRICE_ORACLE.md).
+
+## Phase 3 multi-asset reserve ledger
+
+- `ReserveRegistry` maintains independent asset balances and evidence reports for IRR, USDT, DAI and DOTO.
+- IRR is valued at 1 IRR per IRR. USDT and DAI use their own IRR price pairs. DOTO is valued by composing USDT per DOTO with IRR per USDT.
+- Each asset has a configurable haircut, maximum quantity, maximum eligible IRR value, maximum portfolio concentration, price-age limit and explicit asset identity. A global aggregate IRR cap bounds the amount counted for issuance.
+- `IssuanceController` consumes `availableBacking()` from the new multi-asset calculation. A stale/missing required price or breached concentration limit fails closed.
+- Asset reports remain authorized-attestor statements with evidence hashes; on-chain code does not independently prove a bank balance or custodian control. No actual custody provider or live price feed is connected.
+- The old redemption callback without an asset identifier now reverts. Stage 4 must bind redemption to a selected payout asset and exact reserve quantity before a redemption can complete.
 
 ## Unit conventions
 
