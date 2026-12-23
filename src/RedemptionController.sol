@@ -43,7 +43,7 @@ contract RedemptionController is AccessControl, EIP712, ReentrancyGuard {
         "ProcessingApproval(uint256 requestId,uint256 tomanAmount,bytes32 assetId,uint256 payoutAmount,uint256 quotePriceWad,uint64 quoteObservedAt,bytes32 beneficiaryCommitment,uint64 nonce,uint64 validUntil)"
     );
     bytes32 public constant PAYOUT_ATTESTATION_TYPEHASH = keccak256(
-        "PayoutAttestation(uint256 requestId,uint256 tomanAmount,bytes32 assetId,uint256 payoutAmount,uint256 quotePriceWad,uint64 quoteObservedAt,bytes32 beneficiaryCommitment,bytes32 payoutReferenceHash,uint64 nonce,uint64 validUntil)"
+        "PayoutAttestation(uint256 requestId,uint256 tomanAmount,bytes32 assetId,uint256 payoutAmount,uint256 quotePriceWad,uint64 quoteObservedAt,bytes32 beneficiaryCommitment,bytes32 payoutReferenceHash,uint64 payoutCompletedAt,uint64 nonce,uint64 validUntil)"
     );
     bytes32 public constant REJECTION_ATTESTATION_TYPEHASH = keccak256(
         "RejectionAttestation(uint256 requestId,uint256 tomanAmount,bytes32 assetId,uint256 payoutAmount,uint256 quotePriceWad,uint64 quoteObservedAt,bytes32 beneficiaryCommitment,bytes32 reasonHash,uint64 nonce,uint64 validUntil)"
@@ -102,6 +102,8 @@ contract RedemptionController is AccessControl, EIP712, ReentrancyGuard {
     error ProcessingRequiresThresholdResolution(uint256 requestId);
     error AttestationExpired(uint64 validUntil);
     error AttestationOutlivesRequest(uint64 validUntil, uint64 requestExpiry);
+    error AttestationValidityTooLong(uint64 validUntil, uint64 maximum);
+    error InvalidPayoutTimestamp(uint64 payoutCompletedAt);
     error InvalidAttestationNonce(uint64 supplied, uint64 expected);
     error InvalidPayoutReference();
     error DuplicatePayoutReference(bytes32 payoutReferenceHash);
@@ -305,6 +307,7 @@ contract RedemptionController is AccessControl, EIP712, ReentrancyGuard {
     function completeRedemption(
         uint256 requestId,
         bytes32 payoutReferenceHash,
+        uint64 payoutCompletedAt,
         uint64 validUntil,
         uint64 nonce,
         bytes[] calldata signatures
@@ -317,10 +320,16 @@ contract RedemptionController is AccessControl, EIP712, ReentrancyGuard {
         if (usedPayoutReferenceHashes[payoutReferenceHash]) {
             revert DuplicatePayoutReference(payoutReferenceHash);
         }
-        _checkAttestationWindow(requestId, request, validUntil);
+        _checkPayoutAttestationWindow(request, payoutCompletedAt, validUntil);
         _checkNonce(requestId, nonce);
 
-        bytes32 digest = payoutAttestationDigest(requestId, payoutReferenceHash, validUntil, nonce);
+        bytes32 digest = payoutAttestationDigest(
+            requestId,
+            payoutReferenceHash,
+            payoutCompletedAt,
+            validUntil,
+            nonce
+        );
         _verifyThreshold(digest, signatures);
 
         request.status = Status.Completed;
@@ -444,6 +453,7 @@ contract RedemptionController is AccessControl, EIP712, ReentrancyGuard {
     function payoutAttestationDigest(
         uint256 requestId,
         bytes32 payoutReferenceHash,
+        uint64 payoutCompletedAt,
         uint64 validUntil,
         uint64 nonce
     ) public view returns (bytes32) {
@@ -458,6 +468,7 @@ contract RedemptionController is AccessControl, EIP712, ReentrancyGuard {
             request.quoteObservedAt,
             request.beneficiaryCommitment,
             payoutReferenceHash,
+            payoutCompletedAt,
             nonce,
             validUntil
         )));
@@ -510,9 +521,24 @@ contract RedemptionController is AccessControl, EIP712, ReentrancyGuard {
 
     function _checkRejectionAttestationWindow(uint64 validUntil) internal view {
         if (validUntil < block.timestamp) revert AttestationExpired(validUntil);
-        if (validUntil > block.timestamp + MAX_REJECTION_ATTESTATION_LIFETIME) {
-            revert AttestationOutlivesRequest(validUntil, uint64(block.timestamp + MAX_REJECTION_ATTESTATION_LIFETIME));
-        }
+        uint64 maximum = uint64(block.timestamp + MAX_REJECTION_ATTESTATION_LIFETIME);
+        if (validUntil > maximum) revert AttestationValidityTooLong(validUntil, maximum);
+    }
+
+    function _checkPayoutAttestationWindow(
+        RedemptionRequest storage request,
+        uint64 payoutCompletedAt,
+        uint64 validUntil
+    ) internal view {
+        if (
+            payoutCompletedAt < request.createdAt ||
+            payoutCompletedAt > request.expiresAt ||
+            payoutCompletedAt > block.timestamp
+        ) revert InvalidPayoutTimestamp(payoutCompletedAt);
+
+        if (validUntil < block.timestamp) revert AttestationExpired(validUntil);
+        uint64 maximum = uint64(block.timestamp + MAX_REJECTION_ATTESTATION_LIFETIME);
+        if (validUntil > maximum) revert AttestationValidityTooLong(validUntil, maximum);
     }
 
     function _checkNonce(uint256 requestId, uint64 supplied) internal view {
