@@ -106,6 +106,12 @@
     </div>
     <div class="row"><button id="raiseDispute" class="secondary">Buyer or seller: open dispute</button><button id="resolveDispute">Arbitrator: submit split</button><button id="finalizeDispute">Execute after 24-hour delay</button></div>
     <div class="row"><button id="requestRefund" class="secondary">Buyer: request refund when eligible</button><button id="finalizeRefund">Finalize refund after seller challenge</button><button id="claim">Claim my available TOMAN</button></div>
+    <div class="grid">
+      <div class="wide"><label>Evidence IDs to include in arbitration docket (comma-separated)</label><input id="caseEvidenceIds" placeholder="Evidence IDs issued by the encrypted evidence API"></div>
+      <div><label>Arbitration case ID</label><input id="caseId" placeholder="Generated after case registration"></div>
+      <div><label>Decision signing nonce</label><input id="caseNonce" value="1"></div>
+    </div>
+    <div class="row"><button id="registerCase" class="secondary">Register signed arbitration docket</button><button id="resolveDispute">Arbitrator: sign, register and submit split</button></div>
     <p class="small">This page supports the named arbitrator's on-chain action; it is not itself an independent arbitration institution. The contract still requires the arbitrator wallet to submit the decision transaction.</p>
   </section>
   <section class="card"><h2>Activity</h2><pre id="log">Ready. Connect MetaMask and load a deployed Factory address.</pre></section>
