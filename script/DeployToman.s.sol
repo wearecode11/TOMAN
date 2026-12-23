@@ -84,6 +84,21 @@ contract DeployToman is Script {
             }
         }
 
+        address[3] memory v3Contracts = [
+            dotOneV3Factory,
+            dotOneV3PositionManager,
+            dotOneV3SwapRouter
+        ];
+        for (uint256 i; i < v3Contracts.length; ++i) {
+            require(v3Contracts[i] != deployer, "V3_CONTRACT_MUST_DIFFER_FROM_DEPLOYER");
+            for (uint256 j; j < controlledAddresses.length; ++j) {
+                require(v3Contracts[i] != controlledAddresses[j], "V3_CONTRACT_MUST_DIFFER_FROM_ROLE");
+            }
+            for (uint256 j = i + 1; j < v3Contracts.length; ++j) {
+                require(v3Contracts[i] != v3Contracts[j], "V3_CONTRACT_ADDRESSES_MUST_BE_UNIQUE");
+            }
+        }
+
         address[] memory settlementSigners = new address[](5);
         settlementSigners[0] = redemptionSigner1;
         settlementSigners[1] = redemptionSigner2;
