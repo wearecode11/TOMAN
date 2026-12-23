@@ -172,6 +172,10 @@ No real shipment or escrow should depend on this architecture until the relevant
 - human arbitration panel credential verification, explicit agreement clause, appointment/recusal/replacement rules, fees, jurisdiction and enforceability opinion;
 - independent audit of new Factory/Escrow/attestor and API changes, with remediation verification.
 
+## 12. Agent-led experience and interoperability
+
+The driver, transport, commerce and arbitration services described here are intended to be operable both through conventional TOMAN screens and through the independent TOMAN Agent workspace. The Agent is an orchestration layer over the same APIs and permission policies; it is not allowed to bypass provider authorization or escrow rules. See [TOMAN_AGENT_PLATFORM_ARCHITECTURE.md](TOMAN_AGENT_PLATFORM_ARCHITECTURE.md) for specialist agents, user approvals, pluggable model providers, MCP, A2A and agent-to-agent contract workflows.
+
 ## 12. Public reference pages reviewed
 
 - [DotOne Logistics](https://logistics.dotone.ir/) — service and transport-request overview.
