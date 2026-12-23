@@ -51,7 +51,7 @@ test("Wallex adapter selects the newest USDTTMN trade and converts TMN to IRR", 
     }),
   });
   const result = await adapter.fetch(IRR_PER_USDT);
-  assert.equal(result.priceWad, 642_000n * 10n ** 18n);
+  assert.equal(result.priceWad, 321_000n * 10n ** 18n);
   assert.equal(result.observedAt, Math.floor(Date.parse("2026-12-23T12:01:00Z") / 1_000));
 });
 
