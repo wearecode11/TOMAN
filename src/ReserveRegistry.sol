@@ -400,9 +400,10 @@ contract ReserveRegistry is AccessControl {
     }
 
     function _assertSolvent() internal view {
-        uint256 supply = token.totalSupply();
-        if (supply == 0) return;
+        // Always evaluate configured reserves, even before the first mint. This enforces
+        // oracle freshness, concentration and caps when quantities are recorded or policies change.
         uint256 backing = verifiedBacking();
+        uint256 supply = token.totalSupply();
         if (backing < supply) revert InsufficientBackingAfterReduction(backing, supply);
     }
 }
