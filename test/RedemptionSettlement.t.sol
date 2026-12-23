@@ -116,14 +116,23 @@ contract RedemptionSettlementTest is Test {
     ) internal {
         uint64 nonce = redemption.nextAttestationNonce(requestId);
         uint64 validUntil = uint64(block.timestamp + 1 hours);
+        uint64 payoutCompletedAt = uint64(block.timestamp);
         bytes32 digest = redemption.payoutAttestationDigest(
             requestId,
             payoutReferenceHash,
+            payoutCompletedAt,
             validUntil,
             nonce
         );
         bytes[] memory signatures = _signatures(digest, signerKeys[0], signerKeys[1]);
-        redemption.completeRedemption(requestId, payoutReferenceHash, validUntil, nonce, signatures);
+        redemption.completeRedemption(
+            requestId,
+            payoutReferenceHash,
+            payoutCompletedAt,
+            validUntil,
+            nonce,
+            signatures
+        );
     }
 
     function testRequestLocksExactIRRPayoutAndPreventsOverbooking() public {
@@ -206,13 +215,27 @@ contract RedemptionSettlementTest is Test {
         bytes32 payoutHash = keccak256("payout-before-processing");
         uint64 validUntil = uint64(block.timestamp + 1 hours);
         uint64 nonce = redemption.nextAttestationNonce(requestId);
-        bytes32 digest = redemption.payoutAttestationDigest(requestId, payoutHash, validUntil, nonce);
+        uint64 payoutCompletedAt = uint64(block.timestamp);
+        bytes32 digest = redemption.payoutAttestationDigest(
+            requestId,
+            payoutHash,
+            payoutCompletedAt,
+            validUntil,
+            nonce
+        );
         bytes[] memory signatures = _signatures(digest, signerKeys[0], signerKeys[1]);
 
         vm.expectRevert(
             abi.encodeWithSelector(RedemptionController.RequestNotProcessing.selector, requestId)
         );
-        redemption.completeRedemption(requestId, payoutHash, validUntil, nonce, signatures);
+        redemption.completeRedemption(
+            requestId,
+            payoutHash,
+            payoutCompletedAt,
+            validUntil,
+            nonce,
+            signatures
+        );
     }
 
     function testPayoutReferenceCannotBeReusedAcrossRequests() public {
@@ -235,7 +258,14 @@ contract RedemptionSettlementTest is Test {
         _startProcessing(second);
         uint64 nonce = redemption.nextAttestationNonce(second);
         uint64 validUntil = uint64(block.timestamp + 1 hours);
-        bytes32 digest = redemption.payoutAttestationDigest(second, payoutHash, validUntil, nonce);
+        uint64 payoutCompletedAt = uint64(block.timestamp);
+        bytes32 digest = redemption.payoutAttestationDigest(
+            second,
+            payoutHash,
+            payoutCompletedAt,
+            validUntil,
+            nonce
+        );
         bytes[] memory signatures = _signatures(digest, signerKeys[0], signerKeys[1]);
 
         vm.expectRevert(
@@ -244,7 +274,14 @@ contract RedemptionSettlementTest is Test {
                 payoutHash
             )
         );
-        redemption.completeRedemption(second, payoutHash, validUntil, nonce, signatures);
+        redemption.completeRedemption(
+            second,
+            payoutHash,
+            payoutCompletedAt,
+            validUntil,
+            nonce,
+            signatures
+        );
     }
 
     function testRejectionRequiresThresholdAndReturnsEscrowAndReserveLock() public {
