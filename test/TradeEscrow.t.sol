@@ -329,7 +329,8 @@ contract TradeEscrowTest is Test {
 
         vm.prank(arbitrator);
         escrow.resolveDispute(50 ether, 50 ether, keccak256("split-award"));
-        vm.warp(block.timestamp + 24 hours);
+        uint64 resolutionAt = escrow.resolutionExecuteAt();
+        vm.warp(resolutionAt);
         escrow.finalizeDisputeResolution();
         assertEq(escrow.claimable(seller), 50 ether);
         assertEq(escrow.claimable(buyer), 50 ether);
