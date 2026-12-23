@@ -173,7 +173,7 @@ export class TomanAgentClient {
     return this.request("/v1/agents");
   }
 
-  async chat(input: { message: string; conversationId?: string }): Promise<AgentChatResponse> {
+  async chat(input: { message: string; conversationId?: string; attachmentIds?: string[] }): Promise<AgentChatResponse> {
     return this.request("/v1/agent/chat", { method: "POST", body: JSON.stringify(input) });
   }
 
