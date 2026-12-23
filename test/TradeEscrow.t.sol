@@ -44,6 +44,7 @@ contract TradeEscrowTest is Test {
             seller: seller,
             arbitrator: arbitrator,
             totalAmount: 100 ether,
+            fundingDeadline: uint64(block.timestamp + 2 days),
             refundAfter: uint64(block.timestamp + 3 days),
             agreementHash: keccak256("offchain-agreement-v1"),
             milestoneAmounts: amounts,
@@ -90,6 +91,7 @@ contract TradeEscrowTest is Test {
         assertEq(first.seller(), seller);
         assertEq(first.arbitrator(), arbitrator);
         assertEq(first.totalAmount(), 100 ether);
+        assertEq(first.fundingDeadline(), uint64(block.timestamp + 2 days));
         assertEq(first.milestoneCount(), 2);
         assertEq(factory.tradeEscrow(1), address(first));
         assertEq(factory.tradeEscrow(2), address(second));
@@ -120,6 +122,35 @@ contract TradeEscrowTest is Test {
         vm.expectRevert(TradeFactory.InvalidMilestoneAmounts.selector);
         vm.prank(buyer);
         factory.createTrade(terms, bytes(""));
+    }
+
+    function testFactoryRejectsRefundBeforeFundingWindowAndChallengeBuffer() public {
+        TradeFactory.TradeTerms memory terms = _terms();
+        terms.refundAfter = terms.fundingDeadline + 12 hours;
+
+        vm.expectRevert(TradeFactory.InvalidTradeTerms.selector);
+        vm.prank(buyer);
+        factory.createTrade(terms, bytes(""));
+    }
+
+    function testFundingMustOccurBeforeTheSellerSignedFundingDeadline() public {
+        TradeEscrow escrow = _createTrade();
+        token.mint(buyer, 100 ether);
+        vm.prank(buyer);
+        token.approve(address(escrow), 100 ether);
+
+        uint64 fundingDeadline = escrow.fundingDeadline();
+        vm.warp(uint256(fundingDeadline) + 1);
+        vm.expectRevert(
+            abi.encodeWithSelector(TradeEscrow.FundingDeadlinePassed.selector, fundingDeadline)
+        );
+        vm.prank(buyer);
+        escrow.fund();
+
+        assertEq(uint256(escrow.state()), uint256(TradeEscrow.State.Created));
+        vm.prank(seller);
+        escrow.cancelUnfunded();
+        assertEq(uint256(escrow.state()), uint256(TradeEscrow.State.Cancelled));
     }
 
     function testFundingIsBuyerOnlyAndExactAmount() public {
