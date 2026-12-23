@@ -592,6 +592,8 @@ async function configureSystem() {
   await ensureRole(oracleRegistry, await oracleRegistry.ORACLE_ADMIN_ROLE(), a.TomanTimelock, "OracleRegistry oracle admin to Timelock");
   await ensureRole(priceOracle, defaultAdmin, a.TomanTimelock, "TomanPriceOracle admin to Timelock");
   await ensureRole(priceOracle, await priceOracle.PRICE_ADMIN_ROLE(), a.TomanTimelock, "TomanPriceOracle price admin to Timelock");
+  await renounceIfHeld(oracleRegistry, await oracleRegistry.ORACLE_ADMIN_ROLE(), deployer, "temporary ORACLE_ADMIN_ROLE");
+  await renounceIfHeld(priceOracle, await priceOracle.PRICE_ADMIN_ROLE(), deployer, "temporary PRICE_ADMIN_ROLE");
   await ensureRole(timelock, await timelock.PROPOSER_ROLE(), a.DualChamberGovernor, "Governor proposer");
   await ensureRole(timelock, await timelock.CANCELLER_ROLE(), a.DualChamberGovernor, "Governor canceller");
 
