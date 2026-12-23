@@ -19,7 +19,7 @@ This package is the first executable backend foundation for the TOMAN Agent Plat
 - No legal texts are automatically fetched from official sites; the corpus is empty until a qualified curator ingests and verifies sources. The registry does not currently crawl, parse, consolidate or monitor amendments automatically.
 - No law library can truthfully be described as exhaustive or fully current yet.
 - No external LLM provider is configured by default. Configure a verified OpenAI-compatible endpoint to enable chat.
-- No outbound MCP client/discovery flow or A2A client/remote-agent delegation workflow is implemented in this initial service.
+- Outbound MCP client and A2A delegation client foundations are implemented for administrator-registered integrations. MCP execution is read-only-only; A2A task submission requires explicit per-request data-sharing consent. No external partner is preconfigured or connected.
 - A2A task storage currently uses the SDK's in-memory task store and is not durable across service restarts.
 - No real government, tax, bank, carrier, inspector or arbitration-provider integration is connected.
 - The Agent UI is a separate Vite client; file attachments, token streaming, rich artifact editor and production SSO host integration are still pending.
@@ -72,6 +72,41 @@ MCP is mounted only when both values are configured:
 - `AGENT_OAUTH_METADATA_JSON`: JSON Authorization Server metadata for the identity provider used to issue audience-bound, expiring MCP access tokens.
 
 The MCP JWT audience must match the configured resource URL. The MCP bearer verifier validates signature, issuer, audience and expiry via the same JWKS authenticator. The configured OAuth metadata describes the existing authorization server; this package does not implement a new OAuth authorization server.
+
+### Outbound MCP connections
+
+External MCP servers are registered by the tenant/platform administrator through `AGENT_REMOTE_MCP_REGISTRY_JSON`. Each entry includes an ID, tenant ID, HTTPS endpoint, token environment-variable reference, allowlisted tool names and enabled state. The bearer token is stored under the referenced secret variable (for example `AGENT_REMOTE_MCP_TOKEN_COMPANY_KNOWLEDGE`) or injected from a secret manager; it is never stored in the JSON registry or returned by the API.
+
+Routes:
+- `GET /v1/integrations/mcp` — `mcp:read`
+- `GET /v1/integrations/mcp/:id/tools` — `mcp:read`
+- `POST /v1/integrations/mcp/:id/tools/:toolName/call` — `mcp:call`
+
+Only tools present in the integration allowlist and explicitly annotated by the live MCP server with `readOnlyHint=true` and without `destructiveHint=true` can run in this first release. Write/destructive MCP calls are rejected until a transaction-specific approval and authorized-executor path exists. Remote descriptions and results are untrusted data. The server enforces tenant scoping, HTTPS (except localhost development), same-origin redirect policy and audit logging.
+
+Example (development only):
+```dotenv
+AGENT_REMOTE_MCP_REGISTRY_JSON=[{"id":"company-knowledge","tenantId":"local-development","name":"Company Knowledge","url":"https://mcp.example.com/mcp","tokenEnv":"AGENT_REMOTE_MCP_TOKEN_COMPANY_KNOWLEDGE","allowedTools":["search_policies","lookup_vendor"],"enabled":true}]
+AGENT_REMOTE_MCP_TOKEN_COMPANY_KNOWLEDGE=inject-from-secret-manager
+```
+
+### Outbound A2A agent delegation
+
+External A2A agents are registered in `AGENT_REMOTE_A2A_REGISTRY_JSON`. Each entry includes an ID, tenant, agent base URL, a token environment-variable reference, enabled state and allowed skill IDs. The A2A Agent Card is retrieved from the configured endpoint; an explicitly requested skill must also exist in the remote card.
+
+Routes:
+- `GET /v1/integrations/a2a` — `a2a:read`
+- `POST /v1/integrations/a2a/:id/tasks` — `a2a:delegate`
+
+Every delegation must include `confirmExternalDataSharing: true`; this confirms that the current task text is being sent to the named external agent. Do not send private counterparty strategy, personal data or legal evidence unless the user has authority and has explicitly approved that exact disclosure. The remote agent's result is marked as untrusted. A2A task submission does not grant the remote agent access to TOMAN APIs, conversations or files. The server uses an origin-bound authenticated fetch, blocks cross-origin requests/redirects and records an audit digest.
+
+Example (development only):
+```dotenv
+AGENT_REMOTE_A2A_REGISTRY_JSON=[{"id":"contract-reviewer","tenantId":"local-development","name":"External Contract Reviewer","baseUrl":"https://agent.example.com","tokenEnv":"AGENT_REMOTE_A2A_TOKEN_REVIEWER","enabled":true,"allowedSkills":["contract-review"]}]
+AGENT_REMOTE_A2A_TOKEN_REVIEWER=inject-from-secret-manager
+```
+
+These integrations are disabled unless explicitly registered and the relevant token is configured. No external MCP or A2A partner is preconfigured or connected in the repository.
 
 ## Database migration
 
