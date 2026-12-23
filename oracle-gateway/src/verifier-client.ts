@@ -65,11 +65,15 @@ const toSolidityAttestation = (payload: SignedAttestation["payload"]): SolidityA
 });
 
 export class AttestationVerifierClient {
-  constructor(
-    private readonly publicClient: PublicClient,
-    private readonly walletClient: WalletClient,
-    private readonly verifierAddress: Address,
-  ) {}
+  private readonly publicClient: PublicClient;
+  private readonly walletClient: WalletClient;
+  private readonly verifierAddress: Address;
+
+  constructor(publicClient: PublicClient, walletClient: WalletClient, verifierAddress: Address) {
+    this.publicClient = publicClient;
+    this.walletClient = walletClient;
+    this.verifierAddress = verifierAddress;
+  }
 
   /** Submit only if the deployed verifier independently computes the exact signed digest. */
   async submit(signed: SignedAttestation, requester: Address, quorum: number): Promise<Hex> {
