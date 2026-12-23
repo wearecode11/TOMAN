@@ -125,11 +125,12 @@ contract TomanEmergencyCouncilTest is Test {
     function testGlobalPauseCanBeRenewedOnlyWithFreshThresholdSignatures() public {
         _pause();
         vm.warp(block.timestamp + 72 hours + 1);
+        uint256 expectedExpiry = block.timestamp + 72 hours;
 
         // A fresh action uses the next council nonce and starts a new 72-hour pause window.
         _pause();
         assertTrue(token.isEffectivelyPaused());
-        assertEq(token.globalPauseExpiresAt(), block.timestamp + 72 hours);
+        assertEq(token.globalPauseExpiresAt(), expectedExpiry);
         assertEq(council.nonce(), 2);
     }
 
