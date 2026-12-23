@@ -9,6 +9,7 @@ import { AgentOrchestrator } from "./orchestrator.ts";
 import { specialistAgents } from "./agents.ts";
 import { mountA2A } from "./a2a-server.ts";
 import { mountMcp } from "./mcp-server.ts";
+import { createRemoteMcpService } from "./mcp-client.ts";
 import type { Principal, ConversationRecord, PendingApproval } from "./types.ts";
 
 type AuthenticatedRequest = Request & { principal?: Principal };
@@ -51,7 +52,8 @@ export async function createAgentPlatform(env: NodeJS.ProcessEnv = process.env):
   const authConfig = readAuthConfig(env);
   const authenticator = new TokenAuthenticator(authConfig);
   const legal = new LegalKnowledgeService(store);
-  const tools = new ToolRegistry(store, legal);
+  const remoteMcp = createRemoteMcpService(env, store);
+  const tools = new ToolRegistry(store, legal, remoteMcp);
   const provider = createModelProvider(env);
   const orchestrator = new AgentOrchestrator(store, provider, tools);
   const app = express();
@@ -101,7 +103,11 @@ export async function createAgentPlatform(env: NodeJS.ProcessEnv = process.env):
       modelProviderConfigured: Boolean(provider),
       storage: env.AGENT_DATABASE_URL ? "postgresql-aes-256-gcm" : "development-memory-only",
       a2aEnabled: Boolean(env.AGENT_PUBLIC_BASE_URL),
-      mcpEnabled: Boolean(env.AGENT_MCP_RESOURCE_URL && env.AGENT_OAUTH_METADATA_JSON)
+      mcpEnabled: Boolean(env.AGENT_MCP_RESOURCE_URL && env.AGENT_OAUTH_METADATA_JSON),
+      outboundMcpIntegrations: remoteMcp.list({
+        subject: "health-probe", tenantId: env.AGENT_HEALTH_TENANT_ID ?? "local-development",
+        scopes: ["mcp:read"], roles: []
+      }).length
     });
   });
 
@@ -218,6 +224,29 @@ export async function createAgentPlatform(env: NodeJS.ProcessEnv = process.env):
     requireScopes(req, ["legal:sources:write"]);
     const source = await legal.ingest(req.principal!, req.body);
     res.status(201).json({ source });
+  }));
+
+  app.get("/v1/integrations/mcp", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["mcp:read"]);
+    res.json({ integrations: remoteMcp.list(req.principal!) });
+  }));
+
+  app.get("/v1/integrations/mcp/:id/tools", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["mcp:read"]);
+    const tools = await remoteMcp.listTools(req.principal!, routeParam(req, "id"));
+    res.json({ tools });
+  }));
+
+  app.post("/v1/integrations/mcp/:id/tools/:toolName/call", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["mcp:call"]);
+    const body = z.object({ arguments: z.record(z.string(), z.unknown()).default({}) }).parse(req.body ?? {});
+    const result = await remoteMcp.callReadOnlyTool(
+      req.principal!,
+      routeParam(req, "id"),
+      routeParam(req, "toolName"),
+      body.arguments
+    );
+    res.json({ result, trust: "untrusted_external_mcp_content" });
   }));
 
   const publicBaseUrl = env.AGENT_PUBLIC_BASE_URL ?? "";
