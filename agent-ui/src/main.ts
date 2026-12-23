@@ -24,10 +24,17 @@ type AgentApproval = {
   status: "pending" | "approved" | "rejected" | "expired";
   expiresAt: string;
 };
+type SpecialistReport = {
+  agentId: string;
+  name: string;
+  summary: string;
+  status: "completed" | "unavailable";
+};
 type AgentChatResponse = {
   conversationId: string;
   message: string;
   specialistAgents: string[];
+  specialistReports: SpecialistReport[];
   toolResults: Array<{ name: string; result: unknown }>;
   pendingApprovals: AgentApproval[];
   requiresHumanReview: boolean;
@@ -193,6 +200,24 @@ function appendMessage(role: "user" | "assistant", message: string, citations: A
   window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
 }
 
+function appendSpecialistReports(reports: SpecialistReport[]): void {
+  if (!reports.length) return;
+  const panel = element("div", "specialist-panel");
+  panel.append(element("strong", "specialist-panel-title", "گزارش ایجنت‌های تخصصی"));
+  reports.forEach((report) => {
+    const item = element("div", "specialist-report");
+    const header = element("div", "specialist-report-header");
+    header.append(
+      element("span", "specialist-report-name", report.name),
+      element("span", report.status === "completed" ? "specialist-report-status" : "specialist-report-status unavailable",
+        report.status === "completed" ? "تکمیل شد" : "در دسترس نبود")
+    );
+    item.append(header, element("p", "specialist-report-summary", report.summary));
+    panel.append(item);
+  });
+  transcript.append(panel);
+}
+
 function appendArtifacts(artifacts: AgentArtifactMetadata[]): void {
   if (!artifacts.length) return;
   artifacts.forEach((artifact) => {
@@ -302,6 +327,7 @@ async function sendMessage(): Promise<void> {
     loading.remove();
     appendMessage("assistant", result.message, result.citations, result.specialistAgents);
     appendApprovals(result.pendingApprovals);
+    appendSpecialistReports(result.specialistReports ?? []);
     appendArtifacts(result.artifacts ?? []);
   } catch (error) {
     loading.remove();
