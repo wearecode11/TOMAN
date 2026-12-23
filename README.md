@@ -50,6 +50,8 @@ forge test -vvv
 
 ## Deployment
 
+Liquidity, fiat reserve, and redemption design: [docs/LIQUIDITY_AND_FIAT_SETTLEMENT.md](docs/LIQUIDITY_AND_FIAT_SETTLEMENT.md).
+
 The preferred path for a MetaMask account is the local browser deployer:
 
 1. Read [MetaMask mainnet deployment instructions](docs/METAMASK_MAINNET_DEPLOYMENT.md).
@@ -71,6 +73,7 @@ The local app never handles private keys. It stores public deployment addresses,
 - A multi-provider or zero-knowledge identity credential system. Current uniqueness depends on trusted attestors.
 - A formal emergency council, selective freezing, appeals/dispute handling, and narrowly scoped emergency powers.
 - Cross-chain burn/mint bridge and replay-protected messaging. No bridge or destination-chain minting is enabled.
+- DotOne Swap V3 pool/LP-position integration and governed liquidity-NFT custody.
 - Fiat custody integrations, bank APIs, reserve attestations with independent external cryptographic proof, and automated redemption settlement.
 - Management dashboard and public holder/governance UI.
 - Legal assessment, independent audits, and testnet/mainnet launch procedures.
