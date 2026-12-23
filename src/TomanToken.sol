@@ -24,8 +24,10 @@ contract TomanToken is
     bytes32 public constant ACCOUNT_FREEZER_ROLE = keccak256("ACCOUNT_FREEZER_ROLE");
 
     uint64 public constant MAX_EMERGENCY_FREEZE_DURATION = 72 hours;
+    uint64 public constant MAX_GLOBAL_PAUSE_DURATION = 72 hours;
 
     address public issuanceController;
+    uint64 public globalPauseExpiresAt;
 
     mapping(address account => uint64 frozenUntil) public emergencyFrozenUntil;
     mapping(address account => bool frozen) public governanceFrozen;
@@ -44,6 +46,7 @@ contract TomanToken is
     error AccountFrozen(address account);
 
     event IssuanceControllerConfigured(address indexed controller);
+    event GlobalPauseExpirySet(uint64 indexed expiresAt);
     event EmergencyAccountFrozen(
         address indexed account,
         bytes32 indexed reasonHash,
@@ -99,12 +102,32 @@ contract TomanToken is
         _mint(to, amount);
     }
 
+    /// @notice Starts a bounded global pause. It expires after 72 hours unless a fresh 3-of-5 council
+    ///         action (or delayed Timelock recovery action) renews it.
     function pause() external onlyRole(PAUSER_ROLE) {
+        _clearExpiredPause();
         _pause();
+        globalPauseExpiresAt = uint64(block.timestamp + MAX_GLOBAL_PAUSE_DURATION);
+        emit GlobalPauseExpirySet(globalPauseExpiresAt);
     }
 
     function unpause() external onlyRole(UNPAUSER_ROLE) {
+        _clearExpiredPause();
+        if (!paused()) return;
+        globalPauseExpiresAt = 0;
         _unpause();
+    }
+
+    /// @notice Effective pause state, including automatic expiry before the next token update.
+    function isEffectivelyPaused() external view returns (bool) {
+        return paused() && block.timestamp < globalPauseExpiresAt;
+    }
+
+    function _clearExpiredPause() internal {
+        if (paused() && globalPauseExpiresAt != 0 && block.timestamp >= globalPauseExpiresAt) {
+            globalPauseExpiresAt = 0;
+            _unpause();
+        }
     }
 
     /// @notice Temporarily freezes an account under the 3-of-5 Emergency Council.
@@ -201,6 +224,7 @@ contract TomanToken is
         internal
         override(ERC20, ERC20Pausable, ERC20Votes)
     {
+        _clearExpiredPause();
         if (from != address(0) && isAccountFrozen(from)) revert AccountFrozen(from);
         if (to != address(0) && isAccountFrozen(to)) revert AccountFrozen(to);
         super._update(from, to, value);
