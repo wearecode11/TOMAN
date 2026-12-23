@@ -149,7 +149,7 @@ contract TradeEscrowTest is Test {
         escrow.cancelUnfunded();
         assertEq(uint256(escrow.state()), uint256(TradeEscrow.State.Cancelled));
 
-        vm.expectRevert(TradeEscrow.InvalidState.selector);
+        vm.expectRevert(abi.encodeWithSelector(TradeEscrow.InvalidState.selector, TradeEscrow.State.Cancelled));
         vm.prank(buyer);
         escrow.fund();
     }
@@ -218,7 +218,7 @@ contract TradeEscrowTest is Test {
         vm.prank(buyer);
         escrow.raiseDispute(keccak256("buyer-dispute-evidence"));
 
-        vm.expectRevert(TradeEscrow.InvalidState.selector);
+        vm.expectRevert(abi.encodeWithSelector(TradeEscrow.InvalidState.selector, TradeEscrow.State.Disputed));
         escrow.finalizeMilestoneRelease(1);
 
         vm.expectRevert(TradeEscrow.UnauthorizedArbitrator.selector);
@@ -324,7 +324,7 @@ contract TradeEscrowTest is Test {
         escrow.raiseDispute(keccak256("seller-dispute-evidence"));
 
         vm.warp(block.timestamp + 24 hours);
-        vm.expectRevert(TradeEscrow.InvalidState.selector);
+        vm.expectRevert(abi.encodeWithSelector(TradeEscrow.InvalidState.selector, TradeEscrow.State.Disputed));
         escrow.finalizeRefund();
 
         vm.prank(arbitrator);
