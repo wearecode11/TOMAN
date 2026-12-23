@@ -4,7 +4,7 @@
 
 This document defines the required implementation and operating model for TOMAN's first market, multi-asset reserve backing, and redemption paths. The canonical denomination and reserve valuation rules are defined in [TOMAN_ECONOMIC_SPEC.md](TOMAN_ECONOMIC_SPEC.md).
 
-**This is an implementation specification, not evidence that a pool, bank account, reserve, payment integration, or redemption service is live.** The current repository contains the TOMAN ERC-20, ReserveRegistry, IssuanceController, and RedemptionController, plus Phase 1 fixed-point denomination and reserve-valuation arithmetic helpers. The helpers are not yet wired into the reserve or issuance contracts. It does not yet contain a DotOne Swap V3 integration, LP-position custody flow, bank integration, or production payout attestation service.
+**This is an implementation specification, not evidence that a pool, bank account, reserve, payment integration, or redemption service is live.** The repository now contains the TOMAN ERC-20, a multi-asset `ReserveRegistry`, `IssuanceController`, source-aware price-oracle contracts, and fixed-point reserve valuation arithmetic. Per-asset quantities and evidence hashes are attested off-chain; custody is not independently proven on-chain. External market adapters are not connected to a live polling/signing/submission service. DotOne Swap V3 pool/LP-position custody, bank integration, and production payout attestation service are not implemented.
 
 ## 1. Market design: TOMAN / USDT first; DAI and W-DOTO later
 
@@ -100,11 +100,11 @@ The required issuance sequence is:
 1. A reserve asset is transferred or otherwise demonstrably held in its approved, segregated custody arrangement.
 2. The custodian/provider record is reconciled for quantity, asset identifier, chain/network, value date, restrictions, and beneficial control. For IRR, this includes the legally designated bank account and actual settlement.
 3. Independent reserve attestations are produced under a documented multi-person policy. The on-chain record stores only a report ID and evidence hash; raw bank data, custody secrets, and personal information remain off-chain and encrypted.
-4. An authorized reserve attestor records the asset-specific quantity, valuation version, haircut, evidence reference, and attestation in the future multi-asset reserve ledger.
-5. An authorized issuer may mint no more than the aggregate unused eligible backing, measured in consistent IRR fixed-point units, using a unique issuance ID. The current single-number ReserveRegistry cannot yet enforce this multi-asset rule.
+4. An authorized reserve attestor records an asset-specific quantity increase/decrease and evidence hash in `ReserveRegistry`. The asset's configured price pair, decimals, haircut, quantity cap, eligible-value cap, concentration limit, price-age limit, and global reserve cap determine the counted value.
+5. An authorized issuer may mint no more than `availableBacking()`: the lesser of the aggregate eligible IRR value and the configured global cap, converted to TOMAN base units by dividing by 10, less outstanding supply. Unique issuance IDs remain mandatory.
 6. Reconciliation, bank statements, attestations, and on-chain report IDs are retained for independent audit.
 
-The existing ReserveRegistry is currently a single-number accounting and audit-reference contract; it does not yet implement per-asset quantities, price conversion, haircuts, or caps. Its report hash does **not** independently prove a bank balance or token custody. Production issuance therefore depends on genuine custody, reconciled source records, independent signers, and an audit trail outside the chain.
+`ReserveRegistry` now implements per-asset quantity accounting, oracle-based price conversion, haircuts, quantity/value/concentration caps, freshness checks, and aggregate issuance limits. Its report hash still does **not** independently prove a bank balance or token custody. Production issuance therefore depends on genuine segregated custody, reconciled source records, independent attestations, live oracle operations, and an audit trail outside the chain.
 
 Before launch, publish the canonical denomination (**1 TOMAN = 10 IRR**), eligible reserve assets, fees, cutoff times, redemption limits, payout assets, and customer eligibility. Do not infer live market value or guaranteed redemption from the token ticker or decimals.
 
@@ -174,4 +174,4 @@ DotOne's developer guide currently labels its dedicated testnet as coming soon. 
 | Production oracle/price feeds and reserve dashboard | Not implemented |
 | Audit and legal authorization | Not completed |
 
-The first engineering milestones are the canonical denomination and reserve model, a separately implemented price oracle, multi-asset reserve accounting, and threshold-based redemption settlement. Only after these foundations pass review should the team verify DotOne V3 periphery and implement fork-tested market tooling. No contract in this document has been deployed or funded by this change.
+The canonical denomination, source-aware price-oracle core, temporary market-data adapters, and multi-asset reserve accounting contracts/tests are now present in the development branch. The next required engineering milestone is Stage 4: asset-specific, request-bound redemption settlement with threshold payout attestations, replay protection, cancellation/timeout rules, and race-condition tests. DotOne V3 periphery and market tooling remain behind these foundations. No contract in this document has been deployed or funded by these changes.
