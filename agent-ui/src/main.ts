@@ -3,9 +3,16 @@ import "./style.css";
 type AgentCitation = {
   sourceId: string;
   title: string;
+  issuingAuthority: string;
+  jurisdiction: string;
+  documentType: string;
+  officialIdentifier?: string;
   url: string;
   publicationDate: string;
+  effectiveFrom?: string;
+  effectiveTo?: string;
   status: string;
+  sourceSha256: string;
 };
 type AgentArtifactMetadata = {
   id: string;
@@ -185,7 +192,14 @@ function appendMessage(role: "user" | "assistant", message: string, citations: A
       link.href = citation.url;
       link.target = "_blank";
       link.rel = "noopener noreferrer";
-      const detail = element("small", "", `${citation.publicationDate} · ${citation.status}`);
+      const detail = element("small", "", [
+        citation.issuingAuthority,
+        citation.officialIdentifier,
+        `انتشار: ${citation.publicationDate}`,
+        citation.effectiveFrom ? `اعتبار از: ${citation.effectiveFrom}` : "",
+        citation.effectiveTo ? `اعتبار تا: ${citation.effectiveTo}` : "",
+        citation.status
+      ].filter(Boolean).join(" · "));
       const wrapper = element("div", "citation-item");
       wrapper.append(link, detail);
       sources.append(wrapper);
