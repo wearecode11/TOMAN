@@ -23,7 +23,7 @@ export function readAuthConfig(env: NodeJS.ProcessEnv): AuthConfig {
     devToken: env.AGENT_DEV_BEARER_TOKEN ?? "",
     devTenantId: env.AGENT_DEV_TENANT_ID ?? "local-development",
     devSubject: env.AGENT_DEV_SUBJECT ?? "local-user",
-    devScopes: (env.AGENT_DEV_SCOPES ?? "agent:chat agent:read legal:read legal:sources:write approval:read approval:decide").split(/\s+/).filter(Boolean),
+    devScopes: (env.AGENT_DEV_SCOPES ?? "agent:chat agent:read legal:read legal:sources:write legal:sources:verify contracts:draft actions:request approval:read approval:decide tax:read commerce:read logistics:read disputes:read admin:read").split(/\s+/).filter(Boolean),
     devRoles: (env.AGENT_DEV_ROLES ?? "user legal_editor").split(/\s+/).filter(Boolean),
     jwksUrl: env.AGENT_JWKS_URL ?? "",
     issuer: env.AGENT_TOKEN_ISSUER ?? "",
@@ -98,10 +98,4 @@ export class TokenAuthenticator {
     return { subject, tenantId, scopes, roles };
   }
 
-  async principalAndClaims(header: string | undefined): Promise<{ principal: Principal; token: string }> {
-    if (!header?.startsWith("Bearer ")) throw new AuthenticationError();
-    const token = header.slice(7).trim();
-    const principal = await this.authenticateHeader(header);
-    return { principal, token };
-  }
 }
