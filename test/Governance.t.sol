@@ -326,12 +326,14 @@ contract GovernanceTest is Test {
     }
 
     function testIdentityRevocationRemovesCurrentHumanVotingUnitButNotPastSnapshot() public {
-        vm.roll(block.number + 1);
-        uint256 beforeRevocationSnapshot = block.number - 1;
+        vm.roll(100);
+        uint256 beforeRevocationSnapshot = 99;
 
         identities.revokeIdentity(carol, keccak256("verified-revocation-reason"));
-        vm.roll(block.number + 1);
-        uint256 afterRevocationSnapshot = block.number - 1;
+        assertEq(holderAssemblyContract.memberCount(), 2);
+
+        vm.roll(101);
+        uint256 afterRevocationSnapshot = 100;
 
         assertEq(holderAssemblyContract.getPastMemberCount(beforeRevocationSnapshot), 3);
         assertEq(holderAssemblyContract.getPastVotes(carol, beforeRevocationSnapshot), 1);
