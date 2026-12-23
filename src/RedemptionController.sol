@@ -37,6 +37,7 @@ contract RedemptionController is AccessControl, EIP712, ReentrancyGuard {
     uint8 public constant MAX_SETTLEMENT_SIGNERS = 16;
     uint64 public constant MIN_REQUEST_LIFETIME = 5 minutes;
     uint64 public constant MAX_REQUEST_LIFETIME = 7 days;
+    uint64 public constant MAX_REJECTION_ATTESTATION_LIFETIME = 1 hours;
 
     bytes32 public constant PROCESSING_APPROVAL_TYPEHASH = keccak256(
         "ProcessingApproval(uint256 requestId,uint256 tomanAmount,bytes32 assetId,uint256 payoutAmount,uint256 quotePriceWad,uint64 quoteObservedAt,bytes32 beneficiaryCommitment,uint64 nonce,uint64 validUntil)"
@@ -98,6 +99,7 @@ contract RedemptionController is AccessControl, EIP712, ReentrancyGuard {
     error RequestNotExpired(uint256 requestId);
     error RequestAlreadyTerminal(uint256 requestId);
     error RequestExpired(uint256 requestId);
+    error ProcessingRequiresThresholdResolution(uint256 requestId);
     error AttestationExpired(uint64 validUntil);
     error AttestationOutlivesRequest(uint64 validUntil, uint64 requestExpiry);
     error InvalidAttestationNonce(uint64 supplied, uint64 expected);
@@ -361,7 +363,7 @@ contract RedemptionController is AccessControl, EIP712, ReentrancyGuard {
             request.status != Status.Disputed
         ) revert RequestAlreadyTerminal(requestId);
         if (reasonHash == bytes32(0)) revert InvalidReasonHash();
-        _checkAttestationWindow(requestId, request, validUntil);
+        _checkRejectionAttestationWindow(validUntil);
         _checkNonce(requestId, nonce);
 
         bytes32 digest = rejectionAttestationDigest(requestId, reasonHash, validUntil, nonce);
@@ -382,7 +384,6 @@ contract RedemptionController is AccessControl, EIP712, ReentrancyGuard {
         if (request.requester != msg.sender) revert NotRequester();
         if (request.status != Status.Processing) revert RequestNotProcessing(requestId);
         if (reasonHash == bytes32(0)) revert InvalidReasonHash();
-        if (block.timestamp > request.expiresAt) revert RequestExpired(requestId);
 
         request.status = Status.Disputed;
         emit RedemptionDisputed(requestId, request.requester, reasonHash);
@@ -404,11 +405,12 @@ contract RedemptionController is AccessControl, EIP712, ReentrancyGuard {
     /// @dev The payment service must never pay after expiresAt; an expired request cannot be completed.
     function expireRedemption(uint256 requestId) external nonReentrant {
         RedemptionRequest storage request = _request(requestId);
-        if (
-            request.status != Status.Pending &&
-            request.status != Status.Processing &&
-            request.status != Status.Disputed
-        ) revert RequestAlreadyTerminal(requestId);
+        if (request.status == Status.Processing || request.status == Status.Disputed) {
+            // Once settlement has been approved to proceed, a payout may already have left
+            // the bank/payment rail. Do not auto-refund solely because its on-chain proof is late.
+            revert ProcessingRequiresThresholdResolution(requestId);
+        }
+        if (request.status != Status.Pending) revert RequestAlreadyTerminal(requestId);
         if (block.timestamp <= request.expiresAt) revert RequestNotExpired(requestId);
 
         request.status = Status.Expired;
@@ -503,6 +505,13 @@ contract RedemptionController is AccessControl, EIP712, ReentrancyGuard {
         if (validUntil < block.timestamp) revert AttestationExpired(validUntil);
         if (validUntil > request.expiresAt) {
             revert AttestationOutlivesRequest(validUntil, request.expiresAt);
+        }
+    }
+
+    function _checkRejectionAttestationWindow(uint64 validUntil) internal view {
+        if (validUntil < block.timestamp) revert AttestationExpired(validUntil);
+        if (validUntil > block.timestamp + MAX_REJECTION_ATTESTATION_LIFETIME) {
+            revert AttestationOutlivesRequest(validUntil, uint64(block.timestamp + MAX_REJECTION_ATTESTATION_LIFETIME));
         }
     }
 
