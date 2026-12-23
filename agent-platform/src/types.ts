@@ -141,6 +141,7 @@ export interface AgentChatResult {
   conversationId: string;
   message: string;
   specialistAgents: string[];
+  specialistReports: Array<{ agentId: string; name: string; summary: string; status: "completed" | "unavailable" }>;
   toolResults: Array<{ name: string; result: unknown }>;
   pendingApprovals: PendingApproval[];
   requiresHumanReview: boolean;
