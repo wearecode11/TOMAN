@@ -74,7 +74,7 @@ const EVIDENCE_TYPES = {
     {name:"contentTypeHash",type:"bytes32"},{name:"deadline",type:"uint64"},{name:"nonce",type:"uint256"}
   ]
 };
-let provider, signer, account, loadedTrade, loadedEscrow;
+let provider, signer, account, loadedTrade, loadedEscrow, loadedDocket;
 const $ = (id) => document.getElementById(id);
 function log(message) { $("log").textContent += "\n" + message; $("log").scrollTop = $("log").scrollHeight; }
 function fail(error) { const message = error?.shortMessage || error?.reason || error?.message || String(error); log("ERROR: " + message); }
@@ -427,6 +427,7 @@ async function registerArbitrationCase() {
   const result = await response.json();
   if(!response.ok) throw new Error(result.error||"Arbitration docket registration failed.");
   $("caseId").value = result.caseId;
+  $("caseNonce").value = (nonce+1n).toString();
   log("Arbitration docket registered: "+result.caseId);
   return result.caseId;
 }
@@ -464,7 +465,9 @@ async function viewArbitrationCase() {
   });
   const result = await response.json();
   if(!response.ok) throw new Error(result.error||"Arbitration docket could not be loaded.");
+  loadedDocket = result;
   $("tradeSummary").textContent = JSON.stringify(result,null,2);
+  $("caseNonce").value = (nonce+1n).toString();
   log("Signed arbitration case docket loaded.");
 }
 
@@ -498,8 +501,27 @@ async function resolveDispute() {
   const tx = await c.resolveDispute(sellerAward,buyerRefund,decisionHash);
   log("Arbitration decision registered. On-chain transaction "+tx.hash);
   await tx.wait();
+  $("caseNonce").value = (nonce+1n).toString();
   await loadTrade();
 }
+async function executeSavedDecision() {
+  await requireWallet();
+  if(!loadedDocket?.decision) throw new Error("Load a docket with a recorded arbitrator decision first.");
+  const c = escrowWithSigner();
+  if(account.toLowerCase() !== (await c.arbitrator()).toLowerCase()) {
+    throw new Error("Only the named arbitrator wallet can submit the saved decision.");
+  }
+  const decision = loadedDocket.decision;
+  const tx = await c.resolveDispute(
+    BigInt(decision.sellerAward),
+    BigInt(decision.buyerRefund),
+    decision.decisionHash
+  );
+  log("Saved arbitrator decision submitted on-chain: "+tx.hash);
+  await tx.wait();
+  await loadTrade();
+}
+
 async function finalizeDispute() {
   await requireWallet();
   const tx = await escrowWithSigner().finalizeDisputeResolution();
@@ -541,6 +563,7 @@ $("finalizeRelease").addEventListener("click",guard(finalizeRelease));
 $("raiseDispute").addEventListener("click",guard(raiseDispute));
 $("registerCase").addEventListener("click",guard(registerArbitrationCase));
 $("viewCase").addEventListener("click",guard(viewArbitrationCase));
+$("executeSavedDecision").addEventListener("click",guard(executeSavedDecision));
 $("resolveDispute").addEventListener("click",guard(resolveDispute));
 $("finalizeDispute").addEventListener("click",guard(finalizeDispute));
 $("requestRefund").addEventListener("click",guard(requestRefund));
