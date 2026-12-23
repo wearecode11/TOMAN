@@ -239,19 +239,20 @@ contract DualChamberGovernor {
         uint256 tokenTurnout = proposal.tokenFor + proposal.tokenAgainst + proposal.tokenAbstain;
         uint256 holderTurnout = proposal.holderFor + proposal.holderAgainst + proposal.holderAbstain;
 
-        uint256 requiredTokenQuorum = (totalTokenSupply * TOKEN_QUORUM_BPS) / 10_000;
-        uint256 requiredHolderQuorum = (totalMembers * HOLDER_QUORUM_BPS + 9_999) / 10_000;
-        if (totalMembers != 0 && requiredHolderQuorum == 0) requiredHolderQuorum = 1;
+        // These quorum constants are exactly 10% and 20%; quotient/remainder avoids multiplication overflow.
+        uint256 requiredTokenQuorum = totalTokenSupply / 10;
+        if (totalTokenSupply % 10 != 0) requiredTokenQuorum += 1;
+
+        uint256 requiredHolderQuorum = totalMembers / 5;
+        if (totalMembers % 5 != 0) requiredHolderQuorum += 1;
 
         bool tokenQuorumReached = tokenTurnout >= requiredTokenQuorum && totalTokenSupply != 0;
         bool holderQuorumReached = holderTurnout >= requiredHolderQuorum && totalMembers != 0;
 
         bool tokenSupermajority = proposal.tokenFor > proposal.tokenAgainst
-            && proposal.tokenFor * SUPERMAJORITY_DENOMINATOR
-                >= (proposal.tokenFor + proposal.tokenAgainst) * SUPERMAJORITY_NUMERATOR;
+            && proposal.tokenFor >= _twoThirdsCeil(proposal.tokenFor + proposal.tokenAgainst);
         bool holderSupermajority = proposal.holderFor > proposal.holderAgainst
-            && proposal.holderFor * SUPERMAJORITY_DENOMINATOR
-                >= (proposal.holderFor + proposal.holderAgainst) * SUPERMAJORITY_NUMERATOR;
+            && proposal.holderFor >= _twoThirdsCeil(proposal.holderFor + proposal.holderAgainst);
 
         return tokenQuorumReached && holderQuorumReached && tokenSupermajority && holderSupermajority;
     }
@@ -370,6 +371,13 @@ contract DualChamberGovernor {
     {
         _proposal(proposalId);
         return (_targets[proposalId], _values[proposalId], _calldatas[proposalId]);
+    }
+
+    function _twoThirdsCeil(uint256 value) internal pure returns (uint256) {
+        uint256 quotient = value / 3;
+        uint256 remainder = value % 3;
+        if (remainder == 0) return quotient * 2;
+        return quotient * 2 + (remainder == 1 ? 1 : 2);
     }
 
     function _activeProposal(bytes32 proposalId) internal view returns (Proposal storage proposal) {
