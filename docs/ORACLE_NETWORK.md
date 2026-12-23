@@ -29,7 +29,7 @@ The chain must never call a government, bank, or credit-provider API directly. A
 - **Encrypted Evidence Store:** encrypted raw responses and supporting documents with strict access controls, retention limits, and auditable access. Store only a content digest on-chain when anchoring is necessary.
 - **Key Management:** KMS/HSM-backed signing keys, rotation, threshold signing for high-impact claims, and emergency key revocation.
 
-### On-chain contracts (planned)
+### On-chain contracts (implemented in the development branch)
 
 - `OracleRegistry`: authorized oracle identities, signer keys, supported claim types, status, and key-rotation/revocation.
 - `ConsentRegistry` (optional anchoring): consent commitment, scope hash, relying-party commitment, expiry, and withdrawal marker. Detailed consent records remain off-chain.
@@ -118,11 +118,11 @@ Withdrawal blocks future requests. Previously issued attestations remain verifia
 
 The initial implementation lives in `oracle-gateway/` and is a provider-neutral service core, not a public HTTP server.
 
-- Consent is consumed before sensitive provider calls and the returned grant is checked against subject, requester, purpose, scopes, and expiry.
+- Gateway performs a read-only consent preflight before sensitive provider calls; the final use is consumed exactly once by `AttestationVerifier -> ConsentRegistry` when the requester submits the signed attestation.
 - Claim policies define mandatory provider IDs, quorum, consent requirement, and maximum lifetime. Missing providers or conflicting source values fail closed.
 - Provider evidence is passed through an injected encryption interface and stored via an encrypted-evidence interface; only digests are included in the attestation.
-- The output payload mirrors the Solidity `AttestationVerifier.Attestation` field set. Signatures are sorted by signer address for `OracleRegistry.verifyQuorum`.
-- EIP-712 encoding, scope hashing, durable nonce allocation, signer key custody, encryption, storage, idempotency, rate limiting, and audit persistence are injected interfaces. Concrete production adapters and a chain-compatibility integration test remain outstanding.
+- The output payload mirrors the Solidity `AttestationVerifier.Attestation` field set. `ViemAttestationEncoder` computes the EIP-712 digest with the exact domain and field widths. Claim policy selects exact registered signer addresses and signatures are sorted for `OracleRegistry.verifyQuorum`.
+- `AttestationVerifierClient` re-reads the deployed contract's `digest(a)` and refuses submission on mismatch, then submits `verifyAndStore` from the requester wallet. `VerifierNonceSource` checks the on-chain `usedNonce` mapping and delegates atomic reservations to a durable-store interface. Durable production adapters, KMS/HSM signing, and an executed local-chain integration test remain outstanding.
 - Unit tests cover consent requirement, source disagreement, expiry, claim lifetime, payload fields, and signer ordering.
 
 Do not deploy the gateway as a public endpoint or issue production signatures until the injected adapters are implemented and independently reviewed.
