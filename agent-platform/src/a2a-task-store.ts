@@ -1,4 +1,4 @@
-import type { ListTasksRequest, ListTasksResponse, Task, TaskState } from "@a2a-js/sdk";
+import { TaskState, type ListTasksRequest, type ListTasksResponse, type Task } from "@a2a-js/sdk";
 import type { ServerCallContext, TaskStore } from "@a2a-js/sdk/server";
 import type { AgentStore } from "./store.ts";
 
@@ -53,7 +53,7 @@ export class AgentStoreA2ATaskStore implements TaskStore {
     const all = await this.store.list<Task>(scope.tenant, scope.owner, "a2a-task");
     let tasks = all.filter((task) => {
       if (params.contextId && task.contextId !== params.contextId) return false;
-      if (params.status !== undefined && params.status !== 0 && task.status?.state !== params.status) return false;
+      if (params.status !== undefined && params.status !== TaskState.TASK_STATE_UNSPECIFIED && task.status?.state !== params.status) return false;
       if (params.statusTimestampAfter) {
         const after = Date.parse(params.statusTimestampAfter);
         if (!Number.isNaN(after) && timestamp(task) <= after) return false;
@@ -79,10 +79,10 @@ export class AgentStoreA2ATaskStore implements TaskStore {
       const copy = structuredClone(task);
       if (!params.includeArtifacts) copy.artifacts = [];
       if (params.historyLength !== undefined && params.historyLength >= 0) {
-        copy.history = copy.history.slice(-params.historyLength);
+        copy.history = params.historyLength === 0 ? [] : copy.history.slice(-params.historyLength);
       }
       if (params.timelineLength !== undefined && params.timelineLength >= 0) {
-        copy.timeline = copy.timeline.slice(-params.timelineLength);
+        copy.timeline = params.timelineLength === 0 ? [] : (copy.timeline ?? []).slice(-params.timelineLength);
       }
       return copy;
     });
