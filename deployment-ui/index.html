@@ -87,14 +87,15 @@
     <p class="small">USDT, DAI and W-DOTO token contracts are intentionally not preconfigured. Their official DotOne token addresses and runtime code hashes must be verified and approved through governance before a market can be enabled or seeded.</p>
   </section>
   <section class="card">
-    <h2>4. Deploy the twelve TOMAN contracts</h2>
+    <h2>4. Deploy the fourteen TOMAN contracts</h2>
     <div class="step"><b>1</b><span>TomanToken</span></div><div class="step"><b>2</b><span>TomanEmergencyCouncil (3-of-5)</span></div>
     <div class="step"><b>3</b><span>ReserveRegistry</span></div><div class="step"><b>4</b><span>IssuanceController</span></div>
     <div class="step"><b>5</b><span>RedemptionController (3-of-5)</span></div><div class="step"><b>6</b><span>TomanTimelock (72-hour minimum; open executor)</span></div>
-    <div class="step"><b>7</b><span>IdentityRegistry</span></div><div class="step"><b>8</b><span>HolderAssembly</span></div>
-    <div class="step"><b>9</b><span>CoalitionManager</span></div><div class="step"><b>10</b><span>DualChamberGovernor</span></div>
-    <div class="step"><b>11</b><span>TomanMarketRegistry (admin: Timelock)</span></div><div class="step"><b>12</b><span>TomanGovernedLiquidityVault (NFT custodian: Timelock)</span></div>
-    <button id="deployBtn" disabled>Deploy / resume all twelve contracts</button>
+    <div class="step"><b>7</b><span>OracleRegistry (admin: Timelock)</span></div><div class="step"><b>8</b><span>TomanPriceOracle (price admin: Timelock)</span></div>
+    <div class="step"><b>9</b><span>IdentityRegistry</span></div><div class="step"><b>10</b><span>HolderAssembly</span></div>
+    <div class="step"><b>11</b><span>CoalitionManager</span></div><div class="step"><b>12</b><span>DualChamberGovernor</span></div>
+    <div class="step"><b>13</b><span>TomanMarketRegistry (live oracle + admin: Timelock)</span></div><div class="step"><b>14</b><span>TomanGovernedLiquidityVault (NFT custodian: Timelock)</span></div>
+    <button id="deployBtn" disabled>Deploy / resume all fourteen contracts</button>
     <p class="small">Each deployment is a separate MetaMask transaction. The tool records each confirmed address locally and can resume after an interrupted deployment. Do not close this browser tab while a wallet confirmation is pending.</p>
   </section>
   <section class="card">
