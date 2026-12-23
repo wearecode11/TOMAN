@@ -3,7 +3,8 @@ import type { ServerCallContext, TaskStore } from "@a2a-js/sdk/server";
 import type { AgentStore } from "./store.ts";
 
 function scopeOf(context: ServerCallContext): { tenant: string; owner: string } {
-  const tenant = context.tenant ?? "default";
+  const principal = (context.user as { principal?: { tenantId?: string } } | undefined)?.principal;
+  const tenant = context.tenant?.trim() || principal?.tenantId || "default";
   const owner = context.user?.userName ?? "unknown";
   return { tenant, owner };
 }
