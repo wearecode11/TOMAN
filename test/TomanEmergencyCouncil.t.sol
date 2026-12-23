@@ -78,6 +78,19 @@ contract TomanEmergencyCouncilTest is Test {
         council.freezeAccount(account, reasonHash, freezeUntil, validUntil, signatures);
     }
 
+    function testContractWalletAddressCannotBeEmergencySigner() public {
+        address[5] memory signers = [
+            address(token),
+            vm.addr(SIGNER_KEY_2),
+            vm.addr(SIGNER_KEY_3),
+            vm.addr(SIGNER_KEY_4),
+            vm.addr(SIGNER_KEY_5)
+        ];
+
+        vm.expectRevert(TomanEmergencyCouncil.InvalidSigner.selector);
+        new TomanEmergencyCouncil(address(this), address(token), signers);
+    }
+
     function testThreeOfFiveCanPauseAndUnpause() public {
         _pause();
         assertTrue(token.paused());
