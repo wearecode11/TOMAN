@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto";
-import type { AgentChatResult, ChatMessage, ConversationRecord, Principal, ProviderMessage } from "./types.ts";
+import { createHash, randomUUID } from "node:crypto";
+import type { AgentArtifactMetadata, AgentArtifactRecord, AgentChatResult, ConversationRecord, Principal, ProviderMessage } from "./types.ts";
 import type { AgentStore } from "./store.ts";
 import type { ModelProvider } from "./provider.ts";
 import { ToolRegistry } from "./tools.ts";
@@ -94,6 +94,7 @@ export class AgentOrchestrator {
 
     const toolResults: Array<{ name: string; result: unknown }> = [];
     const pendingApprovals: AgentChatResult["pendingApprovals"] = [];
+    const artifacts: AgentArtifactMetadata[] = [];
     let finalMessage = "";
     let steps = 0;
 
@@ -131,6 +132,44 @@ export class AgentOrchestrator {
         try {
           const executed = await this.tools.execute(actor, call.name, parsed);
           toolResults.push({ name: call.name, result: executed.result });
+          if (call.name === "contract_draft_prepare" || call.name === "document_draft_prepare") {
+            const candidate = executed.result && typeof executed.result === "object"
+              ? executed.result as Record<string, unknown>
+              : undefined;
+            if (
+              candidate &&
+              typeof candidate.artifactId === "string" &&
+              typeof candidate.title === "string" &&
+              typeof candidate.content === "string" &&
+              candidate.content.length <= 1_000_000 &&
+              typeof candidate.artifactType === "string"
+            ) {
+              const createdAt = typeof candidate.createdAt === "string" ? candidate.createdAt : new Date().toISOString();
+              const artifact: AgentArtifactRecord = {
+                id: candidate.artifactId,
+                tenantId: actor.tenantId,
+                ownerId: actor.subject,
+                conversationId,
+                artifactType: candidate.artifactType,
+                title: candidate.title,
+                mimeType: "text/markdown",
+                content: candidate.content,
+                status: "draft_only",
+                sha256: createHash("sha256").update(candidate.content, "utf8").digest("hex"),
+                createdAt
+              };
+              await this.store.put(actor.tenantId, actor.subject, "artifact", artifact.id, artifact);
+              artifacts.push({
+                id: artifact.id,
+                artifactType: artifact.artifactType,
+                title: artifact.title,
+                mimeType: artifact.mimeType,
+                status: artifact.status,
+                sha256: artifact.sha256,
+                createdAt: artifact.createdAt
+              });
+            }
+          }
           if (executed.approval) pendingApprovals.push(executed.approval);
           providerMessages.push({
             role: "tool",
@@ -177,8 +216,9 @@ export class AgentOrchestrator {
       specialistAgents: activeAgents.map((agent) => agent.id),
       toolResults,
       pendingApprovals,
-      requiresHumanReview: pendingApprovals.length > 0 || toolResults.some((item) => item.name === "contract_draft_prepare"),
-      citations: sourceCitations(toolResults)
+      requiresHumanReview: pendingApprovals.length > 0 || artifacts.length > 0,
+      citations: sourceCitations(toolResults),
+      artifacts
     };
   }
 }
