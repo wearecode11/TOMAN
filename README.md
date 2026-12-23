@@ -1,6 +1,6 @@
 # TOMAN — Iranian Toman Token System
 
-A Foundry/Solidity codebase for a proposed reserve-backed TOMAN token on an EVM-compatible network. DotOne is the intended canonical network; deployment is deliberately not configured with an assumed RPC URL or chain ID.
+A Foundry/Solidity codebase for a proposed reserve-backed TOMAN token on an EVM-compatible network. DotOne Smart Chain is the intended canonical network. The local MetaMask deployment app targets DotOne mainnet (chain ID 505) and checks the connected wallet's chain before every transaction.
 
 > **Not audited. Not deployed. Not a legal or banking approval.** Do not use real funds or represent TOMAN as redeemable until reserve custody, redemption operations, legal permissions, security review, and independent audits are in place.
 
@@ -48,22 +48,23 @@ forge build --sizes
 forge test -vvv
 ```
 
-## Deployment preparation
+## Deployment
 
-1. Complete independent code review and audit; resolve all findings.
-2. Establish documented reserve custody and independent attestation procedures.
-3. Establish an operational redemption process and legal eligibility/AML controls.
-4. Prepare separate operational addresses for pausing, unpausing, reserve attestation, issuance, redemption, and identity attestation.
-5. Confirm DotOne's live chain ID, RPC, explorer, and compiler/network support from authoritative network documentation.
-6. Copy `.env.example` to an untracked `.env` and fill in the required values. Never commit private keys. Foundry loads the local `.env` file automatically.
+The preferred path for a MetaMask account is the local browser deployer:
 
-Run the full deployment script only after the above checks, against a testnet first:
+1. Read [MetaMask mainnet deployment instructions](docs/METAMASK_MAINNET_DEPLOYMENT.md).
+2. Run `.` from PowerShell at the repository root: `script\prepare-metamask-deploy.ps1`.
+3. Open `http://127.0.0.1:5173` in the same browser profile as MetaMask.
+4. Connect the intended deployer wallet, switch to DotOne (chain ID 505), and enter six separately controlled operational role addresses.
+5. Run preflight, deploy the nine contracts with individual MetaMask confirmations, run the configuration/admin-transfer phase, verify on-chain permissions, and export the public deployment manifest.
 
-```bash
-forge script script/DeployToman.s.sol:DeployToman --rpc-url dotone --broadcast
-```
+The local app never handles private keys. It stores public deployment addresses, transaction hashes and role addresses in browser local storage so a partially completed process can resume. Generated ABI/bytecode artifacts are copied from Foundry's `out/` directory and are ignored by Git.
 
-The script deploys the complete token, reserve, issuance, redemption, identity, assembly, coalition, governor, and timelock system. It grants the governor proposer/canceller rights, opens execution after the timelock, transfers contract admin roles to the timelock, and removes the temporary deployer's admin privileges. It also rejects reused deployer keys for pause/identity roles and requires the identity, reserve, issuance, and redemption operators to be separated. **Review all role addresses and the chain ID before broadcast.**
+**Mainnet caution:** this repository is not audited, and reserve custody, fiat redemption settlement, legal approvals and banking/provider integrations are not complete. Do not treat deployment as launch authorization or issue TOMAN until independent audit, reserve operations and legal/compliance controls are established.
+
+### Foundry CLI alternative
+
+`script/DeployToman.s.sol` remains available for local keystore or other Foundry-supported signing workflows. It reads `PRIVATE_KEY` from the process environment and is **not** the MetaMask signing path. Never put a MetaMask secret phrase or private key in GitHub, source files, chat, or a committed `.env`.
 
 ## Still not implemented
 
