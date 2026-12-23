@@ -227,6 +227,32 @@ contract TomanPriceOracleTest is Test {
         oracle.submitReports(PAIR, reports, signers, signatures);
     }
 
+    function testSignerCannotSwitchSourceAcrossSeparateUpdates() external {
+        (TomanPriceOracle.PriceReport[] memory first, address[][] memory firstSigners, bytes[][] memory firstSigs) =
+            _twoSourceBatch(1_000_000e18, 1_002_000e18, 1);
+        oracle.submitReports(PAIR, first, firstSigners, firstSigs);
+
+        registry.setOracle(signerB, oracle.sourceClaimType(PAIR, SOURCE_A), true, 0);
+        registry.setOracle(signerA, oracle.sourceClaimType(PAIR, SOURCE_B), true, 0);
+
+        (TomanPriceOracle.PriceReport[] memory second, address[][] memory secondSigners, bytes[][] memory secondSigs) =
+            _twoSourceBatch(1_000_000e18, 1_002_000e18, 2);
+        secondSigners[0][0] = signerB;
+        secondSigs[0][0] = _signature(second[0], PK_B);
+        secondSigners[1][0] = signerA;
+        secondSigs[1][0] = _signature(second[1], PK_A);
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                TomanPriceOracle.SignerBoundToDifferentSource.selector,
+                signerB,
+                SOURCE_B,
+                SOURCE_A
+            )
+        );
+        oracle.submitReports(PAIR, second, secondSigners, secondSigs);
+    }
+
     function testRejectsUnregisteredSourceSigner() external {
         (TomanPriceOracle.PriceReport[] memory reports, address[][] memory signers, bytes[][] memory signatures) =
             _twoSourceBatch(1_000_000e18, 1_002_000e18, 1);
