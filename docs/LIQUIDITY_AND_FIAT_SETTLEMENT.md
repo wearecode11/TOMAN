@@ -4,7 +4,7 @@
 
 This document defines the required implementation and operating model for TOMAN's first market, multi-asset reserve backing, and redemption paths. The canonical denomination and reserve valuation rules are defined in [TOMAN_ECONOMIC_SPEC.md](TOMAN_ECONOMIC_SPEC.md).
 
-**This is an implementation specification, not evidence that a pool, bank account, reserve, payment integration, or redemption service is live.** The repository now contains the TOMAN ERC-20, a multi-asset `ReserveRegistry`, `IssuanceController`, source-aware price-oracle contracts, and fixed-point reserve valuation arithmetic. Per-asset quantities and evidence hashes are attested off-chain; custody is not independently proven on-chain. External market adapters are not connected to a live polling/signing/submission service. DotOne Swap V3 pool/LP-position custody, bank integration, and production payout attestation service are not implemented.
+**This is an implementation specification, not evidence that a pool, bank account, reserve, payment integration, or redemption service is live.** The repository now contains the TOMAN ERC-20, multi-asset `ReserveRegistry`, `IssuanceController`, source-aware price-oracle contracts, and request-bound threshold `RedemptionController`. Per-asset quantities and evidence hashes are attested off-chain; custody is not independently proven on-chain. External market adapters and settlement signers are not connected to a live polling/signing/submission service. DotOne Swap V3 pool/LP-position custody, bank/payment integration, and production payout operations are not implemented.
 
 ## 1. Market design: TOMAN / USDT first; DAI and W-DOTO later
 
@@ -167,11 +167,11 @@ DotOne's developer guide currently labels its dedicated testnet as coming soon. 
 | --- | --- |
 | ERC-20 TOMAN and reserve-capped issuance | Implemented; reserve truth still depends on off-chain attestations |
 | Reserve report references and backing invariant | Implemented; not a bank proof |
-| Escrow request, cancel, reject, operator-confirmed burn | Implemented; payout proof/quorum and race-safe lifecycle still required |
+| Request-bound redemption, quote and reserve lock, 3-of-5 EIP-712 processing/payout attestations, dispute, reject, cancel, expiry, atomic burn and exact asset consumption | Contract/state machine implemented and Foundry-tested; no live payment rail or production signer operation |
 | DotOne Swap V3 pool/position integration | Not implemented |
 | Governed LP-NFT custody | Not implemented |
 | Bank custody/API and fiat settlement | Not implemented |
 | Production oracle/price feeds and reserve dashboard | Not implemented |
 | Audit and legal authorization | Not completed |
 
-The canonical denomination, source-aware price-oracle core, temporary market-data adapters, and multi-asset reserve accounting contracts/tests are now present in the development branch. The next required engineering milestone is Stage 4: asset-specific, request-bound redemption settlement with threshold payout attestations, replay protection, cancellation/timeout rules, and race-condition tests. DotOne V3 periphery and market tooling remain behind these foundations. No contract in this document has been deployed or funded by these changes.
+The canonical denomination, source-aware price-oracle core, temporary market-data adapters, multi-asset reserve accounting, and request-bound threshold redemption contracts/tests are now present in the development branch. The next engineering milestone is Stage 5: emergency security and dual-chamber governance completion, including the narrow 3-of-5 emergency council, freeze/appeal controls and privilege-boundary tests. DotOne V3 periphery and market tooling remain behind these foundations. No contract in this document has been deployed or funded by these changes.
