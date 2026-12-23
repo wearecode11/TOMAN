@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "artifacts:copy": "node scripts/copy-artifacts.mjs",
-    "dev": "vite --host 127.0.0.1",
+    "dev": "vite --host 127.0.0.1 --strictPort",
     "build": "npm run artifacts:copy && vite build",
     "preview": "vite preview --host 127.0.0.1"
   },
