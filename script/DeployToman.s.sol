@@ -101,6 +101,7 @@ contract DeployToman is Script {
 
         token.setIssuanceController(address(issuance));
         reserves.grantRole(reserves.REDEMPTION_CONTROLLER_ROLE(), address(redemption));
+        token.grantRole(token.FROZEN_REFUND_ROLE(), address(redemption));
 
         TomanTimelock timelock = new TomanTimelock(deployer);
         IdentityRegistry identities = new IdentityRegistry(deployer, identityAttestor);
