@@ -19,6 +19,8 @@ Let `P_IRR_per_USDT` be the validated market reference price expressed as whole 
 
 `P_USDT_per_TOMAN = 10 / P_IRR_per_USDT`
 
+The Solidity helper `TomanPricing.usdtPerTomanWad` implements this conversion using 18-decimal fixed-point values and full-precision multiplication/division. It does not fetch, validate, or attest to a live price.
+
 The inverse is:
 
 `P_IRR_per_TOMAN = 10`
@@ -47,7 +49,9 @@ For each asset, calculate conservative eligible value in IRR:
 
 `eligibleValueIRR = quantity × priceIRRPerAsset × (10,000 - haircutBps) / 10,000`
 
-The implementation must use full-precision arithmetic, explicit asset decimals, checked bounds, and a documented rounding direction that never overstates backing. Do not treat this formula as executable until the asset quantity and price units are normalized.
+The Solidity helper `TomanPricing.eligibleReserveValueIrrWad` implements fixed-point arithmetic for asset decimals from 0 through 36, rejects haircuts above 100%, and rounds down. It does not establish custody, eligibility, price freshness, concentration caps, or attestation quorum; those belong to later reserve/oracle contracts.
+
+The implementation must use full-precision arithmetic, explicit asset decimals, checked bounds, and a documented rounding direction that never overstates backing. The current arithmetic library is a calculation primitive only; the current ReserveRegistry does not yet call it or maintain per-asset balances.
 
 The aggregate eligible backing is the sum of eligible values across approved reserve assets, after concentration limits and any asset-specific caps. The liability represented by circulating TOMAN is:
 
