@@ -84,7 +84,7 @@ Keep three ledgers separate:
 | Ledger | What it contains | Can authorize TOMAN minting? |
 | --- | --- | --- |
 | Reserve backing | Separately held IRR, USDT, DAI, and DOTO balances accepted under the multi-asset reserve policy, valued with haircuts and caps | Yes, up to verified unused eligible backing |
-| Market liquidity | TOMAN and W-DOTO deposited into the V3 position | No |
+| Market liquidity | TOMAN and the quote asset (USDT, DAI, or W-DOTO) deposited into the relevant pool | No |
 | Treasury/revenue | Market-making budget, collected swap fees, and other operating assets | No, unless separately transferred into eligible reserve custody, reconciled, valued, and attested |
 
 The invariant is measured in consistent IRR fixed-point units:
@@ -137,7 +137,8 @@ A signed bank/API response still attests to what the source/provider reports; it
 
 ## 7. Oracle and operational controls
 
-- Use multiple independent price sources for DOTO/fiat and any other conversion needed to calculate the TOMAN/W-DOTO reference price.
+- For spot valuation, use the approved price-oracle policy for IRR/USDT and each reserve asset. For leveraged positions, require independent corroborating sources; never liquidate from a single exchange feed.
+- For any future TOMAN/W-DOTO market, use multiple independent price sources for DOTO/fiat.
 - Reject stale, divergent, or insufficient oracle observations; halt new issuance on reserve or oracle uncertainty.
 - Separate reserve attestors, issuers, redemption settlement signers, LP custodians, and emergency pause roles.
 - Keep provider credentials in a KMS/HSM-backed off-chain service, never in contracts, a browser bundle, Git, or chat.
