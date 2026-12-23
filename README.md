@@ -53,7 +53,7 @@ forge test -vvv
 The preferred path for a MetaMask account is the local browser deployer:
 
 1. Read [MetaMask mainnet deployment instructions](docs/METAMASK_MAINNET_DEPLOYMENT.md).
-2. Run `.` from PowerShell at the repository root: `script\prepare-metamask-deploy.ps1`.
+2. From PowerShell at the repository root, run `.\script\prepare-metamask-deploy.ps1`.
 3. Open `http://127.0.0.1:5173` in the same browser profile as MetaMask.
 4. Connect the intended deployer wallet, switch to DotOne (chain ID 505), and enter six separately controlled operational role addresses.
 5. Run preflight, deploy the nine contracts with individual MetaMask confirmations, run the configuration/admin-transfer phase, verify on-chain permissions, and export the public deployment manifest.
