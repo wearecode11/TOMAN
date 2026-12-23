@@ -426,11 +426,20 @@ contract TomanGovernedLiquidityVault is IERC721Receiver {
         uint160 referenceSqrtPriceX96,
         uint16 maxDeviationBps
     ) private pure {
-        uint256 difference = actualSqrtPriceX96 > referenceSqrtPriceX96
-            ? uint256(actualSqrtPriceX96 - referenceSqrtPriceX96)
-            : uint256(referenceSqrtPriceX96 - actualSqrtPriceX96);
-        uint256 deviationBps = Math.mulDiv(difference, BPS_DENOMINATOR, referenceSqrtPriceX96);
-        if (deviationBps > maxDeviationBps) {
+        // A V3 pool stores sqrt(price) in Q96. Compare the squared price ratio,
+        // not the linear sqrt ratio, so BPS means actual price deviation.
+        uint256 q96 = uint256(1) << 96;
+        uint256 q192 = uint256(1) << 192;
+        uint256 upperFactorX96 = Math.sqrt(
+            Math.mulDiv(BPS_DENOMINATOR + maxDeviationBps, q192, BPS_DENOMINATOR)
+        );
+        uint256 lowerFactorX96 = Math.sqrt(
+            Math.mulDiv(BPS_DENOMINATOR - maxDeviationBps, q192, BPS_DENOMINATOR)
+        );
+
+        uint256 upperBound = Math.mulDiv(referenceSqrtPriceX96, upperFactorX96, q96);
+        uint256 lowerBound = Math.mulDiv(referenceSqrtPriceX96, lowerFactorX96, q96);
+        if (actualSqrtPriceX96 < lowerBound || actualSqrtPriceX96 > upperBound) {
             revert PoolPriceOutsideGovernedRange(
                 actualSqrtPriceX96,
                 referenceSqrtPriceX96,
