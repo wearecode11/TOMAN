@@ -207,6 +207,9 @@ contract TomanGovernedLiquidityVault is IERC721Receiver {
         if (currentLiquidity == 0 && amount0Desired == 0 && amount1Desired == 0) {
             revert InvalidPosition(tokenId);
         }
+        // Adding exposure is permitted only while the live market price still agrees with
+        // the latest freshness-checked oracle reference. Exits remain available if a market is disabled.
+        _checkLivePositionPrice(tokenId, token0, token1, fee);
 
         IERC20(token0).forceApprove(address(positionManager), amount0Desired);
         IERC20(token1).forceApprove(address(positionManager), amount1Desired);
@@ -381,6 +384,24 @@ contract TomanGovernedLiquidityVault is IERC721Receiver {
         ignoredFeeGrowth1;
         ignoredTokensOwed0;
         ignoredTokensOwed1;
+    }
+
+    function _checkLivePositionPrice(
+        uint256 tokenId,
+        address token0,
+        address token1,
+        uint24 fee
+    ) private view {
+        address quoteAsset = positionQuoteAsset[tokenId];
+        (uint160 referenceSqrtPriceX96, uint16 maxDeviationBps,) =
+            marketRegistry.getCurrentMarketPrice(quoteAsset);
+
+        address pool = marketRegistry.v3Factory().getPool(token0, token1, fee);
+        if (pool == address(0) || pool.code.length == 0) {
+            revert InvalidPoolAddress(pool, pool);
+        }
+        (uint160 actualSqrtPriceX96,,,,,,) = IDotOneV3Pool(pool).slot0();
+        _checkSqrtPrice(actualSqrtPriceX96, referenceSqrtPriceX96, maxDeviationBps);
     }
 
     function _checkManagedPosition(uint256 tokenId) private view {
