@@ -51,6 +51,7 @@ Never place COMMERCE_EVIDENCE_KEY in the browser, public Vite variables, Git, an
 - POST /v1/evidence/:id/read: decrypts an evidence item only after a fresh EIP-712 access authorization from a trade participant/attestor.
 - POST /v1/delivery/verify: verifies an EIP-712 delivery attestation against the attestor address stored in the specific escrow.
 - POST /v1/arbitration/cases: after the on-chain state is Disputed, records the dispute evidence hash and the IDs of encrypted evidence items from that same escrow. Buyer or seller must sign the registration.
+- POST /v1/arbitration/cases/:caseId/read: returns the docket and any recorded decision only after a fresh EIP-712 access signature from one of that escrow's buyer, seller, arbitrator or delivery-attestor addresses.
 - POST /v1/arbitration/cases/:caseId/decision: verifies the named arbitrator's EIP-712 decision and checks the exact split against the escrow's current remaining TOMAN. Returns the ABI calldata and a docket record. The API does not broadcast the on-chain arbitration transaction. The arbitrator must submit it from their own wallet.
 
 ## Delivery-attestor model
