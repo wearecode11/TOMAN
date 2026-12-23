@@ -68,7 +68,7 @@ The preferred path for a MetaMask account is the local browser deployer:
 2. From PowerShell at the repository root, run `.\script\prepare-metamask-deploy.ps1`.
 3. Open `http://127.0.0.1:5173` in the same browser profile as MetaMask.
 4. Connect the intended deployer wallet, switch to DotOne (chain ID 505), and enter thirteen unique role/signing addresses: reserve attestor, issuer, five redemption signers, identity attestor and five independent emergency signers. The existing `REDEMPTION_OPERATOR` field remains settlement signer 1; the two 3-of-5 groups are separate. Confirm the three DotOne V3 candidate contract addresses for Factory, NonfungiblePositionManager and SwapRouter.
-5. Run preflight. It checks all external V3 runtime code, PositionManager/SwapRouter Factory linkage and fee tiers 500/3000/10000. It then deploys twelve TOMAN contracts with individual MetaMask confirmations, including TomanMarketRegistry and TomanGovernedLiquidityVault, transfers market registry administration to Timelock, verifies all links and exports the deployment manifest.
+5. Run preflight. It checks all external V3 runtime code, PositionManager/SwapRouter Factory linkage, matching WETH9() wrapper and Factory fee tiers 500/3000/10000. It then deploys fourteen TOMAN contracts with individual MetaMask confirmations, including OracleRegistry, TomanPriceOracle, TomanMarketRegistry and TomanGovernedLiquidityVault; oracle and market administration moves to Timelock, then the app verifies all links and exports the deployment manifest.
 
 The local app never handles private keys. It stores public deployment addresses, transaction hashes and role addresses in browser local storage so a partially completed process can resume. Generated ABI/bytecode artifacts are copied from Foundry's `out/` directory and are ignored by Git.
 
@@ -83,7 +83,7 @@ The local app never handles private keys. It stores public deployment addresses,
 - A multi-provider or zero-knowledge identity credential system. Current uniqueness depends on trusted attestors.
 - A staffed off-chain emergency case-management service, external evidence review portal, and operational incident-response team. The on-chain 3-of-5 council, 72-hour bounded global pause, temporary freeze and appeal primitives are implemented; independent audit and legal review are still outstanding.
 - Cross-chain burn/mint bridge and replay-protected messaging. No bridge or destination-chain minting is enabled.
-- Live DotOne V3 markets and funded liquidity. The V3 MarketRegistry and Timelock-only LP-position vault are implemented; official USDT/DAI/W-DOTO token mappings remain unconfigured, and no pool or LP NFT has been created.
+- Live DotOne V3 markets and funded liquidity. The V3 MarketRegistry, Timelock-only LP-position vault and live TomanPriceOracle price path are implemented; OracleRegistry source/quorum policies and market price pairs remain disabled, official USDT/DAI mappings remain unconfigured, and no pool or LP NFT has been created.
 - Live reserve custody integrations, independent threshold reserve attestation, authorized bank/payment APIs, production price-oracle polling/signing/submission, and production settlement signer key-management/payment operations.
 - Management dashboard and public holder/governance UI.
 - Legal assessment, independent audits, and testnet/mainnet launch procedures.
@@ -125,12 +125,13 @@ Cross-chain support must not be enabled until the canonical supply model and bri
 - Successful settlement burns TOMAN and consumes the exact reserved asset quantity atomically. Off-chain payment itself is not atomic or independently proven by the EVM.
 - Contract interface, state transitions and operational trust boundaries: [docs/REDEMPTION_SETTLEMENT.md](docs/REDEMPTION_SETTLEMENT.md).
 
-## Stage 6 — DotOneSwap V3 market foundation
+## Stage 6 — DotOneSwap V3 spot-market foundation
 
-- `TomanMarketRegistry` binds to the official V3 Factory, NonfungiblePositionManager and SwapRouter, validates chain 505 and their Factory links, and reads fee-tier tick spacing from Factory.
-- Quote asset classes for USDT, DAI and W-DOTO are supported but disabled until their exact DotOne token addresses, runtime code hashes and decimals are independently verified and governance-approved.
-- `TomanGovernedLiquidityVault` is immutably controlled by the dual-chamber Timelock. It holds V3 position NFTs, checks the governance-approved initialization price and live pool price, aligns tick ranges with Factory spacing, and only sends collected assets to Timelock. It has no operator NFT-transfer or arbitrary token-sweep path.
-- Official broadcast candidate addresses and uncompleted token-mapping/pool-funding gates: [docs/SPOT_MARKETS_AND_LIQUIDITY.md](docs/SPOT_MARKETS_AND_LIQUIDITY.md).
+- `TomanMarketRegistry` binds to the official V3 Factory, NonfungiblePositionManager, SwapRouter, matching periphery `WETH9()` wrapper and on-chain `TomanPriceOracle`. It validates chain 505, deployed bytecode and Factory links; Factory fee tiers are discovered but disabled until governance explicitly enables them.
+- `TomanPriceOracle` provides fresh source-quorum prices: `IRR_PER_USDT` for TOMAN/USDT, `IRR_PER_DAI` for TOMAN/DAI, and `USDT_PER_DOTO × IRR_PER_USDT` for TOMAN/W-DOTO. Source authorization and price-pair configuration are controlled by the Timelock; all pairs start disabled and the gateway has no live polling/signing/submission service connected.
+- Quote asset classes for USDT, DAI and W-DOTO remain disabled until exact DotOne token addresses/runtime hashes and decimals are independently verified; W-DOTO must match both official V3 periphery `WETH9()` getters.
+- `TomanGovernedLiquidityVault` is immutably controlled by the dual-chamber Timelock. It holds V3 position NFTs, derives the pool initialization price from fresh on-chain oracle data at execution time, checks live `slot0` price against the approved deviation, and aligns tick ranges with Factory spacing. It also requires fresh oracle price before increasing an existing LP position. It sends collected assets only to Timelock and has no operator NFT-transfer or arbitrary token-sweep path.
+- The deployment flow includes fourteen contracts (OracleRegistry and TomanPriceOracle included); v5 local-storage schema blocks stale v2/v3/v4 deployment records. Official candidate addresses, oracle source setup and token mapping gates: [docs/SPOT_MARKETS_AND_LIQUIDITY.md](docs/SPOT_MARKETS_AND_LIQUIDITY.md).
 - This is not a live market launch. No TOMAN pool has been created, initialized or funded; market liquidity is not reserve backing and does not increase issuance capacity.
 
 ## Unit conventions
