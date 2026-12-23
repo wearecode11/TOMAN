@@ -109,16 +109,21 @@ export function mountA2A(
     name: "TOMAN Agent",
     description: "TOMAN's authenticated multi-specialist commerce, legal research and workflow agent.",
     supportedInterfaces: [
-      { url: `${publicBaseUrl}/a2a/rpc`, protocolBinding: "JSONRPC", protocolVersion: A2A_PROTOCOL_VERSION },
-      { url: `${publicBaseUrl}/a2a`, protocolBinding: "HTTP+JSON", protocolVersion: A2A_PROTOCOL_VERSION }
+      { url: `${publicBaseUrl}/a2a/rpc`, protocolBinding: "JSONRPC", tenant: "", protocolVersion: A2A_PROTOCOL_VERSION },
+      { url: `${publicBaseUrl}/a2a`, protocolBinding: "HTTP+JSON", tenant: "", protocolVersion: A2A_PROTOCOL_VERSION }
     ],
     provider: { organization: "TOMAN", url: publicBaseUrl },
     version: "0.1.0",
     capabilities: { streaming: true, pushNotifications: false, extensions: [], extendedAgentCard: false },
     securitySchemes: {
-      bearerAuth: { type: "http", scheme: "bearer", bearerFormat: "JWT" }
+      bearerAuth: {
+        scheme: {
+          $case: "httpAuthSecurityScheme",
+          value: { description: "Audience-scoped TOMAN Agent access token", scheme: "Bearer", bearerFormat: "JWT" }
+        }
+      }
     },
-    securityRequirements: [{ bearerAuth: [] }],
+    securityRequirements: [{ schemes: { bearerAuth: { list: [] } } }],
     defaultInputModes: ["text"],
     defaultOutputModes: ["text"],
     skills: [
@@ -128,7 +133,7 @@ export function mountA2A(
         description: "Search the tenant's versioned legal-source registry and prepare cited research.",
         tags: ["law", "legal", "research"],
         examples: ["Find the applicable rule for this contract date."],
-        inputModes: ["text"], outputModes: ["text"], securityRequirements: [{ bearerAuth: [] }]
+        inputModes: ["text"], outputModes: ["text"], securityRequirements: [{ schemes: { bearerAuth: { list: [] } } }]
       },
       {
         id: "contract-drafting",
@@ -136,7 +141,7 @@ export function mountA2A(
         description: "Prepare non-binding contract drafts and identify missing terms.",
         tags: ["contracts", "drafting"],
         examples: ["Prepare a draft logistics services agreement."],
-        inputModes: ["text"], outputModes: ["text"], securityRequirements: [{ bearerAuth: [] }]
+        inputModes: ["text"], outputModes: ["text"], securityRequirements: [{ schemes: { bearerAuth: { list: [] } } }]
       },
       {
         id: "commerce-logistics",
@@ -144,7 +149,7 @@ export function mountA2A(
         description: "Assist with commerce workflows, shipping and tracking integrations.",
         tags: ["commerce", "logistics"],
         examples: ["Prepare a shipment workflow."],
-        inputModes: ["text"], outputModes: ["text"], securityRequirements: [{ bearerAuth: [] }]
+        inputModes: ["text"], outputModes: ["text"], securityRequirements: [{ schemes: { bearerAuth: { list: [] } } }]
       }
     ],
     documentationUrl: `${publicBaseUrl}/docs/TOMAN_AGENT_PLATFORM_ARCHITECTURE.md`,
