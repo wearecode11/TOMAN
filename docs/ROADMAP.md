@@ -28,6 +28,10 @@ This roadmap is the delivery order for the proposed TOMAN system. A phase is com
 - Cross-chain issuance remains disabled until a real bridge and canonical supply controls are audited.
 - No deployment with real funds until legal permissions, reserve custody, redemption operations, security audit, and network configuration are verified.
 
+## Current implementation snapshot
+
+The development branch contains the Solidity oracle registry, consent registry, and attestation verifier, plus an initial provider-neutral TypeScript gateway core under `oracle-gateway/`. Gateway CI runs its Node tests and TypeScript type-check. This is partial progress within Phase 3, not phase completion: concrete EIP-712/keccak encoding, durable nonce/consent/idempotency/audit services, KMS/HSM signing, authenticated service transport, encrypted storage adapter, and a real authorized provider adapter are still outstanding.
+
 ## Completion reporting
 
 For each phase, report: changed files, contract/service interfaces, test commands and results, unresolved risks, deployment status, and whether any external provider is actually connected. Never describe a mock adapter or a planned integration as a live connection.
