@@ -77,23 +77,34 @@
     </div>
   </section>
   <section class="card">
-    <h2>3. Deploy the ten core contracts</h2>
+    <h2>3. DotOneSwap V3 core and periphery</h2>
+    <p>These are candidate addresses taken from deployment broadcast records in DotOne's official V3 Core and V3 Periphery repositories. The connected DotOne RPC is checked before deployment for runtime bytecode, PositionManager/SwapRouter factory linkage and enabled fee tiers 500/3000/10000. The broadcast records are not a substitute for an independent explorer/source verification.</p>
+    <div class="grid">
+      <div><label for="dotOneV3Factory">DotOneSwap V3 Factory</label><input id="dotOneV3Factory" value="0x97dbc1528eba37d8c35ae54bd21f2c9fe08d6e5e"></div>
+      <div><label for="dotOneV3PositionManager">DotOneSwap V3 NonfungiblePositionManager</label><input id="dotOneV3PositionManager" value="0x3668cf0db95bc8ffa866bda1cac49b30a1d63071"></div>
+      <div><label for="dotOneV3SwapRouter">DotOneSwap V3 SwapRouter</label><input id="dotOneV3SwapRouter" value="0x4f61f2bc2c265fd7d62066c5361499f8a036abc7"></div>
+    </div>
+    <p class="small">USDT, DAI and W-DOTO token contracts are intentionally not preconfigured. Their official DotOne token addresses and runtime code hashes must be verified and approved through governance before a market can be enabled or seeded.</p>
+  </section>
+  <section class="card">
+    <h2>4. Deploy the twelve TOMAN contracts</h2>
     <div class="step"><b>1</b><span>TomanToken</span></div><div class="step"><b>2</b><span>TomanEmergencyCouncil (3-of-5)</span></div>
     <div class="step"><b>3</b><span>ReserveRegistry</span></div><div class="step"><b>4</b><span>IssuanceController</span></div>
     <div class="step"><b>5</b><span>RedemptionController (3-of-5)</span></div><div class="step"><b>6</b><span>TomanTimelock (72-hour minimum; open executor)</span></div>
     <div class="step"><b>7</b><span>IdentityRegistry</span></div><div class="step"><b>8</b><span>HolderAssembly</span></div>
     <div class="step"><b>9</b><span>CoalitionManager</span></div><div class="step"><b>10</b><span>DualChamberGovernor</span></div>
-    <button id="deployBtn" disabled>Deploy / resume core contracts</button>
+    <div class="step"><b>11</b><span>TomanMarketRegistry (admin: Timelock)</span></div><div class="step"><b>12</b><span>TomanGovernedLiquidityVault (NFT custodian: Timelock)</span></div>
+    <button id="deployBtn" disabled>Deploy / resume all twelve contracts</button>
     <p class="small">Each deployment is a separate MetaMask transaction. The tool records each confirmed address locally and can resume after an interrupted deployment. Do not close this browser tab while a wallet confirmation is pending.</p>
   </section>
   <section class="card">
-    <h2>4. Wire contracts and transfer administration</h2>
-    <p>This stage sets the token minter, redemption-controller reserve permission and HolderAssembly; grants 3-of-5 emergency pause/unpause/account-freezer roles to TomanEmergencyCouncil and pause/unpause recovery roles to Timelock; transfers EmergencyCouncil and core-contract administration to Timelock; verifies both independent 3-of-5 signer sets; grants Governor proposer/canceller permissions; then removes bootstrap privileges from the deployer. Emergency signer rotation requires a two-chamber governance proposal and the 72-hour Timelock. It skips already-completed actions when resuming.</p>
+    <h2>5. Wire contracts and transfer administration</h2>
+    <p>This stage configures the token, redemption and identity links; grants the emergency roles; transfers administration of TOMAN, reserves, controllers, Emergency Council and MarketRegistry to the dual-chamber Timelock; verifies both 3-of-5 signer groups and the official V3 factory links; and confirms that the LP NFT vault can only be operated by Timelock. Quote assets remain disabled until their official token addresses and runtime code hashes are approved. It skips already-completed actions when resuming.</p>
     <button id="configureBtn" disabled>Configure roles and transfer admin</button>
     <button id="verifyBtn" class="secondary" disabled>Verify on-chain configuration</button>
   </section>
   <section class="card">
-    <h2>5. Deployment record</h2>
+    <h2>6. Deployment record</h2>
     <button id="exportBtn" class="secondary" disabled>Export deployment manifest (JSON)</button>
     <p class="small">Keep the exported manifest, deployment transaction hashes and contract addresses. It contains public addresses only, never private keys.</p>
     <div id="addresses" class="small"></div>
