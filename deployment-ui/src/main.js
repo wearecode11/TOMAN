@@ -124,12 +124,12 @@ function readRoles() {
   return roles;
 }
 
-function readMarketContracts() {
+function readMarketContracts(roles = {}) {
   const contracts = {};
   for (const [key, id] of Object.entries(MARKET_ADDRESS_FIELDS)) {
     contracts[key] = normalizeAddress($(id).value.trim(), id.toUpperCase());
   }
-  const all = [...Object.values(contracts), ...Object.values(state.roles || {})].map((x) => x.toLowerCase());
+  const all = [...Object.values(contracts), ...Object.values(roles)].map((x) => x.toLowerCase());
   if (new Set(all).size !== all.length) {
     throw new Error("DotOne V3 contracts must have addresses distinct from TOMAN role and signer wallets.");
   }
@@ -192,7 +192,7 @@ async function ensureWallet() {
   state.deployer = deployer;
   state.chainId = Number(CHAIN_ID);
   const enteredRoles = readRoles();
-  const enteredMarketContracts = readMarketContracts();
+  const enteredMarketContracts = readMarketContracts(enteredRoles);
   if (state.addresses && Object.keys(state.addresses).length > 0 && state.roles) {
     for (const key of Object.keys(enteredRoles)) {
       if (enteredRoles[key].toLowerCase() !== state.roles[key].toLowerCase()) {
