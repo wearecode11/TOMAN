@@ -44,7 +44,7 @@ export class OracleGateway {
             requester: request.requester, purposeHash: request.purposeHash, scopes: request.scopes, now });
           if (grant.consentId !== request.consentId || grant.subjectCommitment !== request.subjectCommitment ||
               grant.requester.toLowerCase() !== request.requester.toLowerCase() || grant.purposeHash !== request.purposeHash ||
-              grant.expiresAt <= now || grant.remainingUses < 1 || grant.scopes.length !== request.scopes.length ||
+              grant.expiresAt <= now || grant.remainingUses < 1 || grant.scopesHash !== await this.deps.encoder.hashScopes(request.scopes) || grant.scopes.length !== request.scopes.length ||
               grant.scopes.some((scope, index) => scope !== request.scopes[index])) {
             throw new GatewayError("CONSENT_BINDING_MISMATCH", "Consent preflight does not match the requested subject, requester, purpose, scopes, or available uses");
           }
@@ -83,7 +83,7 @@ export class OracleGateway {
           const ciphertext = await this.deps.cipher.encrypt(result.evidence, {
             requestId: request.requestId, subjectCommitment: request.subjectCommitment, providerId: result.providerId,
           });
-          const evidenceHash = await this.deps.encoder.hashEvidenceDigests([await this.deps.encoder.hashClaimValue(Array.from(ciphertext))]);
+          const evidenceHash = await this.deps.encoder.hashEvidenceBytes(ciphertext);
           await this.deps.evidence.put({ requestId: request.requestId, providerId: result.providerId, ciphertext, ciphertextHash: evidenceHash, expiresAt });
           evidenceDigests.push(evidenceHash);
         }
