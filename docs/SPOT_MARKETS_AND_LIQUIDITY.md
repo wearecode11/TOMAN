@@ -141,7 +141,18 @@ The deployment preflight accepts the three candidate DotOne V3 addresses, requir
 
 The deployment app's v5 local-storage schema deliberately blocks if a previous v2/v3/v4 deployment record exists. Do not clear the old record to bypass the migration guard or deploy a second or incompatible TOMAN system accidentally.
 
-## 8. Remaining Stage 6 gates
+## 8. Stage 6 CI validation
+
+Validated source revision: `019869ff14844039b1fb6a347d1c012726507d45`.
+
+- Solidity CI run 394: **162 Foundry tests passed, 0 failed, 0 skipped**.
+- Foundry contract and deployment-script build passed.
+- MetaMask deployment UI build passed and generated **14 ABI/bytecode artifacts**.
+- Oracle Gateway CI run 242: **23 Node tests passed, 0 failed**; TypeScript `tsc --noEmit` passed.
+
+The current source revision includes the checks for stale-oracle market availability. Later branch-head updates after this tested source revision were documentation-only. CI success is not an independent security audit or live deployment verification.
+
+## 9. Remaining Stage 6 gates
 
 | Item | Status |
 | --- | --- |
