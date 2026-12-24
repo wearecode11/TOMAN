@@ -214,6 +214,34 @@ export class MemoryAgentStore implements AgentStore {
     return stale ? "stale" : "applied";
   }
 
+  async commitRemoteA2ATaskSync(
+    input: RemoteA2ATaskSyncCommitInput
+  ): Promise<"updated" | "revoked"> {
+    if (input.audit.tenantId !== input.tenantId || input.audit.actorId !== input.ownerId ||
+        input.audit.targetId !== input.delegationId) {
+      throw new Error("INVALID_A2A_TASK_SYNC_COMMIT");
+    }
+    const key = recordKey(input.tenantId, input.ownerId, "remote-a2a-delegation", input.delegationId);
+    const current = this.records.get(key) as Record<string, unknown> | undefined;
+    if (!current || current.id !== input.delegationId || current.tenantId !== input.tenantId ||
+        current.ownerId !== input.ownerId || current.remoteTaskId !== input.expectedRemoteTaskId) {
+      throw new Error("REMOTE_A2A_TASK_SYNC_BINDING_NOT_FOUND");
+    }
+    const revoked = current.mandateStatus === "revoked";
+    const updated = {
+      ...current,
+      state: input.patch.state,
+      stateCategory: input.patch.stateCategory,
+      ...(!revoked && input.patch.outputText !== undefined ? { outputText: input.patch.outputText } : {}),
+      ...(!revoked && input.patch.mandateStatus ? { mandateStatus: input.patch.mandateStatus } : {}),
+      updatedAt: input.patch.updatedAt,
+      lastSyncedAt: input.patch.lastSyncedAt
+    };
+    this.records.set(key, structuredClone(updated));
+    this.audit.push(structuredClone(input.audit));
+    return revoked ? "revoked" : "updated";
+  }
+
   async revokeRemoteA2AMandate(
     input: RemoteA2AMandateRevocationCommitInput
   ): Promise<"revoked" | "already_revoked"> {
@@ -552,6 +580,68 @@ export class PostgresAgentStore implements AgentStore {
       await client.query("ROLLBACK").catch(() => undefined);
       if (typeof error === "object" && error !== null && "code" in error &&
           (error as { code?: unknown }).code === "23505") return "duplicate";
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async commitRemoteA2ATaskSync(
+    input: RemoteA2ATaskSyncCommitInput
+  ): Promise<"updated" | "revoked"> {
+    if (input.audit.tenantId !== input.tenantId || input.audit.actorId !== input.ownerId ||
+        input.audit.targetId !== input.delegationId) {
+      throw new Error("INVALID_A2A_TASK_SYNC_COMMIT");
+    }
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const selected = await client.query(
+        `SELECT payload_ciphertext, payload_iv, payload_tag
+         FROM toman_agent_records
+         WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='remote-a2a-delegation' AND record_id=$3
+         FOR UPDATE`,
+        [input.tenantId, input.ownerId, input.delegationId]
+      );
+      const row = selected.rows[0] as {
+        payload_ciphertext: Buffer; payload_iv: Buffer; payload_tag: Buffer;
+      } | undefined;
+      if (!row) throw new Error("REMOTE_A2A_TASK_SYNC_BINDING_NOT_FOUND");
+      const current = this.open<Record<string, unknown>>(row);
+      if (current.id !== input.delegationId || current.tenantId !== input.tenantId ||
+          current.ownerId !== input.ownerId || current.remoteTaskId !== input.expectedRemoteTaskId) {
+        throw new Error("REMOTE_A2A_TASK_SYNC_BINDING_NOT_FOUND");
+      }
+      const revoked = current.mandateStatus === "revoked";
+      const updated = {
+        ...current,
+        state: input.patch.state,
+        stateCategory: input.patch.stateCategory,
+        ...(!revoked && input.patch.outputText !== undefined ? { outputText: input.patch.outputText } : {}),
+        ...(!revoked && input.patch.mandateStatus ? { mandateStatus: input.patch.mandateStatus } : {}),
+        updatedAt: input.patch.updatedAt,
+        lastSyncedAt: input.patch.lastSyncedAt
+      };
+      const sealed = this.seal(updated);
+      await client.query(
+        `UPDATE toman_agent_records
+         SET payload_ciphertext=$4, payload_iv=$5, payload_tag=$6, updated_at=now()
+         WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='remote-a2a-delegation' AND record_id=$3`,
+        [input.tenantId, input.ownerId, input.delegationId,
+          sealed.ciphertext, sealed.iv, sealed.tag]
+      );
+      await client.query(
+        `INSERT INTO toman_agent_audit
+         (event_id, tenant_id, actor_id, agent_id, event_type, target_id, input_digest, outcome, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [input.audit.id, input.audit.tenantId, input.audit.actorId, input.audit.agentId,
+          input.audit.eventType, input.audit.targetId ?? null, input.audit.inputDigest ?? null,
+          input.audit.outcome, input.audit.createdAt]
+      );
+      await client.query("COMMIT");
+      return revoked ? "revoked" : "updated";
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
       throw error;
     } finally {
       client.release();
