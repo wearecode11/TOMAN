@@ -237,3 +237,6 @@ Workflow notifications are stored as owner/tenant-scoped encrypted AgentStore re
 - SDK methods: `listRemoteA2ATasks`, `getRemoteA2ATask`, `refreshRemoteA2ATask` and `cancelRemoteA2ATask`.
 
 **Important delivery boundary:** refresh is an explicit polling operation, not a callback or webhook. The task status reflects the remote agent's own statement; it is not proof of legal, financial, delivery or other real-world completion. A network timeout around initial task submission can still leave an ambiguous remote outcome; the platform does not silently re-submit it. A2A push callbacks, signed inbound callback verification, retryable callback inbox/outbox, and destination-specific idempotency remain future work. No remote agent is configured or contacted by CI.
+
+
+The Agent UI provides a separate **ایجنت‌های همکار** panel for the caller's saved remote tasks. It lists recent delegations, displays last stored output with a persistent untrusted-content warning, refreshes the task from the remote agent on demand, and offers cancellation only for a currently non-terminal task. The cancellation action always requires a browser confirmation and the API's separate `a2a:cancel` scope. The panel does not automatically poll or retry remote requests.
