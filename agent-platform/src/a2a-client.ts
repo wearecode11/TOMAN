@@ -552,7 +552,7 @@ export class RemoteA2AService {
           tenant: "",
           id: callbackId,
           taskId: record.remoteTaskId,
-          url: `${callbackBaseUrl}/v1/integrations/a2a/callbacks/${encodeURIComponent(callbackId)}`,
+          url: `${taskCallbackBaseUrl}/v1/integrations/a2a/callbacks/${encodeURIComponent(callbackId)}`,
           token: callbackId,
           authentication: { scheme: "Bearer", credentials: callbackToken }
         });
