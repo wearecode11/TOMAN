@@ -248,6 +248,91 @@ function assertRemoteTaskIdentity(value: unknown, expectedId: string): void {
   }
 }
 
+type ParsedA2APushEvent = {
+  eventType: "task" | "statusUpdate" | "artifactUpdate";
+  taskId: string;
+  state?: string;
+  timestamp?: string;
+  outputText?: string[];
+  appendOutputText?: boolean;
+};
+
+function parseA2APushEvent(body: unknown, maximumCharacters: number): ParsedA2APushEvent {
+  if (!isRecord(body)) throw new Error("A2A_CALLBACK_INVALID_PAYLOAD");
+  let value: unknown = body;
+  if (isRecord(body.payload)) value = body.payload;
+  if (!isRecord(value)) throw new Error("A2A_CALLBACK_INVALID_PAYLOAD");
+
+  if (typeof value.$case === "string" && "value" in value) {
+    const caseName = value.$case;
+    value = value.value;
+    if (!isRecord(value)) throw new Error("A2A_CALLBACK_INVALID_PAYLOAD");
+    if (caseName === "task") {
+      const task = value;
+      if (typeof task.id !== "string" || !isRecord(task.status)) throw new Error("A2A_CALLBACK_INVALID_TASK");
+      const timestamp = typeof task.status.timestamp === "string" ? task.status.timestamp : undefined;
+      return {
+        eventType: "task",
+        taskId: task.id,
+        state: stateName(task),
+        ...(timestamp ? { timestamp } : {}),
+        outputText: collectText(task, maximumCharacters)
+      };
+    }
+    if (caseName === "statusUpdate") {
+      const event = value;
+      if (typeof event.taskId !== "string" || !isRecord(event.status)) throw new Error("A2A_CALLBACK_INVALID_STATUS");
+      const timestamp = typeof event.status.timestamp === "string" ? event.status.timestamp : undefined;
+      return {
+        eventType: "statusUpdate",
+        taskId: event.taskId,
+        state: stateName({ status: event.status }),
+        ...(timestamp ? { timestamp } : {})
+      };
+    }
+    if (caseName === "artifactUpdate") {
+      const event = value;
+      if (typeof event.taskId !== "string" || !isRecord(event.artifact)) throw new Error("A2A_CALLBACK_INVALID_ARTIFACT");
+      return {
+        eventType: "artifactUpdate",
+        taskId: event.taskId,
+        outputText: collectText({ artifact: event.artifact }, maximumCharacters),
+        appendOutputText: true
+      };
+    }
+    throw new Error("A2A_CALLBACK_EVENT_UNSUPPORTED");
+  }
+
+  if (typeof value.id === "string" && isRecord(value.status)) {
+    const timestamp = typeof value.status.timestamp === "string" ? value.status.timestamp : undefined;
+    return {
+      eventType: "task",
+      taskId: value.id,
+      state: stateName(value),
+      ...(timestamp ? { timestamp } : {}),
+      outputText: collectText(value, maximumCharacters)
+    };
+  }
+  if (typeof value.taskId === "string" && isRecord(value.status)) {
+    const timestamp = typeof value.status.timestamp === "string" ? value.status.timestamp : undefined;
+    return {
+      eventType: "statusUpdate",
+      taskId: value.taskId,
+      state: stateName({ status: value.status }),
+      ...(timestamp ? { timestamp } : {})
+    };
+  }
+  if (typeof value.taskId === "string" && isRecord(value.artifact)) {
+    return {
+      eventType: "artifactUpdate",
+      taskId: value.taskId,
+      outputText: collectText({ artifact: value.artifact }, maximumCharacters),
+      appendOutputText: true
+    };
+  }
+  throw new Error("A2A_CALLBACK_EVENT_UNSUPPORTED");
+}
+
 export class RemoteA2AService {
   private readonly agents: RemoteAgent[];
 
