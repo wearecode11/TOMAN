@@ -262,7 +262,7 @@ export class MemoryAgentStore implements AgentStore {
       mandateRevocation: input.revocation,
       revokedAt: input.revokedAt,
       updatedAt: input.revokedAt,
-      pushNotifications: current.callbackId ? "failed" : current.pushNotifications,
+      pushNotifications: current.callbackId ? "revoked" : current.pushNotifications,
       callbackConfigured: current.callbackId ? false : current.callbackConfigured
     }));
     // Revoke the task-scoped callback credential atomically with the mandate.
