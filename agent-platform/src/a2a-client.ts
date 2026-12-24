@@ -105,13 +105,14 @@ function collectText(result: unknown): string[] {
 }
 
 function stateName(result: unknown): string {
-  if (!isRecord(result) || !isRecord(result.status) || typeof result.status.state !== "number") {
-    return "message";
-  }
+  if (!isRecord(result) || !isRecord(result.status)) return "message";
+  const status = result.status;
+  const state = status.state;
+  if (typeof state !== "number") return "message";
   const found = Object.entries(TaskState).find(([key, value]) =>
-    key.startsWith("TASK_STATE_") && value === result.status!.state
+    key.startsWith("TASK_STATE_") && value === state
   );
-  return found?.[0] ?? String(result.status.state);
+  return found?.[0] ?? String(state);
 }
 
 function stateCategory(state: string): DelegationState {
