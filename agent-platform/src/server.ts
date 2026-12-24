@@ -667,7 +667,23 @@ export async function createAgentPlatform(
   }));
 
   app.get("/v1/admin/a2a/agents/:id/preflight", authenticated, asyncRoute(async (req, res) => {
-    res.json(await remoteA2A.preflightRegistered(req.principal!, routeParam(req, "id")));
+    const actor = req.principal!;
+    const id = routeParam(req, "id");
+    const result = await remoteA2A.preflightRegistered(actor, id);
+    const proof = await tenantA2ARegistry.recordPreflight(actor, id, result);
+    res.json({ ...result, ...proof, activationWindowSeconds: 120 });
+  }));
+
+  app.post("/v1/admin/a2a/agents/:id/activate", authenticated, asyncRoute(async (req, res) => {
+    const body = z.object({
+      expectedRevision: z.number().int().min(1),
+      preflightDigest: z.string().regex(/^[0-9a-f]{64}$/),
+      confirmActivation: z.literal(true)
+    }).strict().parse(req.body);
+    const registration = await tenantA2ARegistry.activate(
+      req.principal!, routeParam(req, "id"), body
+    );
+    res.json({ registration, delegationEnabled: registration.enabled === true });
   }));
 
   app.patch("/v1/admin/a2a/agents/:id", authenticated, asyncRoute(async (req, res) => {
