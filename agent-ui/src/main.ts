@@ -63,6 +63,8 @@ type RemoteA2AAgent = {
   baseUrl: string;
   enabled: boolean;
   allowedSkills: string[];
+  mandateAcceptanceConfigured: boolean;
+  mandateAcceptanceRequired: boolean;
 };
 type RemoteA2AMandate = {
   purpose: string;
