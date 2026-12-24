@@ -10,7 +10,11 @@ import {
   type SendMessageRequest, type GetTaskRequest, type CancelTaskRequest,
   type TaskPushNotificationConfig
 } from "@a2a-js/sdk";
-import type { AgentStore, RemoteA2ACallbackCommitInput } from "./store.ts";
+import type {
+  AgentStore,
+  RemoteA2ACallbackCommitInput,
+  RemoteA2AMandateRevocationCommitInput
+} from "./store.ts";
 import type { Principal } from "./types.ts";
 
 const remoteAgentSchema = z.object({
