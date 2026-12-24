@@ -7,6 +7,7 @@ import { PostgresAgentStore } from "../src/store.ts";
 import type { AgentNotification } from "../src/notifications.ts";
 import { WorkflowService, type WorkflowRecord } from "../src/workflows.ts";
 import type { AgentAuditEvent, Principal } from "../src/types.ts";
+import { pendingApprovalDigest } from "../src/approvals.ts";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const encryptionKey = "ab".repeat(32);
@@ -628,4 +629,78 @@ test("PostgreSQL A2A callback inbox is encrypted, atomic, replay-safe and monoto
     [delegationId]
   );
   assert.equal(revocationAudit.rowCount, 1);
+
+  const approvalId = randomUUID();
+  const approvalCreatedAt = new Date().toISOString();
+  const purchaseApproval = {
+    id: approvalId,
+    tenantId,
+    ownerId,
+    toolName: "commerce.purchase",
+    risk: "external" as const,
+    summary: "Purchase 3 units with a maximum total of 125000 TOMAN",
+    input: {
+      schemaVersion: 1,
+      actionClass: "purchase_intent",
+      merchantRef: "merchant-pg-test",
+      productRef: "SKU-PG-1",
+      quantity: 3,
+      asset: "TOMAN",
+      maxTotal: "125000",
+      liveQuoteValidated: false,
+      executionRequiresFreshQuote: true
+    },
+    status: "pending" as const,
+    createdAt: approvalCreatedAt,
+    expiresAt: new Date(Date.now() + 60_000).toISOString()
+  };
+  await firstStore.put(tenantId, ownerId, "approval", approvalId, purchaseApproval);
+  const approvalDigest = pendingApprovalDigest(purchaseApproval);
+  const makeApprovalDecision = (decision: "approved" | "rejected") => {
+    const decidedAt = new Date().toISOString();
+    return {
+      tenantId,
+      ownerId,
+      approvalId,
+      expectedApprovalDigest: approvalDigest,
+      decision,
+      decidedAt,
+      audit: {
+        id: randomUUID(),
+        tenantId,
+        actorId: ownerId,
+        agentId: "mcp-approval-gate",
+        eventType: decision === "approved" ? "approval.accepted" : "approval.rejected",
+        targetId: approvalId,
+        inputDigest: approvalDigest,
+        outcome: decision === "approved" ? "success" as const : "denied" as const,
+        createdAt: decidedAt
+      }
+    };
+  };
+  const approvalRace = await Promise.all([
+    firstStore.decideApproval(makeApprovalDecision("approved")),
+    secondStore.decideApproval(makeApprovalDecision("rejected"))
+  ]);
+  assert.equal(approvalRace.filter((value) => value === "approved" || value === "rejected").length, 1);
+  assert.equal(approvalRace.filter((value) => value === "conflict").length, 1);
+  const decidedApproval = await secondStore.get<Record<string, unknown>>(
+    tenantId, ownerId, "approval", approvalId
+  );
+  assert.ok(decidedApproval?.status === "approved" || decidedApproval?.status === "rejected");
+  assert.equal(decidedApproval?.decisionBy, ownerId);
+  assert.equal(typeof decidedApproval?.decidedAt, "string");
+  const approvalAudit = await admin.query(
+    "SELECT event_type FROM toman_agent_audit WHERE target_id=$1 AND event_type IN ('approval.accepted','approval.rejected')",
+    [approvalId]
+  );
+  assert.equal(approvalAudit.rowCount, 1, "one atomic decision and one audit event must win");
+  const replayDecision = await firstStore.decideApproval(makeApprovalDecision("approved"));
+  assert.equal(replayDecision, "conflict", "a decided approval must not be replayed");
+  await admin.query(
+    "DELETE FROM toman_agent_records WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='approval' AND record_id=$3",
+    [tenantId, ownerId, approvalId]
+  );
+  await admin.query("DELETE FROM toman_agent_audit WHERE target_id=$1", [approvalId]);
+
 });

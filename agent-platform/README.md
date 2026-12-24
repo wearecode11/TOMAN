@@ -80,11 +80,34 @@ A2A discovery and authenticated RPC/HTTP+JSON routes are mounted when `AGENT_PUB
 - JSON-RPC endpoint: `/a2a/rpc`
 - HTTP+JSON endpoint: `/a2a`
 
-MCP is mounted only when both values are configured:
-- `AGENT_MCP_RESOURCE_URL`: canonical HTTPS resource URL, e.g. `https://agent-api.example.com/mcp`.
-- `AGENT_OAUTH_METADATA_JSON`: JSON Authorization Server metadata for the identity provider used to issue audience-bound, expiring MCP access tokens.
+MCP is mounted when either `AGENT_MCP_RESOURCE_URL` or `AGENT_OAUTH_METADATA_JSON` is set; both are then required and startup validates them. The MCP resource URL must be a canonical HTTPS URL ending in `/mcp`, for example `https://agent-api.example.com/mcp`. The external Authorization Server metadata must advertise its issuer, authorization endpoint, token endpoint, PKCE `S256`, supported token endpoint client-auth methods, and either Client ID Metadata Documents (CIMD), Dynamic Client Registration (DCR), or an explicitly administrator-enabled preconfigured client.
 
-The MCP JWT audience must match the configured resource URL. The MCP bearer verifier validates signature, issuer, audience and expiry via the same JWKS authenticator. The configured OAuth metadata describes the existing authorization server; this package does not implement a new OAuth authorization server.
+For production, configure all of the following against the same identity provider:
+```dotenv
+AGENT_PUBLIC_BASE_URL=https://agent-api.example.com
+AGENT_MCP_RESOURCE_URL=https://agent-api.example.com/mcp
+AGENT_TOKEN_ISSUER=https://identity.example.com/
+AGENT_TOKEN_AUDIENCE=https://agent-api.example.com/mcp
+AGENT_JWKS_URL=https://identity.example.com/.well-known/jwks.json
+AGENT_OAUTH_METADATA_JSON={"issuer":"https://identity.example.com/","authorization_endpoint":"https://identity.example.com/authorize","token_endpoint":"https://identity.example.com/token","code_challenge_methods_supported":["S256"],"token_endpoint_auth_methods_supported":["none","private_key_jwt"],"client_id_metadata_document_supported":true}
+```
+The JSON above is a configuration shape only; replace the example issuer/endpoints with the real provider's published metadata. The token must contain the exact MCP resource audience, a valid issuer and the per-user scopes granted by the identity provider. The MCP verifier uses the same JWKS/issuer/audience authenticator as the REST API; no second trust store or user-supplied tenant ID is accepted. Do not set `AGENT_OAUTH_PRECONFIGURED_CLIENT=true` unless an administrator has actually registered the ChatGPT client with the identity provider.
+
+The configured OAuth metadata describes an existing Authorization Server; this package does not implement a new OAuth Authorization Server, issue tokens or create ChatGPT credentials. OAuth discovery metadata is public, but every MCP request and tool call is bearer-authenticated. Production endpoints must use HTTPS. The default development bearer token is disabled in production.
+
+The MCP server exposes:
+- `get_profile`: a stable opaque profile ID scoped to the authenticated tenant/user (no name, email or other PII).
+- `toman_agent_chat`: a direct route into TOMAN's existing multi-agent coordinator.
+- The allowlisted platform tools for legal search, drafts, workflows and configured read-only integrations.
+- `commerce_purchase_request`: records the exact merchant/product reference, quantity, asset and maximum total as a pending approval; it does not fetch a live quote, verify stock, place an order or pay.
+- `toman_approval_status` and `toman_approval_decide`: view and decide an exact digest-bound request. Approval alone never dispatches it.
+- `toman_approval_dispatch`: advertised only when a Worker pool and server-registered executors exist; it additionally requires an explicit confirmation phrase, exact approved digest and, for purchase, `commerce:execute`.
+
+Each tool publishes its OAuth scope requirements and risk annotations. Missing scopes return an MCP `www-authenticate` challenge so a compatible client can request additional permission. Read-only tools are annotated read-only; approval and dispatch tools are not. TOMAN checks the scope again on the server for every call.
+
+To connect this server to ChatGPT, deploy the MCP endpoint to a public HTTPS host, configure the OAuth Authorization Server as above, register the ChatGPT OAuth client at that IdP (or enable CIMD/DCR there), and add the MCP server URL ending in `/mcp` to the ChatGPT connector/app configuration supported by the target ChatGPT workspace. Other MCP-compatible assistants can use the same endpoint. Merely adding the code or setting a URL in this repository does not connect ChatGPT: public deployment, real IdP client registration, token scopes and the host-side connector setup remain external steps.
+
+No live merchant catalog, pricing, inventory, carrier, bank, tax or payment adapter is registered in the stock server. There is no default ActionExecutor and the Worker pool is disabled by default. Purchase requests therefore remain pending approvals; there is no real purchase or token transfer yet.
 
 ### Outbound MCP connections
 

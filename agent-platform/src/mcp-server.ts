@@ -21,7 +21,12 @@ import { approvalExecutionDigest, pendingApprovalDigest } from "./approvals.ts";
 const PROFILE_RECORD_KIND = "mcp-profile";
 const APPROVAL_CONFIRMATION_PHRASE = "I CONFIRM THIS EXACT TOMAN REQUEST";
 const DISPATCH_CONFIRMATION_PHRASE = "I CONFIRM EXECUTION OF THIS EXACT APPROVED TOMAN REQUEST";
-const RAW_MCP_RESULT = Symbol("toman-raw-mcp-result");
+interface RawMcpToolResult {
+  __tomanRawMcpResult: true;
+  value: ReturnType<typeof scopeChallenge>;
+}
+
+type McpToolResult = Record<string, unknown> | RawMcpToolResult;
 
 const SUPPORTED_SCOPES = [
   "agent:chat", "agent:read",
@@ -159,8 +164,8 @@ function jsonResult(value: Record<string, unknown>) {
   };
 }
 
-function rawResult(value: Record<string, unknown>) {
-  return { [RAW_MCP_RESULT]: true, value } as unknown as Record<string, unknown>;
+function rawResult(value: ReturnType<typeof scopeChallenge>): RawMcpToolResult {
+  return { __tomanRawMcpResult: true, value };
 }
 
 function scopeChallenge(missingScopes: readonly string[], resourceMetadataUrl: string) {
@@ -287,7 +292,7 @@ export function mountMcp(
       zodSchema: any,
       scopes: readonly string[],
       annotations: Record<string, boolean>,
-      handler: (args: Record<string, unknown>) => Promise<Record<string, unknown>>,
+      handler: (args: Record<string, unknown>) => Promise<McpToolResult>,
       extraMeta: Record<string, unknown> = {},
       outputSchema?: Record<string, unknown>
     ) {
@@ -295,11 +300,14 @@ export function mountMcp(
       server.registerTool(
         name,
         { title, description, inputSchema: zodSchema, annotations: annotations as never, _meta: meta },
-        async (args) => {
+        async (args: unknown) => {
+          const parsedArgs = args as Record<string, unknown>;
           const missing = scopes.filter((scope) => !actor.scopes.includes(scope));
           if (missing.length) return scopeChallenge(missing, resourceMetadataUrl) as never;
-          const result = await handler(args as Record<string, unknown>);
-          if (result[RAW_MCP_RESULT] === true) return result.value as never;
+          const result = await handler(parsedArgs);
+          if ("__tomanRawMcpResult" in result && result.__tomanRawMcpResult === true) {
+            return result.value as never;
+          }
           return jsonResult(result) as never;
         }
       );
@@ -327,7 +335,7 @@ export function mountMcp(
       z.object({}).strict(),
       [],
       { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
-      async () => resolveStableMcpProfile(store, actor),
+      async () => ({ id: (await resolveStableMcpProfile(store, actor)).id }),
       { "openai/profile": true },
       { type: "object", properties: { id: { type: "string", minLength: 1 } }, required: ["id"], additionalProperties: false }
     );
@@ -398,7 +406,7 @@ export function mountMcp(
         annotationForRisk(definition.risk, definition.name),
         async (args) => {
           const executed = await tools.execute(actor, definition.name, args);
-          const base = executed.result && typeof executed.result === "object"
+          const base: Record<string, unknown> = executed.result && typeof executed.result === "object"
             ? { ...(executed.result as Record<string, unknown>) }
             : { value: executed.result };
           delete base.approval;
@@ -543,7 +551,7 @@ export function mountMcp(
           );
           if (!approval) return { status: "not_found" };
           if (approval.toolName === "commerce.purchase" && !actor.scopes.includes("commerce:execute")) {
-            return rawResult(scopeChallenge(["commerce:execute"], resourceMetadataUrl) as never);
+            return rawResult(scopeChallenge(["commerce:execute"], resourceMetadataUrl));
           }
           if (!execution.configuredExecutors().includes(approval.toolName)) {
             return { status: "executor_not_configured", actionType: approval.toolName };
