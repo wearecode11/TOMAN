@@ -1213,10 +1213,11 @@ test("outbound A2A transport bounds requests and exposes a distinct timeout erro
       "https://agent.example.com/rpc", "test-secret", 10
     );
     const pending = outbound("https://agent.example.com/rpc", { method: "POST" });
-    // AbortSignal.timeout() uses an unreferenced timer in Node. Keep the test
-    // process alive until the timeout fires, then assert the classified error.
+    // Attach the rejection assertion immediately, then keep Node alive because
+    // AbortSignal.timeout() uses an unreferenced timer.
+    const rejection = assert.rejects(() => pending, /REMOTE_A2A_REQUEST_TIMEOUT/);
     await new Promise((resolve) => setTimeout(resolve, 30));
-    await assert.rejects(() => pending, /REMOTE_A2A_REQUEST_TIMEOUT/);
+    await rejection;
   } finally {
     globalThis.fetch = originalFetch;
   }
