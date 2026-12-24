@@ -946,49 +946,6 @@ async function signA2AMessage(privateKey: CryptoKey, message: string): Promise<s
   return a2aBytesToBase64Url(new Uint8Array(signature));
 }
 
-function createA2AMandateMessage(input: {
-  tenantId: string;
-  ownerId: string;
-  integrationId: string;
-  task: string;
-  mandateNonce: string;
-  mandate: {
-    purpose: string;
-    dataClasses: Array<"public" | "business_confidential" | "personal_data">;
-    allowedOutputs: Array<"analysis" | "draft" | "structured_data" | "status_updates">;
-    expiresAt: string;
-    maxOutputCharacters: number;
-  };
-}): string {
-  const mandate = {
-    purpose: input.mandate.purpose.trim(),
-    dataClasses: [...input.mandate.dataClasses],
-    allowedOutputs: [...input.mandate.allowedOutputs],
-    expiresAt: new Date(Date.parse(input.mandate.expiresAt)).toISOString(),
-    maxOutputCharacters: input.mandate.maxOutputCharacters,
-    nonDelegableActions: A2A_NON_DELEGABLE_ACTIONS
-  };
-  const taskDigest = a2aBytesToHex(new Uint8Array(
-    // Digest is performed asynchronously in signA2ADelegation below.
-    new ArrayBuffer(0)
-  ));
-  void taskDigest;
-  const canonicalTask = JSON.stringify({
-    integrationId: input.integrationId,
-    skillId: null,
-    task: input.task
-  });
-  return a2aStableJson({
-    domain: "TOMAN-A2A-MANDATE-V1",
-    tenantId: input.tenantId,
-    ownerId: input.ownerId,
-    integrationId: input.integrationId,
-    canonicalTask,
-    mandate,
-    mandateNonce: input.mandateNonce
-  });
-}
-
 async function signA2ADelegation(input: {
   privateKey: CryptoKey;
   tenantId: string;
