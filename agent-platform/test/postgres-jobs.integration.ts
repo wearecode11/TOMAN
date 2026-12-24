@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { PostgresAgentJobQueue } from "../src/jobs.ts";
 import { PostgresAgentStore } from "../src/store.ts";
@@ -268,4 +268,117 @@ test("PostgreSQL WorkflowRecord compare-and-swap is atomic across independent st
     Buffer.from(persistedNotification.rows[0]!.payload_ciphertext).includes(Buffer.from(linkedNotifications[0]!.message)),
     false
   );
+});
+
+
+test("PostgreSQL A2A callback inbox is encrypted, atomic, replay-safe and monotonic", {
+  skip: !databaseUrl
+}, async (t) => {
+  if (!databaseUrl) return;
+  const admin = new Pool({ connectionString: databaseUrl, max: 2 });
+  const firstStore = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: encryptionKey });
+  const secondStore = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: encryptionKey });
+  const tenantId = "pg-a2a-tenant";
+  const ownerId = "pg-a2a-owner";
+  const delegationId = randomUUID();
+  const eventTimestamp = new Date().toISOString();
+  const eventId = createHash("sha256").update("callback-event-one").digest("hex");
+  const staleEventId = createHash("sha256").update("callback-event-stale").digest("hex");
+  t.after(async () => {
+    await Promise.allSettled([firstStore.close(), secondStore.close()]);
+    await admin.query("DELETE FROM toman_agent_audit WHERE target_id=$1", [delegationId]);
+    await admin.query(
+      "DELETE FROM toman_agent_records WHERE tenant_id=$1 AND owner_id=$2 AND record_id IN ($3,$4) AND record_kind IN ('remote-a2a-delegation','remote-a2a-callback')",
+      [tenantId, ownerId, delegationId, eventId]
+    );
+    await admin.query(
+      "DELETE FROM toman_agent_records WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='remote-a2a-callback' AND record_id=$3",
+      [tenantId, ownerId, staleEventId]
+    );
+    await admin.end();
+  });
+  await firstStore.initialize();
+  await secondStore.initialize();
+  await firstStore.put(tenantId, ownerId, "remote-a2a-delegation", delegationId, {
+    id: delegationId,
+    tenantId,
+    ownerId,
+    integrationId: "partner-agent",
+    remoteTaskId: "remote-task-callback-1",
+    resourceType: "task",
+    state: "TASK_STATE_SUBMITTED",
+    stateCategory: "submitted",
+    outputText: [],
+    remoteEventTimestamp: undefined,
+    updatedAt: new Date().toISOString()
+  });
+
+  const makeInput = (id: string, timestamp: string, state: string, bodyText: string) => ({
+    tenantId,
+    ownerId,
+    delegationId,
+    expectedRemoteTaskId: "remote-task-callback-1",
+    eventId: id,
+    eventDigest: createHash("sha256").update(bodyText).digest("hex"),
+    eventType: "statusUpdate",
+    eventTimestamp: timestamp,
+    receivedAt: new Date().toISOString(),
+    patch: { state, stateCategory: state === "TASK_STATE_WORKING" ? "working" : "submitted" },
+    audit: {
+      id: randomUUID(),
+      tenantId,
+      actorId: ownerId,
+      agentId: "remote-a2a",
+      eventType: "a2a.remote_task.callback_received",
+      targetId: delegationId,
+      inputDigest: createHash("sha256").update(bodyText).digest("hex"),
+      outcome: "success" as const,
+      createdAt: new Date().toISOString()
+    }
+  });
+
+  const [first, second] = await Promise.all([
+    firstStore.commitRemoteA2ACallback(makeInput(
+      eventId, eventTimestamp, "TASK_STATE_WORKING", "CALLBACK PRIVATE TEXT SHOULD NOT BE STORED"
+    )),
+    secondStore.commitRemoteA2ACallback(makeInput(
+      eventId, eventTimestamp, "TASK_STATE_WORKING", "CALLBACK PRIVATE TEXT SHOULD NOT BE STORED"
+    ))
+  ]);
+  assert.deepEqual(new Set([first, second]), new Set(["applied", "duplicate"]));
+  const saved = await firstStore.get<Record<string, unknown>>(
+    tenantId, ownerId, "remote-a2a-delegation", delegationId
+  );
+  assert.equal(saved?.stateCategory, "working");
+  assert.equal(saved?.remoteEventTimestamp, eventTimestamp);
+  const receipts = await firstStore.list<Record<string, unknown>>(
+    tenantId, ownerId, "remote-a2a-callback"
+  );
+  assert.equal(receipts.length, 1);
+  assert.equal(receipts[0]?.result, "applied");
+  const encryptedReceipt = await admin.query(
+    "SELECT payload_ciphertext FROM toman_agent_records WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='remote-a2a-callback' AND record_id=$3",
+    [tenantId, ownerId, eventId]
+  );
+  assert.equal(encryptedReceipt.rowCount, 1);
+  assert.equal(
+    Buffer.from(encryptedReceipt.rows[0]!.payload_ciphertext).includes(Buffer.from("CALLBACK PRIVATE TEXT SHOULD NOT BE STORED")),
+    false
+  );
+
+  const stale = await firstStore.commitRemoteA2ACallback(makeInput(
+    staleEventId, new Date(Date.parse(eventTimestamp) - 30_000).toISOString(),
+    "TASK_STATE_SUBMITTED", "older callback event"
+  ));
+  assert.equal(stale, "stale");
+  const stillWorking = await secondStore.get<Record<string, unknown>>(
+    tenantId, ownerId, "remote-a2a-delegation", delegationId
+  );
+  assert.equal(stillWorking?.stateCategory, "working");
+  const audit = await admin.query(
+    "SELECT event_type FROM toman_agent_audit WHERE target_id=$1 AND event_type LIKE 'a2a.remote_task.callback%'",
+    [delegationId]
+  );
+  assert.equal(audit.rowCount, 2);
+  assert.ok(audit.rows.some((row) => row.event_type === "a2a.remote_task.callback_stale"));
 });
