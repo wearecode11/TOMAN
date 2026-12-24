@@ -110,7 +110,7 @@ export async function createAgentPlatform(
     }
     next();
   });
-  app.use(express.json({ limit: "1mb" }));
+  app.use(express.json({ limit: "1mb", type: ["application/json", "application/a2a+json"] }));
 
   const rate = new Map<string, { startedAt: number; count: number }>();
   app.use((req, res, next) => {
