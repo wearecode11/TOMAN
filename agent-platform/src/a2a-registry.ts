@@ -36,7 +36,7 @@ export interface TenantA2ARegistration {
   agentCardVerificationKeyId?: string;
   agentCardSignatureRequired: true;
   enabled: boolean;
-  status: "registered_not_activated" | "removed";
+  status: "registered_not_activated" | "active" | "removed";
   createdBy: string;
   createdAt: string;
   updatedAt: string;
