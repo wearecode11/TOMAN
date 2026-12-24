@@ -815,12 +815,34 @@ export class TomanAgentClient {
     return this.request("/v1/integrations/a2a");
   }
 
+  async getA2AOwnerSigningKeyStatus(): Promise<A2AOwnerSigningKeyStatus> {
+    return this.request("/v1/integrations/a2a/mandate-keys/active");
+  }
+
+  async createA2AOwnerSigningKeyChallenge(): Promise<A2AOwnerSigningKeyChallenge> {
+    return this.request("/v1/integrations/a2a/mandate-keys/challenge", {
+      method: "POST", body: JSON.stringify({})
+    });
+  }
+
+  async registerA2AOwnerSigningKey(input: {
+    challengeId: string;
+    publicKeyJwk: A2AOwnerPublicJwk;
+    proofSignature: string;
+  }): Promise<{ configured: true; keyId: string; algorithm: "ECDSA-P256-SHA256"; createdAt: string }> {
+    return this.request("/v1/integrations/a2a/mandate-keys/register", {
+      method: "POST", body: JSON.stringify(input)
+    });
+  }
+
   async delegateToRemoteAgent(input: {
     integrationId: string;
     task: string;
     confirmExternalDataSharing: true;
     confirmMandate: true;
     mandate: Omit<A2ADelegationMandate, "nonDelegableActions">;
+    mandateNonce: string;
+    ownerSignature: { keyId: string; signature: string };
     skillId?: string;
   }): Promise<A2ADelegationResult> {
     const { integrationId, ...body } = input;
