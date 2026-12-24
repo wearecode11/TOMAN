@@ -36,7 +36,7 @@ export interface TenantA2ARegistration {
   agentCardVerificationKeyId?: string;
   agentCardSignatureRequired: true;
   enabled: boolean;
-  status: "registered_not_activated";
+  status: "registered_not_activated" | "removed";
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -105,11 +105,19 @@ export class TenantA2ARegistry {
     validatePublicKey(parsed.agentCardVerificationPublicKeyJwk);
     const now = new Date().toISOString();
     const registration: TenantA2ARegistration = {
-      ...parsed,
-      baseUrl,
+      id: parsed.id,
       tenantId: actor.tenantId,
+      name: parsed.name,
+      baseUrl,
+      tokenEnv: parsed.tokenEnv,
+      allowedSkills: parsed.allowedSkills,
+      mandateAcceptancePublicKeyJwk: parsed.mandateAcceptancePublicKeyJwk,
       mandateAcceptanceRequired: true,
+      agentCardVerificationPublicKeyJwk: parsed.agentCardVerificationPublicKeyJwk,
+      ...(parsed.agentCardVerificationKeyId
+        ? { agentCardVerificationKeyId: parsed.agentCardVerificationKeyId } : {}),
       agentCardSignatureRequired: true,
+      enabled: false,
       status: "registered_not_activated",
       createdBy: actor.subject,
       createdAt: now,
@@ -134,10 +142,16 @@ export class TenantA2ARegistry {
     const current = await this.owned(actor, id);
     const parsed = registrationSchema.omit({ id: true }).partial().strict().parse(input);
     if (parsed.enabled === true) throw new Error("A2A_REGISTRY_ACTIVATION_REQUIRES_PINNED_TRANSPORT");
+    const {
+      agentCardVerificationKeyId,
+      ...requiredUpdates
+    } = parsed;
     const next: TenantA2ARegistration = {
       ...current,
-      ...parsed,
+      ...requiredUpdates,
       baseUrl: parsed.baseUrl ? normalizeEndpoint(parsed.baseUrl) : current.baseUrl,
+      ...(parsed.agentCardVerificationKeyId
+        ? { agentCardVerificationKeyId } : {}),
       ...(parsed.mandateAcceptancePublicKeyJwk
         ? { mandateAcceptancePublicKeyJwk: parsed.mandateAcceptancePublicKeyJwk } : {}),
       ...(parsed.agentCardVerificationPublicKeyJwk
