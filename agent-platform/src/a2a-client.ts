@@ -979,6 +979,7 @@ export class RemoteA2AService {
         createdAt: receivedAt
       }
     });
+    if (result === "revoked") throw new Error("REMOTE_A2A_MANDATE_REVOKED");
     return { status: result, delegationId: record.id, eventType: parsed.eventType };
   }
 
