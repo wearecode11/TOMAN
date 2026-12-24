@@ -308,7 +308,7 @@ export function mountMcp(
           if ("__tomanRawMcpResult" in result && result.__tomanRawMcpResult === true) {
             return result.value as never;
           }
-          return jsonResult(result) as never;
+          return jsonResult(result as Record<string, unknown>) as never;
         }
       );
       manifest.push({
