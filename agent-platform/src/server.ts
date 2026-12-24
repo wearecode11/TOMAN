@@ -673,6 +673,12 @@ export async function createAgentPlatform(
     res.json(result);
   }));
 
+  app.get("/v1/integrations/a2a/submission-attempts/:attemptId", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["a2a:read"]);
+    const attempt = await remoteA2A.getSubmissionAttempt(req.principal!, routeParam(req, "attemptId"));
+    res.json({ attempt, retry: "not_automatically_safe" });
+  }));
+
   app.get("/v1/integrations/a2a/tasks", authenticated, asyncRoute(async (req, res) => {
     requireScopes(req, ["a2a:read"]);
     const limit = typeof req.query.limit === "string" ? Number(req.query.limit) : 30;
@@ -747,6 +753,7 @@ export async function createAgentPlatform(
     const message = error instanceof Error ? error.message : "INTERNAL_ERROR";
     const status = error instanceof AuthenticationError || message === "REMOTE_A2A_CALLBACK_UNAUTHORIZED" ? 401 :
       message.startsWith("INSUFFICIENT_SCOPE") ? 403 :
+      message === "REMOTE_A2A_SUBMISSION_ATTEMPT_NOT_FOUND" ||
       message === "REMOTE_A2A_CALLBACK_NOT_FOUND" || message === "REMOTE_A2A_CALLBACK_BINDING_NOT_FOUND" ||
       message === "REMOTE_A2A_MANDATE_BINDING_NOT_FOUND" || message === "A2A_OWNER_KEY_CHALLENGE_NOT_FOUND" ||
       message === "CONVERSATION_NOT_FOUND" || message === "WORKFLOW_NOT_FOUND" || message === "APPROVAL_NOT_FOUND" ||
@@ -759,6 +766,11 @@ export async function createAgentPlatform(
       message === "APPROVAL_DECISION_CONFLICT" ? 409 :
       message === "MODEL_PROVIDER_NOT_CONFIGURED" || message === "EXECUTOR_NOT_CONFIGURED" || message === "EXECUTION_WORKER_DISABLED" ? 503 :
       422;
+    if (message.startsWith("REMOTE_A2A_SUBMISSION_OUTCOME_UNKNOWN:")) {
+      const attemptId = message.slice("REMOTE_A2A_SUBMISSION_OUTCOME_UNKNOWN:".length);
+      res.status(502).json({ error: "REMOTE_A2A_SUBMISSION_OUTCOME_UNKNOWN", attemptId });
+      return;
+    }
     if (status >= 500) {
       res.status(status).json({ error: status === 503 ? message : "INTERNAL_ERROR" });
     } else {
