@@ -704,3 +704,67 @@ test("PostgreSQL A2A callback inbox is encrypted, atomic, replay-safe and monoto
   await admin.query("DELETE FROM toman_agent_audit WHERE target_id=$1", [approvalId]);
 
 });
+
+test("PostgreSQL A2A submission journal is encrypted, owner-scoped and single-writer", {
+  skip: !databaseUrl
+}, async (t) => {
+  if (!databaseUrl) return;
+  const admin = new Pool({ connectionString: databaseUrl, max: 2 });
+  const firstStore = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: encryptionKey });
+  const secondStore = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: encryptionKey });
+  const tenantId = "pg-a2a-submission-tenant";
+  const ownerId = "pg-a2a-submission-owner";
+  const attemptId = randomUUID();
+  const record = {
+    id: attemptId,
+    tenantId,
+    ownerId,
+    integrationId: "partner-agent",
+    messageId: randomUUID(),
+    taskDigest: createHash("sha256").update("submission-task").digest("hex"),
+    mandateDigest: createHash("sha256").update("submission-mandate").digest("hex"),
+    status: "submission_unknown" as const,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    lastErrorCode: "REMOTE_A2A_REQUEST_TIMEOUT" as const
+  };
+  t.after(async () => {
+    await Promise.allSettled([firstStore.close(), secondStore.close()]);
+    await admin.query(
+      "DELETE FROM toman_agent_records WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='remote-a2a-submission-attempt' AND record_id=$3",
+      [tenantId, ownerId, attemptId]
+    );
+    await admin.end();
+  });
+  await firstStore.initialize();
+  await secondStore.initialize();
+
+  const [createdA, createdB] = await Promise.all([
+    firstStore.putIfAbsent(tenantId, ownerId, "remote-a2a-submission-attempt", attemptId, record),
+    secondStore.putIfAbsent(tenantId, ownerId, "remote-a2a-submission-attempt", attemptId, record)
+  ]);
+  assert.deepEqual(new Set([createdA, createdB]), new Set([true, false]));
+
+  const persisted = await secondStore.get<typeof record>(
+    tenantId, ownerId, "remote-a2a-submission-attempt", attemptId
+  );
+  assert.deepEqual(persisted, record);
+  assert.equal(await secondStore.get(
+    "different-tenant", ownerId, "remote-a2a-submission-attempt", attemptId
+  ), undefined);
+  assert.equal(await secondStore.get(
+    tenantId, "different-owner", "remote-a2a-submission-attempt", attemptId
+  ), undefined);
+
+  const encrypted = await admin.query(
+    "SELECT payload_ciphertext FROM toman_agent_records WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='remote-a2a-submission-attempt' AND record_id=$3",
+    [tenantId, ownerId, attemptId]
+  );
+  assert.equal(encrypted.rowCount, 1);
+  assert.ok(Buffer.isBuffer(encrypted.rows[0]!.payload_ciphertext));
+  assert.equal(
+    Buffer.from(encrypted.rows[0]!.payload_ciphertext).includes(Buffer.from(record.messageId)),
+    false,
+    "stable A2A message identifiers must remain encrypted at rest"
+  );
+});
