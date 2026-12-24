@@ -282,6 +282,22 @@ interface RemoteA2ACallbackRoute {
   expiresAt: string;
 }
 
+export interface RemoteA2ASubmissionAttemptRecord {
+  id: string;
+  tenantId: string;
+  ownerId: string;
+  integrationId: string;
+  messageId: string;
+  taskDigest: string;
+  mandateDigest: string;
+  status: "submission_unknown" | "remote_responded" | "submitted";
+  createdAt: string;
+  updatedAt: string;
+  remoteTaskId?: string;
+  delegationId?: string;
+  lastErrorCode?: "REMOTE_A2A_REQUEST_TIMEOUT" | "REMOTE_A2A_TRANSPORT_ERROR";
+}
+
 export interface RemoteA2ACallbackResult {
   status: "applied" | "stale" | "duplicate" | "revoked" | "credential_rotated";
   delegationId: string;
@@ -1247,6 +1263,24 @@ export class RemoteA2AService {
     return { tasks: records.slice(0, limit) };
   }
 
+  async getSubmissionAttempt(
+    actor: Principal,
+    id: string
+  ): Promise<RemoteA2ASubmissionAttemptRecord> {
+    if (!actor.scopes.includes("a2a:read")) throw new Error("INSUFFICIENT_SCOPE:a2a:read");
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
+      throw new Error("REMOTE_A2A_SUBMISSION_ATTEMPT_NOT_FOUND");
+    }
+    const attempt = await this.store.get<RemoteA2ASubmissionAttemptRecord>(
+      actor.tenantId, actor.subject, "remote-a2a-submission-attempt", id
+    );
+    if (!attempt || attempt.id !== id || attempt.tenantId !== actor.tenantId ||
+        attempt.ownerId !== actor.subject) {
+      throw new Error("REMOTE_A2A_SUBMISSION_ATTEMPT_NOT_FOUND");
+    }
+    return attempt;
+  }
+
   async getTask(actor: Principal, id: string): Promise<RemoteA2ADelegationRecord> {
     if (!actor.scopes.includes("a2a:read")) throw new Error("INSUFFICIENT_SCOPE:a2a:read");
     return this.ownedRecord(actor, id);
@@ -1309,6 +1343,25 @@ export class RemoteA2AService {
         mandateDigest, createdAt: submittedAt }
     );
     if (!nonceReserved) throw new Error("A2A_MANDATE_SIGNATURE_REPLAYED");
+    const attemptId = input.mandateNonce;
+    const messageId = randomUUID();
+    const attemptCreatedAt = new Date().toISOString();
+    const attempt: RemoteA2ASubmissionAttemptRecord = {
+      id: attemptId,
+      tenantId: actor.tenantId,
+      ownerId: actor.subject,
+      integrationId: agent.id,
+      messageId,
+      taskDigest: taskDigest(input),
+      mandateDigest,
+      status: "submission_unknown",
+      createdAt: attemptCreatedAt,
+      updatedAt: attemptCreatedAt
+    };
+    const attemptCreated = await this.store.putIfAbsent(
+      actor.tenantId, actor.subject, "remote-a2a-submission-attempt", attemptId, attempt
+    );
+    if (!attemptCreated) throw new Error("A2A_MANDATE_SIGNATURE_REPLAYED");
     const mandateSignature = {
       algorithm: "ECDSA-P256-SHA256" as const,
       keyId: ownerKey.keyId,
@@ -1364,7 +1417,7 @@ export class RemoteA2AService {
       tenant: "",
       metadata: {},
       message: {
-        messageId: randomUUID(),
+        messageId,
         role: Role.ROLE_USER,
         parts: [{
           content: { $case: "text", value: delegatedText },
@@ -1387,8 +1440,23 @@ export class RemoteA2AService {
       },
       configuration: undefined
     };
-    const result = await client.sendMessage(message);
-    const resource = taskResource(result);
+    let result: Awaited<ReturnType<typeof client.sendMessage>>;
+    let resource: ReturnType<typeof taskResource>;
+    try {
+      result = await client.sendMessage(message);
+      resource = taskResource(result);
+    } catch (error) {
+      attempt.updatedAt = new Date().toISOString();
+      attempt.lastErrorCode = error instanceof Error && error.message === "REMOTE_A2A_REQUEST_TIMEOUT"
+        ? "REMOTE_A2A_REQUEST_TIMEOUT"
+        : "REMOTE_A2A_TRANSPORT_ERROR";
+      await this.store.put(actor.tenantId, actor.subject, "remote-a2a-submission-attempt", attemptId, attempt);
+      throw new Error(`REMOTE_A2A_SUBMISSION_OUTCOME_UNKNOWN:${attemptId}`, { cause: error });
+    }
+    attempt.status = "remote_responded";
+    attempt.remoteTaskId = resource.id;
+    attempt.updatedAt = new Date().toISOString();
+    await this.store.put(actor.tenantId, actor.subject, "remote-a2a-submission-attempt", attemptId, attempt);
     const counterpartyAcceptance = verifyCounterpartyAcceptance({
       agent,
       tenantId: actor.tenantId,
@@ -1463,6 +1531,11 @@ export class RemoteA2AService {
       ...(resource.resourceType === "task" ? { lastSyncedAt: now } : {})
     };
     await this.store.put(actor.tenantId, actor.subject, "remote-a2a-delegation", record.id, record);
+    attempt.status = "submitted";
+    attempt.delegationId = record.id;
+    attempt.remoteTaskId = record.remoteTaskId;
+    attempt.updatedAt = new Date().toISOString();
+    await this.store.put(actor.tenantId, actor.subject, "remote-a2a-submission-attempt", attemptId, attempt);
 
     if (callbackId && callbackToken && callbackTokenHash && taskCallbackBaseUrl) {
       const route: RemoteA2ACallbackRoute = {
