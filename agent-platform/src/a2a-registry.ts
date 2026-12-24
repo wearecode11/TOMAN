@@ -144,23 +144,24 @@ export class TenantA2ARegistry {
     if (parsed.enabled === true) throw new Error("A2A_REGISTRY_ACTIVATION_REQUIRES_PINNED_TRANSPORT");
     const {
       agentCardVerificationKeyId,
+      mandateAcceptancePublicKeyJwk,
+      agentCardVerificationPublicKeyJwk,
+      enabled,
       ...requiredUpdates
     } = parsed;
     const next: TenantA2ARegistration = {
       ...current,
       ...requiredUpdates,
+      ...(enabled === false ? { enabled: false } : {}),
       baseUrl: parsed.baseUrl ? normalizeEndpoint(parsed.baseUrl) : current.baseUrl,
-      ...(parsed.agentCardVerificationKeyId
-        ? { agentCardVerificationKeyId } : {}),
-      ...(parsed.mandateAcceptancePublicKeyJwk
-        ? { mandateAcceptancePublicKeyJwk: parsed.mandateAcceptancePublicKeyJwk } : {}),
-      ...(parsed.agentCardVerificationPublicKeyJwk
-        ? { agentCardVerificationPublicKeyJwk: parsed.agentCardVerificationPublicKeyJwk } : {}),
+      ...(agentCardVerificationKeyId ? { agentCardVerificationKeyId } : {}),
+      ...(mandateAcceptancePublicKeyJwk ? { mandateAcceptancePublicKeyJwk } : {}),
+      ...(agentCardVerificationPublicKeyJwk ? { agentCardVerificationPublicKeyJwk } : {}),
       updatedAt: new Date().toISOString(),
       status: "registered_not_activated"
     };
-    if (parsed.mandateAcceptancePublicKeyJwk) validatePublicKey(parsed.mandateAcceptancePublicKeyJwk);
-    if (parsed.agentCardVerificationPublicKeyJwk) validatePublicKey(parsed.agentCardVerificationPublicKeyJwk);
+    if (mandateAcceptancePublicKeyJwk) validatePublicKey(mandateAcceptancePublicKeyJwk);
+    if (agentCardVerificationPublicKeyJwk) validatePublicKey(agentCardVerificationPublicKeyJwk);
     await this.store.put(actor.tenantId, REGISTRY_OWNER, RECORD_KIND, id, next);
     await this.audit(actor, "a2a.registry.updated", id, next);
     return this.publicView(next);
