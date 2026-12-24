@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { PostgresAgentJobQueue } from "../src/jobs.ts";
 import { PostgresAgentStore } from "../src/store.ts";
+import { TenantA2ARegistry } from "../src/a2a-registry.ts";
 import type { AgentNotification } from "../src/notifications.ts";
 import { WorkflowService, type WorkflowRecord } from "../src/workflows.ts";
 import type { AgentAuditEvent, Principal } from "../src/types.ts";
