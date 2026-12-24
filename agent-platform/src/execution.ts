@@ -56,7 +56,8 @@ function approvalDigest(approval: PendingApproval): string {
     input: approval.input,
     status: approval.status,
     decidedAt: approval.decidedAt ?? null,
-    decisionBy: approval.decisionBy ?? null
+    decisionBy: approval.decisionBy ?? null,
+    expiresAt: approval.expiresAt
   })).digest("hex");
 }
 
@@ -134,6 +135,20 @@ export class ExecutionGateway {
     return job;
   }
 
+  async auditJob(job: AgentJob, eventType: string, outcome: "success" | "pending" | "failure"): Promise<void> {
+    await this.store.appendAudit({
+      id: randomUUID(),
+      tenantId: job.tenantId,
+      actorId: job.ownerId,
+      agentId: "execution-worker",
+      eventType,
+      targetId: job.id,
+      inputDigest: createHash("sha256").update(job.idempotencyKey).digest("hex"),
+      outcome,
+      createdAt: new Date().toISOString()
+    });
+  }
+
   async execute(job: AgentJob, signal: AbortSignal): Promise<unknown> {
     if (job.jobType !== "approved_action") throw new PermanentExecutionError("UNSUPPORTED_JOB_TYPE");
     const payload = job.payload as Partial<ApprovedActionPayload>;
@@ -143,6 +158,9 @@ export class ExecutionGateway {
     const approval = await this.store.get<PendingApproval>(job.tenantId, job.ownerId, "approval", payload.approvalId);
     if (!approval || approval.status !== "approved" || !approval.decidedAt || !approval.decisionBy) {
       throw new PermanentExecutionError("APPROVAL_NO_LONGER_VALID");
+    }
+    if (Date.parse(approval.expiresAt) <= Date.now()) {
+      throw new PermanentExecutionError("APPROVAL_EXPIRED_BEFORE_EXECUTION");
     }
     if (approvalDigest(approval) !== payload.approvalDigest) {
       throw new PermanentExecutionError("APPROVAL_PARAMETERS_CHANGED");
@@ -205,14 +223,17 @@ export class AgentJobWorker {
       const result = await this.gateway.execute(job, controller.signal);
       if (leaseLost || controller.signal.aborted) throw new PermanentExecutionError("JOB_LEASE_LOST");
       await this.queue.complete(job.id, this.config.workerId, result);
+      await this.gateway.auditJob(job, "execution.job_succeeded", "success");
     } catch (error) {
-      if (leaseLost) return true;
+      if (leaseLost || (controller.signal.aborted && controller.signal.reason instanceof Error && controller.signal.reason.message === "WORKER_SHUTDOWN")) return true;
       const code = safeExecutorError(error);
       if (error instanceof RetryableExecutionError) {
         const delay = Math.min(300_000, 1_000 * (2 ** Math.max(0, job.attempts - 1)));
         await this.queue.retry(job.id, this.config.workerId, code, delay);
+        await this.gateway.auditJob(job, "execution.job_retry_scheduled", "pending");
       } else {
         await this.queue.fail(job.id, this.config.workerId, code);
+        await this.gateway.auditJob(job, "execution.job_failed", "failure");
       }
     } finally {
       clearInterval(heartbeat);
