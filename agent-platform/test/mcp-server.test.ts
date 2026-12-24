@@ -455,7 +455,7 @@ test("MCP HTTP endpoint publishes OAuth resource metadata, ChatGPT tool scopes a
       }
     }, true);
     const handoffResult = handoff.json.result as {
-      structuredContent?: { ownerPortalUrl: string; expiresAt: string; securityBoundary: string };
+      structuredContent?: { ownerPortalUrl: string; handoffId: string; expiresAt: string; securityBoundary: string };
     };
     assert.equal(handoffResult.structuredContent?.ownerPortalUrl,
       "https://toman.example.test/#a2a?handoff=" + "h".repeat(43));
