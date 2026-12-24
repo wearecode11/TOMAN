@@ -96,7 +96,7 @@ export class TenantA2ARegistry {
     }));
   }
 
-  async register(actor: Principal, input: unknown): Promise<{ registration: ReturnType<TenantA2ARegistry["publicView"]> }> {
+  async register(actor: Principal, input: unknown) {
     requireTenantAdmin(actor);
     const parsed = registrationSchema.parse(input);
     if (parsed.enabled) throw new Error("A2A_REGISTRY_ACTIVATION_REQUIRES_PINNED_TRANSPORT");
