@@ -78,6 +78,10 @@ export interface AgentChatResponse {
   attachments: AgentAttachmentMetadata[];
 }
 
+export type AgentChatStreamEvent =
+  | { type: "delta"; text: string }
+  | { type: "complete"; response: AgentChatResponse };
+
 export interface LegalSourceSearchResponse {
   query: string;
   jurisdiction: string;
@@ -175,6 +179,99 @@ export class TomanAgentClient {
 
   async chat(input: { message: string; conversationId?: string; attachmentIds?: string[] }): Promise<AgentChatResponse> {
     return this.request("/v1/agent/chat", { method: "POST", body: JSON.stringify(input) });
+  }
+
+  /**
+   * Streams assistant text deltas and then yields the complete structured chat result.
+   * The access token is requested for each call and is never persisted by the SDK.
+   */
+  async *chatStream(
+    input: { message: string; conversationId?: string; attachmentIds?: string[] },
+    signal?: AbortSignal
+  ): AsyncGenerator<AgentChatStreamEvent, void, void> {
+    const token = await this.getAccessToken();
+    if (!token) throw new Error("ACCESS_TOKEN_REQUIRED");
+    const response = await this.fetchImpl(`${this.baseUrl}/v1/agent/chat/stream`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        accept: "text/event-stream",
+        "content-type": "application/json"
+      },
+      body: JSON.stringify(input),
+      cache: "no-store",
+      ...(signal ? { signal } : {})
+    });
+
+    if (!response.ok) {
+      const body: unknown = await response.json().catch(() => ({}));
+      const code = body && typeof body === "object" && "error" in body && typeof body.error === "string"
+        ? body.error : "AGENT_API_ERROR";
+      throw new TomanAgentApiError(response.status, code);
+    }
+    if (!response.body) throw new TomanAgentApiError(502, "AGENT_STREAM_BODY_MISSING");
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let receivedBytes = 0;
+    let completed = false;
+    const maxBytes = 8 * 1024 * 1024;
+
+    const parseFrame = (frame: string): AgentChatStreamEvent | { type: "error"; code: string } | null => {
+      let event = "message";
+      const data: string[] = [];
+      for (const line of frame.split(/\\r?\\n/)) {
+        if (line.startsWith("event:")) event = line.slice(6).trim();
+        else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+      }
+      if (!data.length) return null;
+      let payload: unknown;
+      try {
+        payload = JSON.parse(data.join("\\n"));
+      } catch {
+        throw new TomanAgentApiError(502, "AGENT_STREAM_INVALID_EVENT");
+      }
+      if (!payload || typeof payload !== "object") return null;
+      if (event === "delta" && "text" in payload && typeof payload.text === "string") {
+        return { type: "delta", text: payload.text };
+      }
+      if (event === "complete") return { type: "complete", response: payload as AgentChatResponse };
+      if (event === "error") {
+        const code = "error" in payload && typeof payload.error === "string" ? payload.error : "AGENT_STREAM_FAILED";
+        return { type: "error", code };
+      }
+      return null;
+    };
+
+    try {
+      while (true) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        receivedBytes += chunk.value.byteLength;
+        if (receivedBytes > maxBytes) throw new TomanAgentApiError(502, "AGENT_STREAM_TOO_LARGE");
+        buffer += decoder.decode(chunk.value, { stream: true });
+        let boundary = buffer.indexOf("\\n\\n");
+        while (boundary >= 0) {
+          const event = parseFrame(buffer.slice(0, boundary));
+          buffer = buffer.slice(boundary + 2);
+          if (event?.type === "error") throw new TomanAgentApiError(502, event.code);
+          if (event?.type === "complete") completed = true;
+          if (event) yield event;
+          boundary = buffer.indexOf("\\n\\n");
+        }
+      }
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        const event = parseFrame(buffer);
+        if (event?.type === "error") throw new TomanAgentApiError(502, event.code);
+        if (event?.type === "complete") completed = true;
+        if (event) yield event;
+      }
+      if (!completed) throw new TomanAgentApiError(502, "AGENT_STREAM_INCOMPLETE");
+    } finally {
+      await reader.cancel().catch(() => undefined);
+    }
   }
 
   async getConversation(id: string): Promise<unknown> {
