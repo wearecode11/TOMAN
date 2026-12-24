@@ -635,6 +635,11 @@ export async function createAgentPlatform(
     res.json({ agents: remoteA2A.list(req.principal!) });
   }));
 
+  app.get("/v1/integrations/a2a/:id/preflight", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["a2a:read"]);
+    res.json(await remoteA2A.preflight(req.principal!, routeParam(req, "id")));
+  }));
+
   app.post("/v1/integrations/a2a/:id/tasks", authenticated, asyncRoute(async (req, res) => {
     requireScopes(req, ["a2a:delegate"]);
     const body = z.object({
