@@ -30,12 +30,17 @@ type McpToolResult = Record<string, unknown> | RawMcpToolResult;
 
 const SUPPORTED_SCOPES = [
   "agent:chat", "agent:read",
-  "legal:read", "contracts:draft", "documents:draft",
-  "workflow:create", "workflow:read",
-  "actions:request", "actions:execute",
+  "legal:read", "legal:sources:write", "legal:sources:verify",
+  "contracts:draft", "documents:draft",
+  "workflow:create", "workflow:read", "workflow:write",
+  "actions:request", "actions:execute", "execution:read",
   "approval:read", "approval:decide",
-  "commerce:request", "commerce:execute",
-  "mcp:read", "mcp:call", "profile:read"
+  "commerce:read", "commerce:request", "commerce:execute",
+  "tax:read", "logistics:read", "disputes:read", "admin:read",
+  "mcp:read", "mcp:call",
+  "a2a:read", "a2a:delegate", "a2a:cancel",
+  "artifacts:read", "attachments:read", "attachments:write",
+  "notifications:read", "notifications:write", "profile:read"
 ];
 
 type OAuthMetadataExtended = OAuthMetadata & {
