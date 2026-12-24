@@ -341,6 +341,7 @@ export class RemoteA2AService {
     const agent = this.findAgent(actor, record.integrationId);
     const client = await this.createClient(agent);
     const remoteTask = await client.getTask({ tenant: "", id: record.remoteTaskId, historyLength: 10 });
+    assertRemoteTaskIdentity(remoteTask, record.remoteTaskId);
     const now = new Date().toISOString();
     const state = stateName(remoteTask);
     const updated: RemoteA2ADelegationRecord = {
