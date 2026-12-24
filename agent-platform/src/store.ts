@@ -1184,8 +1184,8 @@ export class PostgresAgentStore implements AgentStore {
       }
       const sealed = this.seal(input.nextKey);
       await client.query(
-        "UPDATE toman_agent_records SET payload_ciphertext=$5, payload_iv=$6, payload_tag=$7, updated_at=now() WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='a2a-owner-signing-key' AND record_id='active'",
-        [input.tenantId, input.ownerId, "a2a-owner-signing-key", "active", sealed.ciphertext, sealed.iv, sealed.tag]
+        "UPDATE toman_agent_records SET payload_ciphertext=$3, payload_iv=$4, payload_tag=$5, updated_at=now() WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='a2a-owner-signing-key' AND record_id='active'",
+        [input.tenantId, input.ownerId, sealed.ciphertext, sealed.iv, sealed.tag]
       );
       await client.query(
         "INSERT INTO toman_agent_audit (event_id,tenant_id,actor_id,agent_id,event_type,target_id,input_digest,outcome,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
