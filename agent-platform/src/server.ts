@@ -581,6 +581,33 @@ export async function createAgentPlatform(
     res.json(result);
   }));
 
+  app.get("/v1/integrations/a2a/tasks", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["a2a:read"]);
+    const limit = typeof req.query.limit === "string" ? Number(req.query.limit) : 30;
+    res.json(await remoteA2A.listTasks(req.principal!, limit));
+  }));
+
+  app.get("/v1/integrations/a2a/tasks/:delegationId", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["a2a:read"]);
+    const task = await remoteA2A.getTask(req.principal!, routeParam(req, "delegationId"));
+    res.json({ task });
+  }));
+
+  app.post("/v1/integrations/a2a/tasks/:delegationId/refresh", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["a2a:read"]);
+    const task = await remoteA2A.refreshTask(req.principal!, routeParam(req, "delegationId"));
+    res.json({ task, trust: "untrusted_external_agent_content" });
+  }));
+
+  app.post("/v1/integrations/a2a/tasks/:delegationId/cancel", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["a2a:cancel"]);
+    const body = z.object({ confirmRemoteCancellation: z.literal(true) }).parse(req.body);
+    const task = await remoteA2A.cancelTask(
+      req.principal!, routeParam(req, "delegationId"), body.confirmRemoteCancellation
+    );
+    res.json({ task, remoteOperation: "cancel_requested" });
+  }));
+
   const publicBaseUrl = env.AGENT_PUBLIC_BASE_URL ?? "";
   if (publicBaseUrl) mountA2A(app, orchestrator, authenticator, publicBaseUrl.replace(/\/$/, ""), store);
   if (env.AGENT_MCP_RESOURCE_URL && env.AGENT_OAUTH_METADATA_JSON) {
