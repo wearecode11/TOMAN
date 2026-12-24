@@ -207,6 +207,7 @@ export interface A2AMandateSignatureInput {
   tenantId: string;
   ownerId: string;
   integrationId: string;
+  remoteAgentBaseUrl: string;
   task: string;
   skillId?: string;
   mandateNonce: string;
