@@ -630,9 +630,20 @@ export function mountMcp(
       { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       async () => {
         const challenge = await remoteA2A.createOwnerSigningKeyChallenge(actor);
+        const configuredPortal = process.env.AGENT_OWNER_PORTAL_URL;
+        let ownerPortalUrl: string | undefined;
+        if (configuredPortal) {
+          const portal = new URL(configuredPortal);
+          if (portal.protocol !== "https:" || portal.username || portal.password || portal.search || portal.hash) {
+            throw new Error("AGENT_OWNER_PORTAL_URL must be an HTTPS URL without credentials, query or fragment");
+          }
+          portal.hash = "a2a";
+          ownerPortalUrl = portal.toString();
+        }
         return {
           ...challenge,
-          nextStep: "Continue in the authenticated TOMAN browser signing flow. Generate/use the P-256 private key locally, sign the exact challenge message, and submit only the public JWK plus proof signature to the key-registration endpoint. Never send the private key to ChatGPT or the TOMAN server.",
+          ...(ownerPortalUrl ? { ownerPortalUrl } : {}),
+          nextStep: "Open the authenticated TOMAN owner portal (ownerPortalUrl when configured). Review the challenge there, generate/use the P-256 private key locally, sign the exact challenge message, and submit only the public JWK plus proof signature. Never send the private key to ChatGPT or the TOMAN server.",
           securityBoundary: "challenge_only_no_key_generation_no_signature_no_delegation"
         };
       },
@@ -646,6 +657,7 @@ export function mountMcp(
           challengeId: { type: "string" },
           message: { type: "string" },
           expiresAt: { type: "string" },
+          ownerPortalUrl: { type: "string", format: "uri" },
           nextStep: { type: "string" },
           securityBoundary: { type: "string" }
         },
