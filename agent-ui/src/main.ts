@@ -236,7 +236,7 @@ remoteTaskCreateButton.hidden = true;
 remoteTaskCreateButton.disabled = true;
 const remoteTaskCreateForm = element("section", "remote-a2a-create-form");
 remoteTaskCreateForm.hidden = true;
-remoteTasksPanel.append(remoteTasksHeader, remoteTaskCreateButton, remoteTaskCreateForm, remoteTasksList);
+remoteTasksPanel.append(remoteTasksHeader, remoteOwnerKeyButton, remoteTaskCreateButton, remoteTaskCreateForm, remoteTasksList);
 topbar.append(mobileBrand, modelPill, remoteTasksButton, notificationButton, topRight);
 
 const content = element("div", "content");
