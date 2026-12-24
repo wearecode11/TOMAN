@@ -40,6 +40,16 @@ export interface TenantA2ARegistration {
   createdBy: string;
   createdAt: string;
   updatedAt: string;
+  revision: number;
+  preflight?: {
+    checkedAt: string;
+    ready: boolean;
+    blockers: string[];
+    digest: string;
+    configDigest: string;
+  };
+  activatedAt?: string;
+  activatedBy?: string;
 }
 
 const REGISTRY_OWNER = "__tenant_a2a_registry__";
@@ -121,7 +131,8 @@ export class TenantA2ARegistry {
       status: "registered_not_activated",
       createdBy: actor.subject,
       createdAt: now,
-      updatedAt: now
+      updatedAt: now,
+      revision: 1
     };
     const created = await this.store.putIfAbsent(
       actor.tenantId, REGISTRY_OWNER, RECORD_KIND, registration.id, registration
@@ -158,38 +169,134 @@ export class TenantA2ARegistry {
       baseUrl: baseUrl ? normalizeEndpoint(baseUrl) : current.baseUrl,
       tokenEnv: tokenEnv ?? current.tokenEnv,
       allowedSkills: allowedSkills ?? current.allowedSkills,
-      enabled: enabled === false ? false : current.enabled,
+      enabled: false,
       ...(agentCardVerificationKeyId ? { agentCardVerificationKeyId } : {}),
       ...(mandateAcceptancePublicKeyJwk ? { mandateAcceptancePublicKeyJwk } : {}),
       ...(agentCardVerificationPublicKeyJwk ? { agentCardVerificationPublicKeyJwk } : {}),
       updatedAt: new Date().toISOString(),
-      status: "registered_not_activated"
+      status: "registered_not_activated",
+      revision: current.revision + 1
     };
+    delete next.preflight;
+    delete next.activatedAt;
+    delete next.activatedBy;
     if (mandateAcceptancePublicKeyJwk) validatePublicKey(mandateAcceptancePublicKeyJwk);
     if (agentCardVerificationPublicKeyJwk) validatePublicKey(agentCardVerificationPublicKeyJwk);
-    await this.store.put(actor.tenantId, REGISTRY_OWNER, RECORD_KIND, id, next);
-    await this.audit(actor, "a2a.registry.updated", id, next);
+    const event = this.auditEvent(actor, "a2a.registry.updated", id, next);
+    const committed = await this.store.compareAndSwapWithAudit(
+      actor.tenantId, REGISTRY_OWNER, RECORD_KIND, id, current.revision, next, event
+    );
+    if (!committed) throw new Error("A2A_REGISTRY_REVISION_CONFLICT");
+    return this.publicView(next);
+  }
+
+  async recordPreflight(actor: Principal, id: string, result: {
+    checkedAt: string; ready: boolean; blockers: string[];
+  }): Promise<{ registrationRevision: number; preflightDigest: string }> {
+    requireTenantAdmin(actor);
+    const current = await this.owned(actor, id);
+    const configDigest = this.configDigest(current);
+    const digest = createHash("sha256").update(JSON.stringify({
+      id, tenantId: actor.tenantId, configDigest, result
+    })).digest("hex");
+    const next: TenantA2ARegistration = {
+      ...current,
+      revision: current.revision + 1,
+      updatedAt: new Date().toISOString(),
+      preflight: {
+        checkedAt: result.checkedAt,
+        ready: result.ready,
+        blockers: [...new Set(result.blockers)].slice(0, 50),
+        digest,
+        configDigest
+      }
+    };
+    const event = this.auditEvent(actor, "a2a.registry.preflight_recorded", id, {
+      revision: next.revision, digest, ready: result.ready, blockers: result.blockers
+    });
+    const committed = await this.store.compareAndSwapWithAudit(
+      actor.tenantId, REGISTRY_OWNER, RECORD_KIND, id, current.revision, next, event
+    );
+    if (!committed) throw new Error("A2A_REGISTRY_REVISION_CONFLICT");
+    return { registrationRevision: next.revision, preflightDigest: digest };
+  }
+
+  async activate(actor: Principal, id: string, input: {
+    expectedRevision: number; preflightDigest: string; confirmActivation: true;
+  }): Promise<ReturnType<TenantA2ARegistry["publicView"]>> {
+    requireTenantAdmin(actor);
+    if (input.confirmActivation !== true || !Number.isSafeInteger(input.expectedRevision) ||
+        !/^[0-9a-f]{64}$/.test(input.preflightDigest)) {
+      throw new Error("A2A_ACTIVATION_CONFIRMATION_INVALID");
+    }
+    const current = await this.owned(actor, id);
+    if (current.revision !== input.expectedRevision) throw new Error("A2A_REGISTRY_REVISION_CONFLICT");
+    const proof = current.preflight;
+    if (!proof || proof.digest !== input.preflightDigest ||
+        proof.configDigest !== this.configDigest(current)) {
+      throw new Error("A2A_PREFLIGHT_PROOF_MISSING_OR_STALE");
+    }
+    const checkedAt = Date.parse(proof.checkedAt);
+    const ageMs = Date.now() - checkedAt;
+    if (!Number.isFinite(checkedAt) || ageMs < 0 || ageMs > 120_000) {
+      throw new Error("A2A_PREFLIGHT_PROOF_EXPIRED");
+    }
+    if (!proof.ready || proof.blockers.length > 0) {
+      throw new Error("A2A_PREFLIGHT_BLOCKERS_PRESENT");
+    }
+    if (current.status !== "registered_not_activated" || current.enabled) {
+      throw new Error("A2A_REGISTRY_NOT_ACTIVATABLE");
+    }
+    const now = new Date().toISOString();
+    const next: TenantA2ARegistration = {
+      ...current, enabled: true, status: "active", revision: current.revision + 1,
+      activatedAt: now, activatedBy: actor.subject, updatedAt: now
+    };
+    const event = this.auditEvent(actor, "a2a.registry.activated", id, {
+      revision: next.revision, preflightDigest: proof.digest, configDigest: proof.configDigest
+    });
+    const committed = await this.store.compareAndSwapWithAudit(
+      actor.tenantId, REGISTRY_OWNER, RECORD_KIND, id, current.revision, next, event
+    );
+    if (!committed) throw new Error("A2A_REGISTRY_REVISION_CONFLICT");
     return this.publicView(next);
   }
 
   async remove(actor: Principal, id: string): Promise<void> {
     requireTenantAdmin(actor);
-    await this.owned(actor, id);
+    const current = await this.owned(actor, id);
     const removedAt = new Date().toISOString();
-    await this.store.put(actor.tenantId, REGISTRY_OWNER, RECORD_KIND, id, {
-      id, tenantId: actor.tenantId, status: "removed", removedAt
-    });
-    await this.audit(actor, "a2a.registry.removed", id, { id, tenantId: actor.tenantId, removedAt });
+    const next: TenantA2ARegistration = {
+      ...current, status: "removed", enabled: false, revision: current.revision + 1,
+      updatedAt: removedAt
+    };
+    delete next.preflight;
+    const event = this.auditEvent(actor, "a2a.registry.removed", id, { id, tenantId: actor.tenantId, removedAt });
+    const committed = await this.store.compareAndSwapWithAudit(
+      actor.tenantId, REGISTRY_OWNER, RECORD_KIND, id, current.revision, next, event
+    );
+    if (!committed) throw new Error("A2A_REGISTRY_REVISION_CONFLICT");
   }
 
-  private async audit(actor: Principal, eventType: string, targetId: string, value: unknown): Promise<void> {
-    const event: AgentAuditEvent = {
+  private configDigest(record: TenantA2ARegistration): string {
+    return createHash("sha256").update(JSON.stringify({
+      id: record.id, tenantId: record.tenantId, name: record.name, baseUrl: record.baseUrl,
+      tokenEnv: record.tokenEnv, allowedSkills: record.allowedSkills,
+      mandateAcceptancePublicKeyJwk: record.mandateAcceptancePublicKeyJwk,
+      mandateAcceptanceRequired: record.mandateAcceptanceRequired,
+      agentCardVerificationPublicKeyJwk: record.agentCardVerificationPublicKeyJwk,
+      agentCardVerificationKeyId: record.agentCardVerificationKeyId,
+      agentCardSignatureRequired: record.agentCardSignatureRequired
+    })).digest("hex");
+  }
+
+  private auditEvent(actor: Principal, eventType: string, targetId: string, value: unknown): AgentAuditEvent {
+    return {
       id: randomUUID(), tenantId: actor.tenantId, actorId: actor.subject,
       agentId: "a2a-registry", eventType, targetId,
       inputDigest: createHash("sha256").update(JSON.stringify(value)).digest("hex"),
       outcome: "success", createdAt: new Date().toISOString()
     };
-    await this.store.appendAudit(event);
   }
 
   private async owned(actor: Principal, id: string): Promise<TenantA2ARegistration> {
