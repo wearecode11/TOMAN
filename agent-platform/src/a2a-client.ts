@@ -669,6 +669,10 @@ export class RemoteA2AService {
     if (input.task.trim().length < 2 || input.task.length > 12_000) throw new Error("INVALID_A2A_TASK_LENGTH");
     const mandate = normalizeMandate(input.mandate);
     const mandateDigest = createHash("sha256").update(stableJson(mandate)).digest("hex");
+    const agent = this.findAgent(actor, input.integrationId);
+    if (input.skillId && !agent.allowedSkills.includes(input.skillId)) {
+      throw new Error("REMOTE_A2A_SKILL_NOT_ALLOWLISTED");
+    }
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.mandateNonce)) {
       throw new Error("INVALID_A2A_MANDATE_NONCE");
     }
