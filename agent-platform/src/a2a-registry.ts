@@ -1,8 +1,8 @@
-import { createPublicKey } from "node:crypto";
+import { createHash, createPublicKey, randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import { z } from "zod";
 import type { AgentStore } from "./store.ts";
-import type { Principal } from "./types.ts";
+import type { AgentAuditEvent, Principal } from "./types.ts";
 
 const publicKeySchema = z.object({
   kty: z.literal("EC"),
@@ -119,6 +119,7 @@ export class TenantA2ARegistry {
       actor.tenantId, REGISTRY_OWNER, RECORD_KIND, registration.id, registration
     );
     if (!created) throw new Error("A2A_REGISTRY_ENTRY_ALREADY_EXISTS");
+    await this.audit(actor, "a2a.registry.registered", registration.id, registration);
     return { registration: this.publicView(registration) };
   }
 
@@ -147,15 +148,28 @@ export class TenantA2ARegistry {
     if (parsed.mandateAcceptancePublicKeyJwk) validatePublicKey(parsed.mandateAcceptancePublicKeyJwk);
     if (parsed.agentCardVerificationPublicKeyJwk) validatePublicKey(parsed.agentCardVerificationPublicKeyJwk);
     await this.store.put(actor.tenantId, REGISTRY_OWNER, RECORD_KIND, id, next);
+    await this.audit(actor, "a2a.registry.updated", id, next);
     return this.publicView(next);
   }
 
   async remove(actor: Principal, id: string): Promise<void> {
     requireTenantAdmin(actor);
     await this.owned(actor, id);
+    const removedAt = new Date().toISOString();
     await this.store.put(actor.tenantId, REGISTRY_OWNER, RECORD_KIND, id, {
-      id, tenantId: actor.tenantId, status: "removed", removedAt: new Date().toISOString()
+      id, tenantId: actor.tenantId, status: "removed", removedAt
     });
+    await this.audit(actor, "a2a.registry.removed", id, { id, tenantId: actor.tenantId, removedAt });
+  }
+
+  private async audit(actor: Principal, eventType: string, targetId: string, value: unknown): Promise<void> {
+    const event: AgentAuditEvent = {
+      id: randomUUID(), tenantId: actor.tenantId, actorId: actor.subject,
+      agentId: "a2a-registry", eventType, targetId,
+      inputDigest: createHash("sha256").update(JSON.stringify(value)).digest("hex"),
+      outcome: "success", createdAt: new Date().toISOString()
+    };
+    await this.store.appendAudit(event);
   }
 
   private async owned(actor: Principal, id: string): Promise<TenantA2ARegistration> {
