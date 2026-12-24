@@ -766,6 +766,117 @@ export class RemoteA2AService {
     };
   }
 
+  async createOwnerSigningHandoff(
+    actor: Principal,
+    input: {
+      integrationId: string;
+      task: string;
+      mandate: unknown;
+    }
+  ): Promise<{ handoffToken: string; expiresAt: string }> {
+    if (!actor.scopes.includes("a2a:delegate")) throw new Error("INSUFFICIENT_SCOPE:a2a:delegate");
+    const agent = this.findAgent(actor, input.integrationId);
+    if (input.task.trim().length < 2 || input.task.length > 12_000) {
+      throw new Error("A2A_HANDOFF_TASK_INVALID");
+    }
+    const mandate = normalizeMandate(input.mandate);
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + 3 * 60_000).toISOString();
+    const handoffToken = randomBytes(32).toString("base64url");
+    const tokenDigest = createHash("sha256").update(handoffToken).digest("hex");
+    const record = {
+      id: tokenDigest,
+      tenantId: actor.tenantId,
+      ownerId: actor.subject,
+      integrationId: agent.id,
+      task: input.task,
+      mandate: {
+        purpose: mandate.purpose,
+        dataClasses: mandate.dataClasses,
+        allowedOutputs: mandate.allowedOutputs,
+        expiresAt: mandate.expiresAt,
+        maxOutputCharacters: mandate.maxOutputCharacters
+      },
+      createdAt: now.toISOString(),
+      expiresAt
+    };
+    const created = await this.store.putIfAbsent(
+      actor.tenantId, actor.subject, "a2a-delegation-handoff", tokenDigest, record
+    );
+    if (!created) throw new Error("A2A_HANDOFF_TOKEN_COLLISION");
+    await this.store.appendAudit({
+      id: randomUUID(),
+      tenantId: actor.tenantId,
+      actorId: actor.subject,
+      agentId: "remote-a2a",
+      eventType: "a2a.delegation_handoff.created",
+      targetId: tokenDigest,
+      inputDigest: createHash("sha256").update(stableJson({
+        integrationId: agent.id, task: input.task, mandate
+      })).digest("hex"),
+      outcome: "success",
+      createdAt: now.toISOString()
+    });
+    return { handoffToken, expiresAt };
+  }
+
+  async consumeOwnerSigningHandoff(
+    actor: Principal,
+    handoffToken: string
+  ): Promise<{
+    integrationId: string;
+    task: string;
+    mandate: {
+      purpose: string;
+      dataClasses: A2ADelegationMandate["dataClasses"];
+      allowedOutputs: A2ADelegationMandate["allowedOutputs"];
+      expiresAt: string;
+      maxOutputCharacters: number;
+    };
+    expiresAt: string;
+  }> {
+    if (!actor.scopes.includes("a2a:delegate")) throw new Error("INSUFFICIENT_SCOPE:a2a:delegate");
+    if (!/^[A-Za-z0-9_-]{43}$/.test(handoffToken)) throw new Error("A2A_HANDOFF_INVALID");
+    const tokenDigest = createHash("sha256").update(handoffToken).digest("hex");
+    const record = await this.store.get<{
+      id: string; tenantId: string; ownerId: string; integrationId: string; task: string;
+      mandate: {
+        purpose: string; dataClasses: A2ADelegationMandate["dataClasses"];
+        allowedOutputs: A2ADelegationMandate["allowedOutputs"];
+        expiresAt: string; maxOutputCharacters: number;
+      };
+      expiresAt: string;
+    }>(actor.tenantId, actor.subject, "a2a-delegation-handoff", tokenDigest);
+    if (!record || record.id !== tokenDigest ||
+        record.tenantId !== actor.tenantId || record.ownerId !== actor.subject) {
+      throw new Error("A2A_HANDOFF_NOT_FOUND");
+    }
+    if (Date.parse(record.expiresAt) <= Date.now()) throw new Error("A2A_HANDOFF_EXPIRED");
+    this.findAgent(actor, record.integrationId);
+    const consumedAt = new Date().toISOString();
+    const consumed = await this.store.putIfAbsent(
+      actor.tenantId, actor.subject, "a2a-delegation-handoff-consumed", tokenDigest,
+      { id: tokenDigest, tenantId: actor.tenantId, ownerId: actor.subject, consumedAt }
+    );
+    if (!consumed) throw new Error("A2A_HANDOFF_ALREADY_CONSUMED");
+    await this.store.appendAudit({
+      id: randomUUID(),
+      tenantId: actor.tenantId,
+      actorId: actor.subject,
+      agentId: "remote-a2a",
+      eventType: "a2a.delegation_handoff.consumed",
+      targetId: tokenDigest,
+      outcome: "success",
+      createdAt: consumedAt
+    });
+    return {
+      integrationId: record.integrationId,
+      task: record.task,
+      mandate: record.mandate,
+      expiresAt: record.expiresAt
+    };
+  }
+
   async createOwnerSigningKeyChallenge(actor: Principal): Promise<{
     challengeId: string;
     message: string;
