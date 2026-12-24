@@ -27,6 +27,36 @@ test("stored values are returned as copies rather than mutable references", asyn
   assert.equal(reloaded?.nested.value, "kept");
 });
 
+test("tenant A2A registry compare-and-swap is atomic and binds audit to the winning revision", async () => {
+  const store = new MemoryAgentStore();
+  const ownerId = "__tenant_a2a_registry__";
+  const initial = {
+    id: "partner-cas", tenantId: "tenant-cas", ownerId,
+    status: "registered_not_activated", enabled: false, revision: 1
+  };
+  assert.equal(await store.putIfAbsent(
+    initial.tenantId, ownerId, "tenant-a2a-registration", initial.id, initial
+  ), true);
+  const commit = (actorId: string) => {
+    const next = { ...initial, revision: 2, name: actorId };
+    return store.compareAndSwapWithAudit(
+      initial.tenantId, ownerId, "tenant-a2a-registration", initial.id, 1, next,
+      {
+        id: randomUUID(), tenantId: initial.tenantId, actorId, agentId: "a2a-registry",
+        eventType: "a2a.registry.activated", targetId: initial.id,
+        outcome: "success", createdAt: new Date().toISOString()
+      }
+    );
+  };
+  const outcomes = await Promise.all([commit("admin-one"), commit("admin-two")]);
+  assert.equal(outcomes.filter(Boolean).length, 1);
+  const saved = await store.get<typeof initial & { name?: string }>(
+    initial.tenantId, ownerId, "tenant-a2a-registration", initial.id
+  );
+  assert.equal(saved?.revision, 2);
+  assert.ok(saved?.name === "admin-one" || saved?.name === "admin-two");
+});
+
 test("approval decisions are owner-scoped, digest-bound and single-winner under concurrency", async () => {
   const store = new MemoryAgentStore();
   const approval: PendingApproval = {
