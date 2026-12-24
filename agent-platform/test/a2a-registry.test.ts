@@ -65,8 +65,13 @@ test("tenant registry isolates tenants and supports update and removal", async (
   await registry.register(admin, input);
   const otherTenant = { ...admin, tenantId: "tenant-b" };
   await assert.rejects(() => registry.get(otherTenant, input.id), /A2A_REGISTRY_ENTRY_NOT_FOUND/);
-  const updated = await registry.update(admin, input.id, { enabled: true });
-  assert.equal(updated.enabled, true);
+  await assert.rejects(
+    () => registry.update(admin, input.id, { enabled: true }),
+    /A2A_REGISTRY_ACTIVATION_REQUIRES_PINNED_TRANSPORT/
+  );
+  const updated = await registry.update(admin, input.id, { name: "Partner Agent Updated" });
+  assert.equal(updated.name, "Partner Agent Updated");
+  assert.equal(updated.enabled, false);
   await registry.remove(admin, input.id);
   await assert.rejects(() => registry.get(admin, input.id), /A2A_REGISTRY_ENTRY_NOT_FOUND/);
 });
