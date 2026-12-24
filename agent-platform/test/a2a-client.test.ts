@@ -552,11 +552,17 @@ test("A2A push callbacks use task-scoped Bearer auth, atomic replay protection a
   assert.equal(revoked.mandateRevocation?.signedPayloadDigest,
     createHash("sha256").update(revocationMessage).digest("hex"));
   assert.equal(store.auditEvents().filter((event) => event.eventType === "a2a.mandate.revoked").length, 1);
-  assert.equal(revoked.callbackConfigured, false);
-  assert.equal(revoked.pushNotifications, "failed");
+  assert.equal(revoked.callbackConfigured, true);
+  assert.equal(revoked.pushNotifications, "configured");
+  const priorOutput = revoked.outputText.join("");
+  const refreshedAfterRevocation = await service.refreshTask(actor, delegated.id);
+  assert.equal(refreshedAfterRevocation.mandateStatus, "revoked");
+  assert.equal(refreshedAfterRevocation.stateCategory, "working");
+  assert.equal(refreshedAfterRevocation.outputText.join(""), priorOutput,
+    "polling after revocation may reconcile state but cannot ingest new content");
   await assert.rejects(
     () => service.receiveCallback(delegated.callbackId!, `Bearer ${callbackToken}`, statusEvent),
-    /REMOTE_A2A_CALLBACK_NOT_FOUND/
+    /REMOTE_A2A_MANDATE_REVOKED/
   );
 
   // Local authority revocation is separate from stopping work at the remote agent.
