@@ -159,7 +159,6 @@ export class TenantA2ARegistry {
       agentCardVerificationKeyId,
       mandateAcceptancePublicKeyJwk,
       agentCardVerificationPublicKeyJwk,
-      enabled,
       name,
       baseUrl,
       tokenEnv,
@@ -286,6 +285,7 @@ export class TenantA2ARegistry {
       tokenEnv: record.tokenEnv, allowedSkills: record.allowedSkills,
       mandateAcceptancePublicKeyJwk: record.mandateAcceptancePublicKeyJwk,
       mandateAcceptanceRequired: record.mandateAcceptanceRequired,
+      credentialFingerprint: createHash("sha256").update(this.env[record.tokenEnv]?.trim() ?? "").digest("hex"),
       agentCardVerificationPublicKeyJwk: record.agentCardVerificationPublicKeyJwk,
       agentCardVerificationKeyId: record.agentCardVerificationKeyId,
       agentCardSignatureRequired: record.agentCardSignatureRequired
