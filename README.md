@@ -33,7 +33,7 @@ The current development branch includes an initial executable foundation for the
 - ChatGPT-style Persian Vite workspace and typed SDK;
 - inbound/outbound MCP and A2A integration foundations.
 
-The initial build is CI-validated (31 backend tests, service/SDK/UI typechecks and UI build). It is **not yet deployed or production-ready**. No model provider, identity provider, official legal-source corpus, external MCP/A2A partner, or government/bank/tax/carrier/arbitration integration is connected. File upload, streaming, rich artifact editing, full provider routing and live workflow connectors remain in the Stage 8 work plan. See [Stage 8 implementation details](docs/TOMAN_AGENT_PLATFORM_ARCHITECTURE.md) and [Agent Platform runbook](agent-platform/README.md).
+The initial build is CI-validated (31 backend tests, service/SDK/UI typechecks and UI build). It is **not yet deployed or production-ready**. No model provider, identity provider, official legal-source corpus, external MCP/A2A partner, or government/bank/tax/carrier/arbitration integration is connected. File upload, streaming, rich artifact editing, full provider routing and live workflow connectors remain in the Stage 8 work plan. See [Stage 8 implementation details](docs/TOMAN_AGENT_PLATFORM_ARCHITECTURE.md), [Agent Platform runbook](agent-platform/README.md), and the [off-chain cryptographic agility policy](docs/CRYPTO_AGILITY.md).
 
 ### Smart Commerce local development
 
