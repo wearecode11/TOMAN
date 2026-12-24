@@ -1220,3 +1220,51 @@ test("outbound A2A transport bounds requests and exposes a distinct timeout erro
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("ambiguous A2A submission is durably journaled and the signed mandate cannot be replayed", async () => {
+  const store = new MemoryAgentStore();
+  let sendCalls = 0;
+  const service = new RemoteA2AService(
+    JSON.stringify([entry]),
+    { AGENT_REMOTE_A2A_TOKEN_PARTNER: "test-secret" },
+    store,
+    async () => ({
+      getAgentCard: async () => ({}),
+      sendMessage: async () => {
+        sendCalls += 1;
+        throw new Error("REMOTE_A2A_REQUEST_TIMEOUT");
+      },
+      getTask: async () => { throw new Error("No remote task id is known after timeout"); },
+      cancelTask: async () => { throw new Error("No remote task id is known after timeout"); }
+    })
+  );
+  const mandate = testMandate();
+  const signed = await signMandateForTest(service, actor, {
+    integrationId: "partner-agent",
+    task: "Review this draft contract.",
+    mandate
+  });
+  const request = {
+    integrationId: "partner-agent",
+    task: "Review this draft contract.",
+    confirmExternalDataSharing: true,
+    confirmMandate: true,
+    mandate,
+    mandateNonce: signed.mandateNonce,
+    ownerSignature: signed.ownerSignature
+  };
+  await assert.rejects(
+    () => service.delegate(actor, request),
+    new RegExp(`REMOTE_A2A_SUBMISSION_OUTCOME_UNKNOWN:${signed.mandateNonce}`)
+  );
+  const attempt = await service.getSubmissionAttempt(actor, signed.mandateNonce);
+  assert.equal(attempt.status, "submission_unknown");
+  assert.equal(attempt.lastErrorCode, "REMOTE_A2A_REQUEST_TIMEOUT");
+  assert.equal(attempt.messageId.length > 0, true);
+  await assert.rejects(
+    () => service.delegate(actor, request),
+    /A2A_MANDATE_SIGNATURE_REPLAYED/
+  );
+  assert.equal(sendCalls, 1, "ambiguous sends must not be automatically duplicated");
+});
