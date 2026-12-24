@@ -404,6 +404,85 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return result as T;
 }
 
+async function streamAgentChat(
+  input: { message: string; conversationId?: string; attachmentIds?: string[] },
+  onDelta: (text: string) => void
+): Promise<AgentChatResponse> {
+  if (!apiBaseUrl) throw new Error("نشانی API ایجنت در تنظیمات محیط میزبان تعریف نشده است.");
+  const token = await getToken();
+  const response = await fetch(apiBaseUrl + "/v1/agent/chat/stream", {
+    method: "POST",
+    headers: {
+      authorization: "Bearer " + token,
+      accept: "text/event-stream",
+      "content-type": "application/json"
+    },
+    body: JSON.stringify(input),
+    cache: "no-store"
+  });
+  if (!response.ok) {
+    const body: unknown = await response.json().catch(() => ({}));
+    const reason = body && typeof body === "object" && "error" in body && typeof body.error === "string"
+      ? body.error : "HTTP_" + response.status;
+    throw new Error(reason);
+  }
+  if (!response.body) throw new Error("AGENT_STREAM_BODY_MISSING");
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let receivedBytes = 0;
+  let result: AgentChatResponse | undefined;
+  const maxBytes = 8 * 1024 * 1024;
+
+  const consumeFrame = (frame: string): void => {
+    let event = "message";
+    const data: string[] = [];
+    for (const line of frame.split(/\r?\n/)) {
+      if (line.startsWith("event:")) event = line.slice(6).trim();
+      else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+    }
+    if (!data.length) return;
+    let payload: unknown;
+    try {
+      payload = JSON.parse(data.join("\n"));
+    } catch {
+      throw new Error("AGENT_STREAM_INVALID_EVENT");
+    }
+    if (!payload || typeof payload !== "object") return;
+    if (event === "delta" && "text" in payload && typeof payload.text === "string") {
+      onDelta(payload.text);
+    } else if (event === "complete") {
+      result = payload as AgentChatResponse;
+    } else if (event === "error") {
+      const code = "error" in payload && typeof payload.error === "string" ? payload.error : "AGENT_STREAM_FAILED";
+      throw new Error(code);
+    }
+  };
+
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      receivedBytes += chunk.value.byteLength;
+      if (receivedBytes > maxBytes) throw new Error("AGENT_STREAM_TOO_LARGE");
+      buffer += decoder.decode(chunk.value, { stream: true });
+      let boundary = buffer.indexOf("\n\n");
+      while (boundary >= 0) {
+        consumeFrame(buffer.slice(0, boundary));
+        buffer = buffer.slice(boundary + 2);
+        boundary = buffer.indexOf("\n\n");
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) consumeFrame(buffer);
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  if (!result) throw new Error("AGENT_STREAM_INCOMPLETE");
+  return result;
+}
+
 function setBusy(next: boolean): void {
   busy = next;
   send.disabled = next;
@@ -424,25 +503,36 @@ async function sendMessage(): Promise<void> {
     sessionStorage.setItem(storageKey, conversationId);
   }
   input.value = "";
-  appendMessage("user", message + (selectedAttachments.length ? "\\n\\nپیوست‌ها: " + selectedAttachments.map((item) => item.fileName).join("، ") : ""));
+  appendMessage("user", message + (selectedAttachments.length ? "\n\nپیوست‌ها: " + selectedAttachments.map((item) => item.fileName).join("، ") : ""));
   setBusy(true);
   const loading = element("div", "assistant-thinking");
   loading.append(element("span", "thinking-dots"), element("span", "", "در حال تحلیل درخواست و انتخاب ابزارهای مجاز…"));
   transcript.append(loading);
   transcript.hidden = false;
   welcome.hidden = true;
+
+  let liveRow: HTMLElement | null = null;
+  let liveBubble: HTMLElement | null = null;
   try {
-    const result = await request<AgentChatResponse>("/v1/agent/chat", {
-      method: "POST",
-      body: JSON.stringify({
-        message,
-        ...(conversationId ? { conversationId } : {}),
-        ...(attachmentIds.length ? { attachmentIds } : {})
-      })
+    const result = await streamAgentChat({
+      message,
+      ...(conversationId ? { conversationId } : {}),
+      ...(attachmentIds.length ? { attachmentIds } : {})
+    }, (delta) => {
+      if (loading.isConnected) loading.remove();
+      if (!liveRow) {
+        appendMessage("assistant", "");
+        liveRow = transcript.lastElementChild as HTMLElement | null;
+        liveBubble = liveRow?.querySelector(".message-text") as HTMLElement | null;
+      }
+      liveBubble?.append(document.createTextNode(delta));
+      content.scrollTop = content.scrollHeight;
     });
+
     conversationId = result.conversationId;
     sessionStorage.setItem(storageKey, conversationId);
     loading.remove();
+    liveRow?.remove();
     appendMessage("assistant", result.message, result.citations, result.specialistAgents);
     appendApprovals(result.pendingApprovals);
     appendSpecialistReports(result.specialistReports ?? []);
@@ -451,8 +541,9 @@ async function sendMessage(): Promise<void> {
     renderAttachmentPanel();
   } catch (error) {
     loading.remove();
-    const message = error instanceof Error ? error.message : "خطای نامشخص";
-    appendMessage("assistant", `انجام درخواست ناموفق بود: ${message}\nوضعیت یا اطلاعات شما در سامانه تغییر داده نشده است.`);
+    liveRow?.remove();
+    const detail = error instanceof Error ? error.message : "خطای نامشخص";
+    appendMessage("assistant", "انجام درخواست ناموفق بود: " + detail + "\nوضعیت یا اطلاعات شما در سامانه تغییر داده نشده است.");
   } finally {
     setBusy(false);
     input.focus();
