@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { MemoryAgentStore } from "../src/store.ts";
 import { WorkflowService } from "../src/workflows.ts";
+import { MemoryAgentJobQueue } from "../src/jobs.ts";
+import { AgentJobWorker, ExecutionGateway, type ActionExecutor } from "../src/execution.ts";
 import type { WorkflowRecord } from "../src/workflows.ts";
 import type { PendingApproval } from "../src/types.ts";
 import { randomUUID } from "node:crypto";
@@ -167,4 +169,294 @@ test("workflow can be paused, resumed and cancelled; history remains auditable",
 test("workflow creation requires explicit tenant scope", async () => {
   const service = new WorkflowService(new MemoryAgentStore());
   await assert.rejects(() => service.create({ ...actor, scopes: ["agent:chat"] }, plan), /INSUFFICIENT_SCOPE:workflow:create/);
+});
+
+
+test("workflow revision CAS rejects a stale concurrent lifecycle update", async () => {
+  const store = new MemoryAgentStore();
+  const firstService = new WorkflowService(store);
+  const secondService = new WorkflowService(store);
+  const workflow = await firstService.create(actor, plan);
+
+  const outcomes = await Promise.allSettled([
+    firstService.activate(actor, workflow.id),
+    secondService.cancel(actor, workflow.id, "درخواست لغو هم‌زمان برای تست رقابت")
+  ]);
+  assert.equal(outcomes.filter((item) => item.status === "fulfilled").length, 1);
+  const rejected = outcomes.find((item): item is PromiseRejectedResult => item.status === "rejected");
+  assert.match(String(rejected?.reason), /WORKFLOW_REVISION_CONFLICT/);
+
+  const latest = await firstService.get(actor, workflow.id);
+  assert.equal(latest.revision, 2);
+  assert.equal(latest.history.filter((event) =>
+    event.type === "workflow.activated" || event.type === "workflow.cancelled"
+  ).length, 1);
+});
+
+test("ExecutionGateway job result is bound to the workflow step and owner confirmation remains separate", async () => {
+  const store = new MemoryAgentStore();
+  const queue = new MemoryAgentJobQueue();
+  const workflows = new WorkflowService(store, queue);
+  const executionActor = {
+    ...actor,
+    scopes: [...actor.scopes, "actions:execute", "execution:read"]
+  };
+  const workflow = await workflows.create(actor, {
+    ...plan,
+    steps: [{
+      id: "booking",
+      title: "رزرو خدمت",
+      description: "پس از تأیید مالک، عملیات رزرو انجام شود.",
+      actionClass: "external",
+      dependsOn: [],
+      requiredInputs: ["انتخاب ارائه‌دهنده"]
+    }]
+  });
+  await workflows.activate(actor, workflow.id);
+
+  const approvalId = randomUUID();
+  const approval: PendingApproval = {
+    id: approvalId,
+    tenantId: actor.tenantId,
+    ownerId: actor.subject,
+    toolName: "carrier_booking",
+    risk: "external",
+    summary: "رزرو پس از تأیید صریح مالک",
+    input: { shipmentId: "shipment-workflow-1", priceMinor: 12500 },
+    status: "pending",
+    createdAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 120_000).toISOString()
+  };
+  await store.put(actor.tenantId, actor.subject, "approval", approvalId, approval);
+  await workflows.updateStep(actor, workflow.id, "booking", { status: "in_progress" });
+  await workflows.updateStep(actor, workflow.id, "booking", {
+    status: "waiting_for_approval",
+    note: "این عملیات بیرونی به تأیید انسانی نیاز دارد.",
+    approvalId
+  });
+  await store.put(actor.tenantId, actor.subject, "approval", approvalId, {
+    ...approval, status: "approved", decidedAt: new Date().toISOString(), decisionBy: actor.subject
+  });
+  await workflows.updateStep(actor, workflow.id, "booking", { status: "in_progress" });
+
+  const destination = new Map<string, unknown>();
+  const executor: ActionExecutor = {
+    toolName: "carrier_booking",
+    idempotency: {
+      strategy: "destination-enforced",
+      namespace: "test.workflow-carrier",
+      retentionMs: 48 * 60 * 60 * 1000
+    },
+    async lookup(context) {
+      const result = destination.get(context.idempotencyKey);
+      return result === undefined ? { state: "not_found" } : { state: "completed", result };
+    },
+    async execute(input, context) {
+      assert.equal(input.shipmentId, "shipment-workflow-1");
+      const result = { accepted: true, bookingReference: "WF-BOOKING-1" };
+      destination.set(context.idempotencyKey, result);
+      return result;
+    }
+  };
+  const gateway = new ExecutionGateway(
+    store,
+    queue,
+    [executor],
+    async (job) => workflows.syncExecutionJob(job, job.status === "running")
+  );
+  const approvalForStep = await workflows.approvalForDispatch(executionActor, workflow.id, "booking");
+  assert.equal(approvalForStep, approvalId);
+  const job = await gateway.dispatch(executionActor, approvalForStep, {
+    workflowId: workflow.id,
+    stepId: "booking"
+  });
+  await workflows.syncExecutionJob(job);
+  assert.equal((await workflows.get(actor, workflow.id)).steps[0]?.execution?.status, "queued");
+
+  const worker = new AgentJobWorker(queue, gateway, {
+    workerId: "workflow-integration-worker",
+    leaseMs: 10_000,
+    pollIntervalMs: 100
+  });
+  await worker.processOnce();
+
+  const afterExecution = await workflows.get(actor, workflow.id);
+  const step = afterExecution.steps[0]!;
+  assert.equal(step.status, "in_progress");
+  assert.equal(step.execution?.jobId, job.id);
+  assert.equal(step.execution?.status, "succeeded");
+  assert.equal(step.execution?.attempts, 1);
+  assert.match(step.execution?.resultDigest ?? "", /^[0-9a-f]{64}$/);
+  assert.equal(step.completionBasis, undefined);
+
+  const completed = await workflows.updateStep(actor, workflow.id, "booking", {
+    status: "completed_reported",
+    note: "خروجی آداپتور بررسی و تکمیل عملیات توسط مالک تأیید شد."
+  });
+  assert.equal(completed.status, "completed_reported");
+  assert.equal(completed.steps[0]?.completionBasis, "owner_reported");
+  await worker.close();
+});
+
+
+async function createDispatchableWorkflowFixture() {
+  const store = new MemoryAgentStore();
+  const queue = new MemoryAgentJobQueue();
+  const workflows = new WorkflowService(store, queue);
+  const executionActor: Principal = {
+    ...actor,
+    scopes: [...actor.scopes, "actions:execute", "execution:read"]
+  };
+  const workflow = await workflows.create(actor, {
+    ...plan,
+    steps: [{
+      id: "booking",
+      title: "رزرو خدمت",
+      description: "پس از تأیید مالک، عملیات رزرو انجام شود.",
+      actionClass: "external",
+      dependsOn: [],
+      requiredInputs: ["انتخاب ارائه‌دهنده"]
+    }]
+  });
+  await workflows.activate(actor, workflow.id);
+
+  const approvalId = randomUUID();
+  const approval: PendingApproval = {
+    id: approvalId,
+    tenantId: actor.tenantId,
+    ownerId: actor.subject,
+    toolName: "carrier_booking",
+    risk: "external",
+    summary: "رزرو پس از تأیید صریح مالک",
+    input: { shipmentId: "shipment-workflow-safety", priceMinor: 12500 },
+    status: "pending",
+    createdAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 120_000).toISOString()
+  };
+  await store.put(actor.tenantId, actor.subject, "approval", approvalId, approval);
+  await workflows.updateStep(actor, workflow.id, "booking", { status: "in_progress" });
+  await workflows.updateStep(actor, workflow.id, "booking", {
+    status: "waiting_for_approval",
+    note: "این عملیات بیرونی به تأیید انسانی نیاز دارد.",
+    approvalId
+  });
+  await store.put(actor.tenantId, actor.subject, "approval", approvalId, {
+    ...approval, status: "approved", decidedAt: new Date().toISOString(), decisionBy: actor.subject
+  });
+  await workflows.updateStep(actor, workflow.id, "booking", { status: "in_progress" });
+
+  return { store, queue, workflows, executionActor, workflow, approvalId };
+}
+
+function createWorkflowTestExecutor(
+  execute: ActionExecutor["execute"]
+): ActionExecutor {
+  return {
+    toolName: "carrier_booking",
+    idempotency: {
+      strategy: "destination-enforced",
+      namespace: "test.workflow-carrier-safety",
+      retentionMs: 48 * 60 * 60 * 1000
+    },
+    async lookup() { return { state: "not_found" }; },
+    execute
+  };
+}
+
+test("a paused workflow prevents a queued external job from reaching its adapter", async () => {
+  const fixture = await createDispatchableWorkflowFixture();
+  let submissions = 0;
+  const executor = createWorkflowTestExecutor(async () => {
+    submissions += 1;
+    return { accepted: true };
+  });
+  const gateway = new ExecutionGateway(
+    fixture.store,
+    fixture.queue,
+    [executor],
+    async (job) => fixture.workflows.syncExecutionJob(job, job.status === "running")
+  );
+  const approvalId = await fixture.workflows.approvalForDispatch(
+    fixture.executionActor, fixture.workflow.id, "booking"
+  );
+  const job = await gateway.dispatch(fixture.executionActor, approvalId, {
+    workflowId: fixture.workflow.id,
+    stepId: "booking"
+  });
+  await fixture.workflows.syncExecutionJob(job);
+  await fixture.workflows.pause(actor, fixture.workflow.id, "توقف پیش از شروع عملیات بیرونی.");
+
+  const worker = new AgentJobWorker(fixture.queue, gateway, {
+    workerId: "workflow-paused-worker",
+    leaseMs: 10_000,
+    pollIntervalMs: 100
+  });
+  await worker.processOnce();
+
+  const savedJob = await fixture.queue.get(
+    actor.tenantId, actor.subject, job.id
+  );
+  const savedWorkflow = await fixture.workflows.get(actor, fixture.workflow.id);
+  assert.equal(submissions, 0);
+  assert.equal(savedJob?.status, "failed");
+  assert.equal(savedJob?.errorCode, "WORKFLOW_NOT_ACTIVE_FOR_EXECUTION");
+  assert.equal(savedWorkflow.status, "paused");
+  assert.equal(savedWorkflow.steps[0]?.execution?.status, "failed");
+  await worker.close();
+});
+
+test("a running external operation cannot be falsely cancelled or returned to user-waiting state", async () => {
+  const fixture = await createDispatchableWorkflowFixture();
+  let markEntered!: () => void;
+  let releaseExecution!: () => void;
+  const entered = new Promise<void>((resolve) => { markEntered = resolve; });
+  const executionGate = new Promise<void>((resolve) => { releaseExecution = resolve; });
+  const executor = createWorkflowTestExecutor(async () => {
+    markEntered();
+    await executionGate;
+    return { accepted: true, bookingReference: "RUNNING-ONCE-1" };
+  });
+  const gateway = new ExecutionGateway(
+    fixture.store,
+    fixture.queue,
+    [executor],
+    async (job) => fixture.workflows.syncExecutionJob(job, job.status === "running")
+  );
+  const approvalId = await fixture.workflows.approvalForDispatch(
+    fixture.executionActor, fixture.workflow.id, "booking"
+  );
+  const job = await gateway.dispatch(fixture.executionActor, approvalId, {
+    workflowId: fixture.workflow.id,
+    stepId: "booking"
+  });
+  await fixture.workflows.syncExecutionJob(job);
+  const worker = new AgentJobWorker(fixture.queue, gateway, {
+    workerId: "workflow-running-worker",
+    leaseMs: 10_000,
+    pollIntervalMs: 100
+  });
+
+  const processing = worker.processOnce();
+  await entered;
+  const duringExecution = await fixture.workflows.get(actor, fixture.workflow.id);
+  assert.equal(duringExecution.steps[0]?.execution?.status, "running");
+  await assert.rejects(
+    () => fixture.workflows.cancel(actor, fixture.workflow.id, "لغو در حین اجرای عملیات"),
+    /WORKFLOW_EXECUTION_IN_PROGRESS/
+  );
+  await assert.rejects(
+    () => fixture.workflows.updateStep(actor, fixture.workflow.id, "booking", {
+      status: "waiting_for_user",
+      note: "درخواست تغییر وضعیت حین اجرای عملیات"
+    }),
+    /WORKFLOW_EXECUTION_IN_PROGRESS/
+  );
+
+  releaseExecution();
+  assert.equal(await processing, true);
+  const afterExecution = await fixture.workflows.get(actor, fixture.workflow.id);
+  assert.equal(afterExecution.status, "active");
+  assert.equal(afterExecution.steps[0]?.execution?.status, "succeeded");
+  assert.equal(afterExecution.steps[0]?.status, "in_progress");
+  await worker.close();
 });

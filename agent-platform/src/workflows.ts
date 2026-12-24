@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { AgentAuditEvent, PendingApproval, Principal } from "./types.ts";
 import type { AgentStore } from "./store.ts";
+import type { AgentJob, AgentJobQueue } from "./jobs.ts";
 
 export type WorkflowStatus = "draft" | "active" | "paused" | "completed_reported" | "cancelled";
 export type WorkflowStepStatus =
@@ -33,6 +34,19 @@ export interface WorkflowStep {
   completionBasis?: "owner_reported";
   approvalId?: string;
   blockedReason?: string;
+  execution?: WorkflowExecutionSnapshot;
+}
+
+export type WorkflowExecutionStatus = "queued" | "running" | "succeeded" | "failed" | "dead";
+
+export interface WorkflowExecutionSnapshot {
+  jobId: string;
+  status: WorkflowExecutionStatus;
+  attempts: number;
+  maxAttempts: number;
+  updatedAt: string;
+  resultDigest?: string;
+  errorCode?: string;
 }
 
 export interface WorkflowEvent {
@@ -79,7 +93,10 @@ function digest(value: unknown): string {
 }
 
 export class WorkflowService {
-  constructor(private readonly store: AgentStore) {}
+  constructor(
+    private readonly store: AgentStore,
+    private readonly jobs?: AgentJobQueue
+  ) {}
 
   private async audit(actor: Principal, workflow: WorkflowRecord, eventType: string, outcome: AgentAuditEvent["outcome"] = "success"): Promise<void> {
     await this.store.appendAudit({
@@ -148,7 +165,10 @@ export class WorkflowService {
 
   async list(actor: Principal): Promise<WorkflowRecord[]> {
     if (!actor.scopes.includes("workflow:read")) throw new Error("INSUFFICIENT_SCOPE:workflow:read");
-    return this.store.list<WorkflowRecord>(actor.tenantId, actor.subject, "workflow");
+    const records = await this.store.list<WorkflowRecord>(actor.tenantId, actor.subject, "workflow");
+    const refreshed: WorkflowRecord[] = [];
+    for (const record of records) refreshed.push(await this.reconcileExecutionJobs(actor, record));
+    return refreshed;
   }
 
   async get(actor: Principal, id: string): Promise<WorkflowRecord> {
@@ -156,7 +176,7 @@ export class WorkflowService {
     const workflow = await this.store.get<WorkflowRecord>(actor.tenantId, actor.subject, "workflow", id);
     if (!workflow) throw new Error("WORKFLOW_NOT_FOUND");
     this.assertOwner(actor, workflow);
-    return workflow;
+    return this.reconcileExecutionJobs(actor, workflow);
   }
 
   private async persistEvent(
@@ -165,8 +185,9 @@ export class WorkflowService {
     type: string,
     options: { stepId?: string; note?: string | undefined; outcome?: AgentAuditEvent["outcome"] } = {}
   ): Promise<WorkflowRecord> {
+    const expectedRevision = workflow.revision;
     const now = new Date().toISOString();
-    workflow.revision += 1;
+    workflow.revision = expectedRevision + 1;
     workflow.updatedAt = now;
     workflow.history.push({
       id: randomUUID(),
@@ -178,8 +199,27 @@ export class WorkflowService {
       revision: workflow.revision
     });
     if (workflow.history.length > 500) workflow.history.splice(0, workflow.history.length - 500);
-    await this.store.put(actor.tenantId, actor.subject, "workflow", workflow.id, workflow);
-    await this.audit(actor, workflow, type, options.outcome ?? "success");
+    const event: AgentAuditEvent = {
+      id: randomUUID(),
+      tenantId: actor.tenantId,
+      actorId: actor.subject,
+      agentId: "workflow-engine",
+      eventType: type,
+      targetId: workflow.id,
+      inputDigest: digest({ workflowId: workflow.id, revision: workflow.revision, status: workflow.status }),
+      outcome: options.outcome ?? "success",
+      createdAt: now
+    };
+    const committed = await this.store.compareAndSwapWithAudit(
+      actor.tenantId,
+      actor.subject,
+      "workflow",
+      workflow.id,
+      expectedRevision,
+      workflow,
+      event
+    );
+    if (!committed) throw new Error("WORKFLOW_REVISION_CONFLICT");
     return workflow;
   }
 
@@ -205,6 +245,9 @@ export class WorkflowService {
     if (workflow.status === "completed_reported" || workflow.status === "cancelled") {
       throw new Error("WORKFLOW_ALREADY_TERMINAL");
     }
+    if (workflow.steps.some((step) => step.execution?.status === "running")) {
+      throw new Error("WORKFLOW_EXECUTION_IN_PROGRESS");
+    }
     workflow.status = "cancelled";
     const now = new Date().toISOString();
     for (const step of workflow.steps) {
@@ -215,6 +258,134 @@ export class WorkflowService {
       }
     }
     return this.persistEvent(actor, workflow, "workflow.cancelled", { note });
+  }
+
+  async approvalForDispatch(actor: Principal, workflowId: string, stepId: string): Promise<string> {
+    if (!actor.scopes.includes("workflow:write")) throw new Error("INSUFFICIENT_SCOPE:workflow:write");
+    const workflow = await this.store.get<WorkflowRecord>(
+      actor.tenantId, actor.subject, "workflow", workflowId
+    );
+    if (!workflow) throw new Error("WORKFLOW_NOT_FOUND");
+    this.assertOwner(actor, workflow);
+    if (workflow.status !== "active") throw new Error("WORKFLOW_NOT_ACTIVE");
+    const step = workflow.steps.find((item) => item.id === stepId);
+    if (!step) throw new Error("WORKFLOW_STEP_NOT_FOUND");
+    if (step.status !== "in_progress") throw new Error("WORKFLOW_STEP_NOT_READY_FOR_EXECUTION");
+    if (step.actionClass !== "requires_human_approval" && step.actionClass !== "external") {
+      throw new Error("WORKFLOW_STEP_DOES_NOT_ALLOW_EXTERNAL_EXECUTION");
+    }
+    if (!step.approvalId) throw new Error("WORKFLOW_APPROVAL_REFERENCE_MISSING");
+    // The approval ID is the queue's idempotency key. A repeat dispatch therefore
+    // returns the same Job; it never creates a second external operation.
+    return step.approvalId;
+  }
+
+  private executionBinding(job: AgentJob): { approvalId: string; workflowId: string; stepId: string } | undefined {
+    if (job.jobType !== "approved_action" || !job.payload || typeof job.payload !== "object") return undefined;
+    const payload = job.payload as Record<string, unknown>;
+    if (!Object.hasOwn(payload, "workflowBinding")) return undefined;
+    const binding = payload.workflowBinding;
+    if (!binding || typeof binding !== "object" || Array.isArray(binding)) {
+      throw new Error("WORKFLOW_EXECUTION_BINDING_INVALID");
+    }
+    const value = binding as Record<string, unknown>;
+    if (typeof payload.approvalId !== "string" ||
+        typeof value.workflowId !== "string" || !/^[0-9a-f-]{36}$/i.test(value.workflowId) ||
+        typeof value.stepId !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}$/.test(value.stepId)) {
+      throw new Error("WORKFLOW_EXECUTION_BINDING_INVALID");
+    }
+    return { approvalId: payload.approvalId, workflowId: value.workflowId, stepId: value.stepId };
+  }
+
+  async syncExecutionJob(job: AgentJob, requireActiveForStart = false): Promise<void> {
+    const binding = this.executionBinding(job);
+    if (!binding) return;
+    if (job.tenantId.length === 0 || job.ownerId.length === 0) throw new Error("WORKFLOW_EXECUTION_OWNER_REQUIRED");
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const workflow = await this.store.get<WorkflowRecord>(
+        job.tenantId, job.ownerId, "workflow", binding.workflowId
+      );
+      if (!workflow) throw new Error("WORKFLOW_NOT_FOUND");
+      this.assertOwner({ subject: job.ownerId, tenantId: job.tenantId, scopes: [], roles: [] }, workflow);
+      const step = workflow.steps.find((item) => item.id === binding.stepId);
+      if (!step || step.approvalId !== binding.approvalId) {
+        throw new Error("WORKFLOW_EXECUTION_BINDING_MISMATCH");
+      }
+      if (step.execution && step.execution.jobId !== job.id) {
+        throw new Error("WORKFLOW_STEP_ALREADY_BOUND_TO_ANOTHER_JOB");
+      }
+      // The running-state CAS is the execution start fence. A concurrent pause or
+      // cancel that wins first prevents the adapter call; a pause after this commit
+      // applies to subsequent work, not an already-started external operation.
+      if (requireActiveForStart && (workflow.status !== "active" || step.status !== "in_progress")) {
+        throw new Error("WORKFLOW_NOT_ACTIVE_FOR_EXECUTION");
+      }
+
+      const next: WorkflowExecutionSnapshot = {
+        jobId: job.id,
+        status: job.status,
+        attempts: job.attempts,
+        maxAttempts: job.maxAttempts,
+        updatedAt: job.updatedAt
+      };
+      if (job.result !== undefined) next.resultDigest = digest(job.result);
+      if (job.errorCode) next.errorCode = job.errorCode;
+      if (!this.isNewerExecutionSnapshot(step.execution, next)) return;
+
+      step.execution = next;
+      const systemActor: Principal = {
+        subject: "execution-worker",
+        tenantId: job.tenantId,
+        scopes: [],
+        roles: ["system"]
+      };
+      try {
+        await this.persistEvent(systemActor, workflow, "workflow.step.execution_" + job.status, {
+          stepId: step.id,
+          note: job.errorCode ? "Execution status: " + job.errorCode : undefined,
+          outcome: job.status === "failed" || job.status === "dead" ? "failure" :
+            job.status === "queued" ? "pending" : "success"
+        });
+        return;
+      } catch (error) {
+        if (!(error instanceof Error) || error.message !== "WORKFLOW_REVISION_CONFLICT") throw error;
+      }
+    }
+    throw new Error("WORKFLOW_REVISION_CONFLICT");
+  }
+
+  private isNewerExecutionSnapshot(
+    current: WorkflowExecutionSnapshot | undefined,
+    next: WorkflowExecutionSnapshot
+  ): boolean {
+    if (!current) return true;
+    if (next.jobId !== current.jobId) throw new Error("WORKFLOW_STEP_ALREADY_BOUND_TO_ANOTHER_JOB");
+    if (next.attempts < current.attempts) return false;
+    if (next.attempts > current.attempts) return true;
+
+    const terminal = (status: WorkflowExecutionStatus): boolean =>
+      status === "succeeded" || status === "failed" || status === "dead";
+    if (terminal(current.status)) return next.status === current.status && next.updatedAt > current.updatedAt;
+    if (next.status === current.status) return next.updatedAt > current.updatedAt;
+    if (current.status === "running" && next.status === "queued") {
+      return Boolean(next.errorCode) && next.updatedAt >= current.updatedAt;
+    }
+    if (current.status === "queued" && next.status === "running") return true;
+    if (next.status === "succeeded" || next.status === "failed" || next.status === "dead") return true;
+    return false;
+  }
+
+  private async reconcileExecutionJobs(actor: Principal, workflow: WorkflowRecord): Promise<WorkflowRecord> {
+    if (!this.jobs) return workflow;
+    for (const step of workflow.steps) {
+      if (!step.execution?.jobId) continue;
+      const job = await this.jobs.get(actor.tenantId, actor.subject, step.execution.jobId);
+      if (job) await this.syncExecutionJob(job);
+    }
+    return (await this.store.get<WorkflowRecord>(
+      actor.tenantId, actor.subject, "workflow", workflow.id
+    )) ?? workflow;
   }
 
   async updateStep(
@@ -264,10 +435,14 @@ export class WorkflowService {
         throw new Error("WORKFLOW_STEP_CANNOT_BE_REPORTED_COMPLETE");
       }
       if (!request.note) throw new Error("COMPLETION_NOTE_REQUIRED");
+      if (step.execution && step.execution.status !== "succeeded") {
+        throw new Error("WORKFLOW_EXECUTION_NOT_SUCCESSFUL");
+      }
       step.completionNote = request.note;
       step.completionBasis = "owner_reported";
     } else if (request.status === "waiting_for_approval") {
       if (!["in_progress", "pending"].includes(step.status)) throw new Error("WORKFLOW_STEP_CANNOT_WAIT_FOR_APPROVAL");
+      if (step.execution) throw new Error("WORKFLOW_EXECUTION_ALREADY_ATTACHED");
       if (step.actionClass !== "requires_human_approval" && step.actionClass !== "external") {
         throw new Error("APPROVAL_NOT_REQUIRED_FOR_STEP");
       }
@@ -285,9 +460,15 @@ export class WorkflowService {
       step.approvalId = request.approvalId;
     } else if (request.status === "waiting_for_user") {
       if (!["in_progress", "pending"].includes(step.status)) throw new Error("WORKFLOW_STEP_CANNOT_WAIT_FOR_USER");
+      if (step.execution && ["queued", "running"].includes(step.execution.status)) {
+        throw new Error("WORKFLOW_EXECUTION_IN_PROGRESS");
+      }
       if (!request.note) throw new Error("MISSING_INPUT_DESCRIPTION_REQUIRED");
     } else if (request.status === "blocked") {
       if (step.status === "completed_reported") throw new Error("COMPLETED_STEP_CANNOT_BE_BLOCKED");
+      if (step.execution && ["queued", "running"].includes(step.execution.status)) {
+        throw new Error("WORKFLOW_EXECUTION_IN_PROGRESS");
+      }
       if (!request.note) throw new Error("BLOCK_REASON_REQUIRED");
       step.blockedReason = request.note;
     }

@@ -48,7 +48,7 @@ jobs:
       - name: Test Agent Platform
         working-directory: agent-platform
         run: npm test
-      - name: Test PostgreSQL execution queue
+      - name: Test PostgreSQL Queue and Workflow CAS
         working-directory: agent-platform
         run: npm run test:postgres
       - name: Type-check Agent Platform

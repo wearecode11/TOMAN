@@ -34,11 +34,17 @@ export interface ActionExecutor {
   execute(input: Readonly<Record<string, unknown>>, context: ActionExecutionContext): Promise<unknown>;
 }
 
+export interface WorkflowExecutionBinding {
+  workflowId: string;
+  stepId: string;
+}
+
 interface ApprovedActionPayload {
   approvalId: string;
   approvalDigest: string;
   idempotencyNamespace: string;
   destinationIdempotencyKey: string;
+  workflowBinding?: WorkflowExecutionBinding;
 }
 
 export class RetryableExecutionError extends Error {
@@ -114,7 +120,8 @@ export class ExecutionGateway {
   constructor(
     private readonly store: AgentStore,
     private readonly queue: AgentJobQueue,
-    executors: readonly ActionExecutor[] = []
+    executors: readonly ActionExecutor[] = [],
+    private readonly workflowJobObserver?: (job: AgentJob) => Promise<void>
   ) {
     for (const executor of executors) {
       if (!/^[a-zA-Z0-9._:-]{3,100}$/.test(executor.toolName)) throw new Error("INVALID_EXECUTOR_TOOL_NAME");
@@ -134,7 +141,11 @@ export class ExecutionGateway {
     return [...this.executors.keys()].sort();
   }
 
-  async dispatch(actor: Principal, approvalId: string): Promise<AgentJob<ApprovedActionPayload>> {
+  async dispatch(
+    actor: Principal,
+    approvalId: string,
+    workflowBinding?: WorkflowExecutionBinding
+  ): Promise<AgentJob<ApprovedActionPayload>> {
     if (!actor.scopes.includes("actions:execute")) throw new Error("INSUFFICIENT_SCOPE:actions:execute");
     const approval = await this.store.get<PendingApproval>(actor.tenantId, actor.subject, "approval", approvalId);
     if (!approval || approval.tenantId !== actor.tenantId || approval.ownerId !== actor.subject) {
@@ -146,13 +157,18 @@ export class ExecutionGateway {
     if (Date.parse(approval.expiresAt) <= Date.now()) throw new Error("APPROVAL_EXPIRED_BEFORE_DISPATCH");
     const executor = this.executors.get(approval.toolName);
     if (!executor) throw new Error("EXECUTOR_NOT_CONFIGURED");
+    if (workflowBinding && (
+      !/^[0-9a-f-]{36}$/i.test(workflowBinding.workflowId) ||
+      !/^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}$/.test(workflowBinding.stepId)
+    )) throw new Error("INVALID_WORKFLOW_EXECUTION_BINDING");
     const payload: ApprovedActionPayload = {
       approvalId,
       approvalDigest: approvalDigest(approval),
       idempotencyNamespace: executor.idempotency.namespace,
       destinationIdempotencyKey: destinationIdempotencyKey(
         actor.tenantId, actor.subject, approval, executor.idempotency.namespace
-      )
+      ),
+      ...(workflowBinding ? { workflowBinding: structuredClone(workflowBinding) } : {})
     };
     const job = await this.queue.enqueue({
       tenantId: actor.tenantId,
@@ -174,6 +190,27 @@ export class ExecutionGateway {
       createdAt: new Date().toISOString()
     });
     return job;
+  }
+
+  async syncWorkflowJob(job: AgentJob): Promise<void> {
+    const payload = job.payload as Partial<ApprovedActionPayload>;
+    if (!payload.workflowBinding) return;
+    if (!this.workflowJobObserver) throw new RetryableExecutionError("WORKFLOW_SYNC_UNAVAILABLE");
+    try {
+      await this.workflowJobObserver(job);
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "WORKFLOW_SYNC_FAILED";
+      if ([
+        "WORKFLOW_NOT_FOUND",
+        "WORKFLOW_EXECUTION_BINDING_INVALID",
+        "WORKFLOW_EXECUTION_BINDING_MISMATCH",
+        "WORKFLOW_STEP_ALREADY_BOUND_TO_ANOTHER_JOB",
+        "WORKFLOW_NOT_ACTIVE_FOR_EXECUTION"
+      ].includes(code)) {
+        throw new PermanentExecutionError(code);
+      }
+      throw new RetryableExecutionError("WORKFLOW_SYNC_TEMPORARILY_UNAVAILABLE");
+    }
   }
 
   async getJob(actor: Principal, jobId: string): Promise<AgentJob<ApprovedActionPayload>> {
@@ -301,19 +338,34 @@ export class AgentJobWorker {
     }, Math.max(1_000, Math.floor(this.config.leaseMs / 3)));
 
     try {
+      // Persist the workflow/job link before any external side effect is attempted.
+      await this.gateway.syncWorkflowJob(job);
       const result = await this.gateway.execute(job, controller.signal);
       if (leaseLost || controller.signal.aborted) throw new PermanentExecutionError("JOB_LEASE_LOST");
       await this.queue.complete(job.id, this.config.workerId, result);
+      const completed = await this.queue.get(job.tenantId, job.ownerId, job.id);
+      if (completed) await this.gateway.syncWorkflowJob(completed);
       await this.gateway.auditJob(job, "execution.job_succeeded", "success");
     } catch (error) {
       if (leaseLost || (controller.signal.aborted && controller.signal.reason instanceof Error && controller.signal.reason.message === "WORKER_SHUTDOWN")) return true;
+      const latest = await this.queue.get(job.tenantId, job.ownerId, job.id).catch(() => undefined);
+      if (latest && ["succeeded", "failed", "dead"].includes(latest.status)) {
+        // Queue state is authoritative. A failed workflow projection is repaired
+        // by the next workflow read; never try to mutate a job whose lease is gone.
+        await this.gateway.syncWorkflowJob(latest).catch(() => undefined);
+        return true;
+      }
       const code = safeExecutorError(error);
       if (error instanceof RetryableExecutionError) {
         const delay = Math.min(300_000, 1_000 * (2 ** Math.max(0, job.attempts - 1)));
         await this.queue.retry(job.id, this.config.workerId, code, delay);
+        const retried = await this.queue.get(job.tenantId, job.ownerId, job.id);
+        if (retried) await this.gateway.syncWorkflowJob(retried).catch(() => undefined);
         await this.gateway.auditJob(job, "execution.job_retry_scheduled", "pending");
       } else {
         await this.queue.fail(job.id, this.config.workerId, code);
+        const failed = await this.queue.get(job.tenantId, job.ownerId, job.id);
+        if (failed) await this.gateway.syncWorkflowJob(failed).catch(() => undefined);
         await this.gateway.auditJob(job, "execution.job_failed", "failure");
       }
     } finally {

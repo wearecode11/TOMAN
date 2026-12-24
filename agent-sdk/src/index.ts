@@ -137,6 +137,18 @@ export type AgentWorkflowActionClass =
   | "requires_human_approval"
   | "external";
 
+export type AgentWorkflowExecutionStatus = "queued" | "running" | "succeeded" | "failed" | "dead";
+
+export interface AgentWorkflowExecution {
+  jobId: string;
+  status: AgentWorkflowExecutionStatus;
+  attempts: number;
+  maxAttempts: number;
+  updatedAt: string;
+  resultDigest?: string;
+  errorCode?: string;
+}
+
 export interface AgentWorkflowStep {
   id: string;
   order: number;
@@ -152,6 +164,7 @@ export interface AgentWorkflowStep {
   completionBasis?: "owner_reported";
   approvalId?: string;
   blockedReason?: string;
+  execution?: AgentWorkflowExecution;
 }
 
 export interface AgentWorkflow {
@@ -198,7 +211,11 @@ export interface AgentExecutionJob {
   tenantId: string;
   ownerId: string;
   jobType: string;
-  payload: { approvalId: string; approvalDigest: string };
+  payload: {
+    approvalId: string;
+    approvalDigest: string;
+    workflowBinding?: { workflowId: string; stepId: string };
+  };
   status: AgentExecutionJobStatus;
   attempts: number;
   maxAttempts: number;
@@ -415,6 +432,17 @@ export class TomanAgentClient {
     return this.request(
       `/v1/workflows/${encodeURIComponent(workflowId)}/steps/${encodeURIComponent(stepId)}`,
       { method: "PATCH", body: JSON.stringify(input) }
+    );
+  }
+
+  async dispatchWorkflowStep(workflowId: string, stepId: string): Promise<{
+    workflow: AgentWorkflow;
+    job: Pick<AgentExecutionJob, "id" | "status" | "attempts" | "maxAttempts" | "createdAt">;
+    execution: "workflow_step_bound_to_execution_job";
+  }> {
+    return this.request(
+      `/v1/workflows/${encodeURIComponent(workflowId)}/steps/${encodeURIComponent(stepId)}/dispatch`,
+      { method: "POST", body: JSON.stringify({}) }
     );
   }
 

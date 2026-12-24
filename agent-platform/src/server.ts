@@ -66,9 +66,11 @@ export async function createAgentPlatform(
   const attachments = new AttachmentService(store);
   const remoteMcp = createRemoteMcpService(env, store);
   const remoteA2A = createRemoteA2AService(env, store);
-  const workflows = new WorkflowService(store);
   const jobs = await createAgentJobQueue(env);
-  const execution = new ExecutionGateway(store, jobs, executors);
+  const workflows = new WorkflowService(store, jobs);
+  const execution = new ExecutionGateway(store, jobs, executors, async (job) => {
+    await workflows.syncExecutionJob(job, job.status === "running");
+  });
   const workerEnabled = env.AGENT_WORKER_ENABLED === "true";
   if (workerEnabled && executors.length === 0) {
     await jobs.close();
@@ -193,6 +195,30 @@ export async function createAgentPlatform(
     const body = z.object({ note: z.string().trim().min(3).max(500).optional() }).default({}).parse(req.body ?? {});
     const workflow = await workflows.cancel(req.principal!, routeParam(req, "id"), body.note);
     res.json({ workflow });
+  }));
+
+  app.post("/v1/workflows/:id/steps/:stepId/dispatch", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["workflow:write", "actions:execute"]);
+    if (!workerEnabled) throw new Error("EXECUTION_WORKER_DISABLED");
+    const actor = req.principal!;
+    const workflowId = routeParam(req, "id");
+    const stepId = routeParam(req, "stepId");
+    const approvalId = await workflows.approvalForDispatch(actor, workflowId, stepId);
+    const job = await execution.dispatch(actor, approvalId, { workflowId, stepId });
+    // The job payload also carries this binding. The worker repeats this update
+    // before execution, and workflow reads reconcile from the authoritative Job row.
+    await workflows.syncExecutionJob(job);
+    res.status(job.status === "queued" || job.status === "running" ? 202 : 200).json({
+      workflow: await workflows.get(actor, workflowId),
+      job: {
+        id: job.id,
+        status: job.status,
+        attempts: job.attempts,
+        maxAttempts: job.maxAttempts,
+        createdAt: job.createdAt
+      },
+      execution: "workflow_step_bound_to_execution_job"
+    });
   }));
 
   app.patch("/v1/workflows/:id/steps/:stepId", authenticated, asyncRoute(async (req, res) => {
@@ -522,7 +548,8 @@ export async function createAgentPlatform(
     const status = error instanceof AuthenticationError ? 401 :
       message.startsWith("INSUFFICIENT_SCOPE") ? 403 :
       message === "MODEL_PROVIDER_NOT_CONFIGURED" || message === "EXECUTOR_NOT_CONFIGURED" || message === "EXECUTION_WORKER_DISABLED" ? 503 :
-      message === "CONVERSATION_NOT_FOUND" || message === "WORKFLOW_NOT_FOUND" || message === "APPROVAL_NOT_FOUND" || message === "EXECUTION_JOB_NOT_FOUND" ? 404 : 422;
+      message === "CONVERSATION_NOT_FOUND" || message === "WORKFLOW_NOT_FOUND" || message === "APPROVAL_NOT_FOUND" || message === "EXECUTION_JOB_NOT_FOUND" ? 404 :
+      message === "WORKFLOW_REVISION_CONFLICT" ? 409 : 422;
     if (status >= 500) {
       res.status(status).json({ error: status === 503 ? message : "INTERNAL_ERROR" });
     } else {

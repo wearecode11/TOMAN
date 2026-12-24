@@ -1,7 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { PostgresAgentJobQueue } from "../src/jobs.ts";
+import { PostgresAgentStore } from "../src/store.ts";
+import { WorkflowService, type WorkflowRecord } from "../src/workflows.ts";
+import type { AgentAuditEvent, Principal } from "../src/types.ts";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const encryptionKey = "ab".repeat(32);
@@ -104,4 +108,124 @@ test("PostgreSQL AgentJobQueue encrypts data, deduplicates keys, claims atomical
 
   const other = claimA.id === jobA.id ? claimB : claimA;
   await queue.complete(other.id, other.workerId!, { done: true });
+});
+
+
+test("PostgreSQL WorkflowRecord compare-and-swap is atomic across independent store instances", {
+  skip: !databaseUrl
+}, async (t) => {
+  if (!databaseUrl) return;
+
+  const admin = new Pool({ connectionString: databaseUrl, max: 2 });
+  const key = "cd".repeat(32);
+  const firstStore = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: key });
+  const secondStore = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: key });
+  let createdWorkflowId: string | undefined;
+  const tenantId = "pg-workflow-tenant";
+  const ownerId = "pg-workflow-owner";
+  t.after(async () => {
+    await Promise.allSettled([firstStore.close(), secondStore.close()]);
+    if (createdWorkflowId) {
+      await admin.query("DELETE FROM toman_agent_audit WHERE target_id=$1", [createdWorkflowId]);
+      await admin.query(
+        "DELETE FROM toman_agent_records WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='workflow' AND record_id=$3",
+        [tenantId, ownerId, createdWorkflowId]
+      );
+    }
+    await admin.end();
+  });
+  await firstStore.initialize();
+  await secondStore.initialize();
+  const actor: Principal = {
+    subject: ownerId,
+    tenantId,
+    scopes: ["workflow:create", "workflow:read", "workflow:write"],
+    roles: ["user"]
+  };
+  const plan = {
+    title: "PostgreSQL CAS integration",
+    goal: "Verify revision fencing between two independent application workers",
+    steps: [{
+      id: "first",
+      title: "Read a stable record",
+      description: "Both workers read the same encrypted workflow revision.",
+      actionClass: "read_only",
+      dependsOn: [],
+      requiredInputs: []
+    }]
+  };
+  const service = new WorkflowService(firstStore);
+  const created = await service.create(actor, plan);
+  createdWorkflowId = created.id;
+  // Simulate a pre-migration workflow row: the encrypted record already has a
+  // revision, while the new concurrency metadata is absent.
+  await admin.query(
+    "UPDATE toman_agent_records SET record_revision=NULL WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='workflow' AND record_id=$3",
+    [actor.tenantId, actor.subject, created.id]
+  );
+  // Read through separate PostgreSQL pools to model two independent workers.
+  // The first read lazily backfills record_revision from the encrypted payload.
+  const snapshotA = await firstStore.get<WorkflowRecord>(actor.tenantId, actor.subject, "workflow", created.id);
+  const snapshotB = await secondStore.get<WorkflowRecord>(actor.tenantId, actor.subject, "workflow", created.id);
+  assert.ok(snapshotA && snapshotB);
+  assert.equal(snapshotA.revision, 1);
+  assert.equal(snapshotB.revision, 1);
+  const legacyBackfill = await admin.query(
+    "SELECT record_revision FROM toman_agent_records WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='workflow' AND record_id=$3",
+    [actor.tenantId, actor.subject, created.id]
+  );
+  assert.equal(Number(legacyBackfill.rows[0]?.record_revision), 1);
+
+  const makeNext = (source: WorkflowRecord, status: WorkflowRecord["status"], suffix: string): WorkflowRecord => {
+    const next = structuredClone(source);
+    next.status = status;
+    next.revision += 1;
+    next.updatedAt = new Date().toISOString();
+    next.history.push({
+      id: randomUUID(),
+      type: "workflow.concurrent." + suffix,
+      actorId: actor.subject,
+      note: "concurrent integration test",
+      createdAt: next.updatedAt,
+      revision: next.revision
+    });
+    return next;
+  };
+  const makeAudit = (eventType: string): AgentAuditEvent => ({
+    id: randomUUID(),
+    tenantId: actor.tenantId,
+    actorId: actor.subject,
+    agentId: "postgres-cas-test",
+    eventType,
+    targetId: created.id,
+    outcome: "success",
+    createdAt: new Date().toISOString()
+  });
+  const [writeA, writeB] = await Promise.all([
+    firstStore.compareAndSwapWithAudit(
+      actor.tenantId, actor.subject, "workflow", created.id, 1,
+      makeNext(snapshotA, "active", "worker_a"), makeAudit("workflow.concurrent.worker_a")
+    ),
+    secondStore.compareAndSwapWithAudit(
+      actor.tenantId, actor.subject, "workflow", created.id, 1,
+      makeNext(snapshotB, "cancelled", "worker_b"), makeAudit("workflow.concurrent.worker_b")
+    )
+  ]);
+  assert.equal(Number(writeA) + Number(writeB), 1);
+
+  const persisted = await firstStore.get<WorkflowRecord>(actor.tenantId, actor.subject, "workflow", created.id);
+  assert.equal(persisted?.revision, 2);
+  assert.ok(persisted?.status === "active" || persisted?.status === "cancelled");
+  const metadata = await admin.query(
+    "SELECT record_revision FROM toman_agent_records WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='workflow' AND record_id=$3",
+    [actor.tenantId, actor.subject, created.id]
+  );
+  assert.equal(Number(metadata.rows[0]?.record_revision), 2);
+
+  const audit = await admin.query(
+    "SELECT event_type FROM toman_agent_audit WHERE target_id=$1 AND event_type LIKE 'workflow.concurrent.%'",
+    [created.id]
+  );
+  assert.equal(audit.rowCount, 1);
+
 });

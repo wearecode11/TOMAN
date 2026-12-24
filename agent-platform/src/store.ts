@@ -5,6 +5,15 @@ import type { AgentAuditEvent } from "./types.ts";
 export interface AgentStore {
   get<T>(tenantId: string, ownerId: string, kind: string, id: string): Promise<T | undefined>;
   put<T>(tenantId: string, ownerId: string, kind: string, id: string, value: T): Promise<void>;
+  compareAndSwapWithAudit<T>(
+    tenantId: string,
+    ownerId: string,
+    kind: string,
+    id: string,
+    expectedRevision: number,
+    value: T,
+    event: AgentAuditEvent
+  ): Promise<boolean>;
   list<T>(tenantId: string, ownerId: string, kind: string): Promise<T[]>;
   appendAudit(event: AgentAuditEvent): Promise<void>;
   close(): Promise<void>;
@@ -26,6 +35,34 @@ export class MemoryAgentStore implements AgentStore {
 
   async put<T>(tenantId: string, ownerId: string, kind: string, id: string, value: T): Promise<void> {
     this.records.set(recordKey(tenantId, ownerId, kind, id), structuredClone(value));
+  }
+
+  async compareAndSwapWithAudit<T>(
+    tenantId: string,
+    ownerId: string,
+    kind: string,
+    id: string,
+    expectedRevision: number,
+    value: T,
+    event: AgentAuditEvent
+  ): Promise<boolean> {
+    if (kind !== "workflow" || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1) {
+      throw new Error("INVALID_REVISIONED_RECORD");
+    }
+    const candidate = value as { id?: unknown; tenantId?: unknown; ownerId?: unknown; revision?: unknown };
+    if (candidate.id !== id || candidate.tenantId !== tenantId || candidate.ownerId !== ownerId ||
+        event.tenantId !== tenantId || event.targetId !== id) {
+      throw new Error("REVISIONED_RECORD_OWNER_MISMATCH");
+    }
+    const key = recordKey(tenantId, ownerId, kind, id);
+    const current = this.records.get(key) as { revision?: unknown } | undefined;
+    if (!current || current.revision !== expectedRevision) return false;
+    if (candidate.revision !== expectedRevision + 1) throw new Error("INVALID_NEXT_WORKFLOW_REVISION");
+    // No await occurs between the compare and set: this critical section is atomic
+    // within the single JavaScript event loop used by the memory-only adapter.
+    this.records.set(key, structuredClone(value));
+    this.audit.push(structuredClone(event));
+    return true;
   }
 
   async list<T>(tenantId: string, ownerId: string, kind: string): Promise<T[]> {
@@ -71,11 +108,13 @@ export class PostgresAgentStore implements AgentStore {
         payload_ciphertext BYTEA NOT NULL,
         payload_iv BYTEA NOT NULL,
         payload_tag BYTEA NOT NULL,
+        record_revision BIGINT,
         created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
         PRIMARY KEY (tenant_id, owner_id, record_kind, record_id)
       )
     `);
+    await this.pool.query("ALTER TABLE toman_agent_records ADD COLUMN IF NOT EXISTS record_revision BIGINT");
     await this.pool.query(`
       CREATE TABLE IF NOT EXISTS toman_agent_audit (
         event_id TEXT PRIMARY KEY,
@@ -108,24 +147,94 @@ export class PostgresAgentStore implements AgentStore {
 
   async get<T>(tenantId: string, ownerId: string, kind: string, id: string): Promise<T | undefined> {
     const result = await this.pool.query(
-      "SELECT payload_ciphertext, payload_iv, payload_tag FROM toman_agent_records WHERE tenant_id=$1 AND owner_id=$2 AND record_kind=$3 AND record_id=$4",
+      "SELECT payload_ciphertext, payload_iv, payload_tag, record_revision FROM toman_agent_records WHERE tenant_id=$1 AND owner_id=$2 AND record_kind=$3 AND record_id=$4",
       [tenantId, ownerId, kind, id]
     );
-    const row = result.rows[0] as { payload_ciphertext: Buffer; payload_iv: Buffer; payload_tag: Buffer } | undefined;
-    return row ? this.open<T>(row) : undefined;
+    const row = result.rows[0] as {
+      payload_ciphertext: Buffer; payload_iv: Buffer; payload_tag: Buffer; record_revision: string | number | null;
+    } | undefined;
+    if (!row) return undefined;
+    const value = this.open<T>(row);
+    if (kind === "workflow" && row.record_revision === null) {
+      const revision = (value as { revision?: unknown }).revision;
+      if (!Number.isSafeInteger(revision) || (revision as number) < 1) {
+        throw new Error("WORKFLOW_REVISION_METADATA_INVALID");
+      }
+      // Backfill older encrypted rows lazily. Competing readers set the same
+      // revision, and the conditional update prevents overwriting a newer writer.
+      await this.pool.query(
+        "UPDATE toman_agent_records SET record_revision=$5 WHERE tenant_id=$1 AND owner_id=$2 AND record_kind=$3 AND record_id=$4 AND record_revision IS NULL",
+        [tenantId, ownerId, kind, id, revision]
+      );
+    }
+    return value;
   }
 
   async put<T>(tenantId: string, ownerId: string, kind: string, id: string, value: T): Promise<void> {
     const sealed = this.seal(value);
+    const revision = kind === "workflow" ? (value as { revision?: unknown }).revision : null;
+    if (kind === "workflow" && (!Number.isSafeInteger(revision) || (revision as number) < 1)) {
+      throw new Error("WORKFLOW_REVISION_METADATA_INVALID");
+    }
     await this.pool.query(
       `INSERT INTO toman_agent_records
-        (tenant_id, owner_id, record_kind, record_id, payload_ciphertext, payload_iv, payload_tag)
-       VALUES ($1,$2,$3,$4,$5,$6,$7)
+        (tenant_id, owner_id, record_kind, record_id, payload_ciphertext, payload_iv, payload_tag, record_revision)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
        ON CONFLICT (tenant_id, owner_id, record_kind, record_id)
        DO UPDATE SET payload_ciphertext=EXCLUDED.payload_ciphertext, payload_iv=EXCLUDED.payload_iv,
-                     payload_tag=EXCLUDED.payload_tag, updated_at=now()`,
-      [tenantId, ownerId, kind, id, sealed.ciphertext, sealed.iv, sealed.tag]
+                     payload_tag=EXCLUDED.payload_tag, record_revision=EXCLUDED.record_revision, updated_at=now()`,
+      [tenantId, ownerId, kind, id, sealed.ciphertext, sealed.iv, sealed.tag, revision]
     );
+  }
+
+  async compareAndSwapWithAudit<T>(
+    tenantId: string,
+    ownerId: string,
+    kind: string,
+    id: string,
+    expectedRevision: number,
+    value: T,
+    event: AgentAuditEvent
+  ): Promise<boolean> {
+    if (kind !== "workflow" || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1) {
+      throw new Error("INVALID_REVISIONED_RECORD");
+    }
+    const candidate = value as { id?: unknown; tenantId?: unknown; ownerId?: unknown; revision?: unknown };
+    const nextRevision = candidate.revision;
+    if (candidate.id !== id || candidate.tenantId !== tenantId || candidate.ownerId !== ownerId ||
+        event.tenantId !== tenantId || event.targetId !== id) {
+      throw new Error("REVISIONED_RECORD_OWNER_MISMATCH");
+    }
+    if (nextRevision !== expectedRevision + 1) throw new Error("INVALID_NEXT_WORKFLOW_REVISION");
+    const sealed = this.seal(value);
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const updated = await client.query(
+        `UPDATE toman_agent_records
+         SET payload_ciphertext=$5, payload_iv=$6, payload_tag=$7, record_revision=$8, updated_at=now()
+         WHERE tenant_id=$1 AND owner_id=$2 AND record_kind=$3 AND record_id=$4 AND record_revision=$9`,
+        [tenantId, ownerId, kind, id, sealed.ciphertext, sealed.iv, sealed.tag, nextRevision, expectedRevision]
+      );
+      if (updated.rowCount !== 1) {
+        await client.query("ROLLBACK");
+        return false;
+      }
+      await client.query(
+        `INSERT INTO toman_agent_audit
+         (event_id, tenant_id, actor_id, agent_id, event_type, target_id, input_digest, outcome, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [event.id, event.tenantId, event.actorId, event.agentId, event.eventType,
+          event.targetId ?? null, event.inputDigest ?? null, event.outcome, event.createdAt]
+      );
+      await client.query("COMMIT");
+      return true;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   async list<T>(tenantId: string, ownerId: string, kind: string): Promise<T[]> {
