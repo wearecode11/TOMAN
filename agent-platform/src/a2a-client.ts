@@ -654,6 +654,8 @@ export class RemoteA2AService {
       confirmExternalDataSharing: boolean;
       confirmMandate: boolean;
       mandate: unknown;
+      mandateNonce: string;
+      ownerSignature: { keyId: string; signature: string };
       skillId?: string;
     }
   ): Promise<DelegationResult> {
