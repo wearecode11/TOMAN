@@ -951,6 +951,7 @@ async function signA2ADelegation(input: {
   tenantId: string;
   ownerId: string;
   integrationId: string;
+  remoteAgentBaseUrl: string;
   task: string;
   mandateNonce: string;
   mandate: {
