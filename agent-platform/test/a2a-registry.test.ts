@@ -53,6 +53,85 @@ test("tenant registry cannot activate outbound connections through registration 
   );
 });
 
+test("A2A activation requires fresh preflight proof, exact revision and one-time atomic approval", async () => {
+  const store = new MemoryAgentStore();
+  const registry = new TenantA2ARegistry(store);
+  await registry.register(admin, input);
+  await assert.rejects(
+    () => registry.activate(admin, input.id, {
+      expectedRevision: 1, preflightDigest: "a".repeat(64), confirmActivation: true
+    }),
+    /A2A_PREFLIGHT_PROOF_MISSING_OR_STALE/
+  );
+
+  const failed = await registry.recordPreflight(admin, input.id, {
+    checkedAt: new Date().toISOString(), ready: false, blockers: ["REMOTE_AGENT_CARD_UNREACHABLE"]
+  });
+  await assert.rejects(
+    () => registry.activate(admin, input.id, {
+      expectedRevision: failed.registrationRevision,
+      preflightDigest: failed.preflightDigest,
+      confirmActivation: true
+    }),
+    /A2A_PREFLIGHT_BLOCKERS_PRESENT/
+  );
+
+  const ready = await registry.recordPreflight(admin, input.id, {
+    checkedAt: new Date().toISOString(), ready: true, blockers: []
+  });
+  const [first, second] = await Promise.allSettled([
+    registry.activate(admin, input.id, {
+      expectedRevision: ready.registrationRevision,
+      preflightDigest: ready.preflightDigest,
+      confirmActivation: true
+    }),
+    registry.activate(admin, input.id, {
+      expectedRevision: ready.registrationRevision,
+      preflightDigest: ready.preflightDigest,
+      confirmActivation: true
+    })
+  ]);
+  assert.equal([first, second].filter((item) => item.status === "fulfilled").length, 1);
+  assert.equal([first, second].filter((item) => item.status === "rejected").length, 1);
+  const active = await registry.get(admin, input.id);
+  assert.equal(active.enabled, true);
+  assert.equal(active.status, "active");
+
+  const updated = await registry.update(admin, input.id, { name: "Rotated Partner Config" });
+  assert.equal(updated.enabled, false);
+  assert.equal(updated.status, "registered_not_activated");
+  assert.equal(updated.revision, active.revision + 1);
+});
+
+test("A2A activation rejects expired preflight and stale configuration revisions", async () => {
+  const registry = new TenantA2ARegistry(new MemoryAgentStore());
+  await registry.register(admin, input);
+  const expired = await registry.recordPreflight(admin, input.id, {
+    checkedAt: new Date(Date.now() - 121_000).toISOString(), ready: true, blockers: []
+  });
+  await assert.rejects(
+    () => registry.activate(admin, input.id, {
+      expectedRevision: expired.registrationRevision,
+      preflightDigest: expired.preflightDigest,
+      confirmActivation: true
+    }),
+    /A2A_PREFLIGHT_PROOF_EXPIRED/
+  );
+
+  const current = await registry.recordPreflight(admin, input.id, {
+    checkedAt: new Date().toISOString(), ready: true, blockers: []
+  });
+  await registry.update(admin, input.id, { allowedSkills: ["review"] });
+  await assert.rejects(
+    () => registry.activate(admin, input.id, {
+      expectedRevision: current.registrationRevision,
+      preflightDigest: current.preflightDigest,
+      confirmActivation: true
+    }),
+    /A2A_REGISTRY_REVISION_CONFLICT/
+  );
+});
+
 test("tenant registry rejects HTTP, IP literal and nonstandard ports", async () => {
   const registry = new TenantA2ARegistry(new MemoryAgentStore());
   await assert.rejects(() => registry.register(admin, { ...input, baseUrl: "http://agents.example.org" }));
