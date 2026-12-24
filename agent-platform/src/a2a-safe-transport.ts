@@ -72,9 +72,9 @@ export function isPublicRemoteAddress(address: string): boolean {
   // Permit only global-unicast 2000::/3. Exclude documentation, protocol
   // assignments, 6to4, and the newer documentation allocation.
   if ((words[0]! & 0xe000) !== 0x2000) return false;
-  if (inV6(words, [0x2001, 0x0db8]) ||
-      inV6(words, [0x2001, 0x0000]) ||
-      inV6(words, [0x2001, 0x0020]) ||
+  // 2001::/23 is the IETF protocol-assignment block; conservatively reject
+  // the entire block rather than trying to maintain its many special cases.
+  if ((words[0] === 0x2001 && words[1]! <= 0x01ff) ||
       inV6(words, [0x2002]) ||
       inV6(words, [0x3fff])) return false;
   return true;
@@ -85,10 +85,33 @@ type DNSResolver = (hostname: string, options: { all: true; verbatim: true }) =>
 
 export async function resolvePinnedPublicAddress(
   hostname: string,
-  resolver: DNSResolver = dnsLookup as DNSResolver
+  resolver: DNSResolver = dnsLookup as DNSResolver,
+  options: { signal?: AbortSignal; timeoutMs?: number } = {}
 ): Promise<ResolvedPublicAddress> {
   if (isIP(hostname)) throw new Error("REMOTE_A2A_IP_LITERAL_BLOCKED");
-  const records = await resolver(hostname, { all: true, verbatim: true });
+  const records = await new Promise<Array<{ address: string; family: number }>>((resolve, reject) => {
+    const signal = options.signal;
+    let settled = false;
+    const finish = (error?: unknown, value?: Array<{ address: string; family: number }>) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+      if (error) reject(error);
+      else resolve(value ?? []);
+    };
+    const abort = () => finish(signal?.reason ?? new Error("REMOTE_A2A_REQUEST_ABORTED"));
+    const timer = setTimeout(() => finish(new Error("REMOTE_A2A_DNS_TIMEOUT")), options.timeoutMs ?? 30_000);
+    if (signal?.aborted) {
+      abort();
+      return;
+    }
+    signal?.addEventListener("abort", abort, { once: true });
+    resolver(hostname, { all: true, verbatim: true }).then(
+      (value) => finish(undefined, value),
+      (error) => finish(error)
+    );
+  });
   if (!records.length) throw new Error("REMOTE_A2A_DNS_EMPTY");
   // Fail closed if even one answer is non-public; do not let address ordering
   // or a mixed public/private answer set become a bypass.
@@ -132,12 +155,16 @@ export async function safeRemoteA2AFetch(
   if (init.redirect && init.redirect !== "error") {
     throw new Error("REMOTE_A2A_REDIRECT_BLOCKED");
   }
+  const signal = init.signal ?? request.signal;
+  if (signal.aborted) throw signal.reason ?? new Error("REMOTE_A2A_REQUEST_ABORTED");
   const body = request.method === "GET" || request.method === "HEAD"
     ? undefined
     : Buffer.from(await request.arrayBuffer());
   if (body && body.length > MAX_REQUEST_BYTES) throw new Error("REMOTE_A2A_REQUEST_TOO_LARGE");
 
-  const pinned = await resolvePinnedPublicAddress(url.hostname);
+  const pinned = await resolvePinnedPublicAddress(url.hostname, dnsLookup as DNSResolver, {
+    signal, timeoutMs
+  });
   const headers = new Headers(request.headers);
   new Headers(init.headers).forEach((value, key) => headers.set(key, value));
   headers.set("authorization", `Bearer ${token}`);
@@ -145,9 +172,6 @@ export async function safeRemoteA2AFetch(
   headers.delete("host");
   const headerRecord: Record<string, string> = {};
   headers.forEach((value, key) => { headerRecord[key] = value; });
-
-  const signal = init.signal ?? request.signal;
-  if (signal.aborted) throw signal.reason ?? new Error("REMOTE_A2A_REQUEST_ABORTED");
 
   const options: RequestOptions = {
     protocol: "https:",
@@ -180,6 +204,11 @@ export async function safeRemoteA2AFetch(
         if (incoming.statusCode && incoming.statusCode >= 300 && incoming.statusCode < 400) {
           incoming.destroy();
           throw new Error("REMOTE_A2A_REDIRECT_BLOCKED");
+        }
+        const contentEncoding = String(incoming.headers["content-encoding"] ?? "identity").toLowerCase().trim();
+        if (contentEncoding && contentEncoding !== "identity") {
+          incoming.destroy();
+          throw new Error("REMOTE_A2A_CONTENT_ENCODING_UNSUPPORTED");
         }
         const declaredLength = Number(incoming.headers["content-length"] ?? 0);
         if (Number.isFinite(declaredLength) && declaredLength > MAX_RESPONSE_BYTES) {
