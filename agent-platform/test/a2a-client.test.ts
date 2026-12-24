@@ -254,19 +254,44 @@ test("A2A browser handoff is tenant-bound, short-lived and consumable exactly on
     mandate: testMandate()
   });
   assert.match(handoff.handoffToken, /^[A-Za-z0-9_-]{43}$/);
+  assert.match(handoff.handoffId, /^[0-9a-f]{64}$/);
   assert.ok(Date.parse(handoff.expiresAt) > Date.now());
+  assert.equal((await service.getOwnerSigningHandoffStatus(actor, handoff.handoffId)).status, "awaiting_owner_review");
   const otherOwner = { ...actor, subject: "different-user" };
   await assert.rejects(
     () => service.consumeOwnerSigningHandoff(otherOwner, handoff.handoffToken),
     /A2A_HANDOFF_NOT_FOUND/
   );
   const consumed = await service.consumeOwnerSigningHandoff(actor, handoff.handoffToken);
+  assert.equal(consumed.handoffId, handoff.handoffId);
   assert.equal(consumed.integrationId, "partner-agent");
   assert.equal(consumed.task, "Review the draft agreement and identify termination risks.");
   assert.equal(consumed.mandate.purpose, testMandate().purpose);
+  assert.equal((await service.getOwnerSigningHandoffStatus(actor, handoff.handoffId)).status, "awaiting_delegation");
   await assert.rejects(
     () => service.consumeOwnerSigningHandoff(actor, handoff.handoffToken),
     /A2A_HANDOFF_ALREADY_CONSUMED/
+  );
+  const delegationId = randomUUID();
+  const expectedTaskDigest = createHash("sha256").update(JSON.stringify({
+    integrationId: "partner-agent",
+    skillId: null,
+    task: "Review the draft agreement and identify termination risks."
+  })).digest("hex");
+  await store.put(actor.tenantId, actor.subject, "remote-a2a-delegation", delegationId, {
+    id: delegationId,
+    tenantId: actor.tenantId,
+    ownerId: actor.subject,
+    integrationId: "partner-agent",
+    taskDigest: expectedTaskDigest
+  });
+  await service.recordOwnerSigningHandoffResult(actor, handoff.handoffId, delegationId);
+  const status = await service.getOwnerSigningHandoffStatus(actor, handoff.handoffId);
+  assert.equal(status.status, "submitted");
+  assert.equal(status.delegationId, delegationId);
+  await assert.rejects(
+    () => service.recordOwnerSigningHandoffResult(actor, handoff.handoffId, delegationId),
+    /A2A_HANDOFF_RESULT_ALREADY_RECORDED/
   );
   const records = await store.list(actor.tenantId, actor.subject, "a2a-delegation-handoff-consumed");
   assert.equal(records.length, 1);
