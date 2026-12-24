@@ -6,6 +6,20 @@ export interface AgentStoreCommitOptions {
   linkedRecords?: Array<{ kind: "approval" | "notification"; id: string; value: unknown }>;
 }
 
+export interface RemoteA2AMandateRevocationCommitInput {
+  tenantId: string;
+  ownerId: string;
+  delegationId: string;
+  expectedMandateDigest: string;
+  revokedAt: string;
+  revocation: {
+    keyId: string;
+    signature: string;
+    signedPayloadDigest: string;
+  };
+  audit: AgentAuditEvent;
+}
+
 export interface RemoteA2ACallbackCommitInput {
   tenantId: string;
   ownerId: string;
