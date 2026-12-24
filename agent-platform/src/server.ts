@@ -14,6 +14,7 @@ import { mountMcp } from "./mcp-server.ts";
 import { createRemoteMcpService } from "./mcp-client.ts";
 import { createRemoteA2AService } from "./a2a-client.ts";
 import { AttachmentService } from "./attachments.ts";
+import { WorkflowService } from "./workflows.ts";
 import type { Principal, AgentArtifactRecord, ConversationRecord, PendingApproval } from "./types.ts";
 
 type AuthenticatedRequest = Request & { principal?: Principal };
@@ -59,7 +60,8 @@ export async function createAgentPlatform(env: NodeJS.ProcessEnv = process.env):
   const attachments = new AttachmentService(store);
   const remoteMcp = createRemoteMcpService(env, store);
   const remoteA2A = createRemoteA2AService(env, store);
-  const tools = new ToolRegistry(store, legal, remoteMcp);
+  const workflows = new WorkflowService(store);
+  const tools = new ToolRegistry(store, legal, remoteMcp, workflows);
   const provider = createModelProvider(env);
   const orchestrator = new AgentOrchestrator(store, provider, tools);
   const app = express();
@@ -130,6 +132,52 @@ export async function createAgentPlatform(env: NodeJS.ProcessEnv = process.env):
       })
       .catch(next);
   };
+
+  app.get("/v1/workflows", authenticated, asyncRoute(async (req, res) => {
+    res.json({ workflows: await workflows.list(req.principal!) });
+  }));
+
+  app.post("/v1/workflows", authenticated, asyncRoute(async (req, res) => {
+    const workflow = await workflows.create(req.principal!, req.body);
+    res.status(201).json({ workflow, execution: "not_started" });
+  }));
+
+  app.get("/v1/workflows/:id", authenticated, asyncRoute(async (req, res) => {
+    const workflow = await workflows.get(req.principal!, routeParam(req, "id"));
+    res.json({ workflow });
+  }));
+
+  app.post("/v1/workflows/:id/activate", authenticated, asyncRoute(async (req, res) => {
+    const workflow = await workflows.activate(req.principal!, routeParam(req, "id"));
+    res.json({ workflow, execution: "manual_step_tracking_only" });
+  }));
+
+  app.post("/v1/workflows/:id/pause", authenticated, asyncRoute(async (req, res) => {
+    const body = z.object({ note: z.string().trim().min(3).max(500).optional() }).default({}).parse(req.body ?? {});
+    const workflow = await workflows.pause(req.principal!, routeParam(req, "id"), body.note);
+    res.json({ workflow });
+  }));
+
+  app.post("/v1/workflows/:id/resume", authenticated, asyncRoute(async (req, res) => {
+    const workflow = await workflows.activate(req.principal!, routeParam(req, "id"));
+    res.json({ workflow, execution: "manual_step_tracking_only" });
+  }));
+
+  app.post("/v1/workflows/:id/cancel", authenticated, asyncRoute(async (req, res) => {
+    const body = z.object({ note: z.string().trim().min(3).max(500).optional() }).default({}).parse(req.body ?? {});
+    const workflow = await workflows.cancel(req.principal!, routeParam(req, "id"), body.note);
+    res.json({ workflow });
+  }));
+
+  app.patch("/v1/workflows/:id/steps/:stepId", authenticated, asyncRoute(async (req, res) => {
+    const workflow = await workflows.updateStep(
+      req.principal!,
+      routeParam(req, "id"),
+      routeParam(req, "stepId"),
+      req.body
+    );
+    res.json({ workflow, completionBasis: workflow.status === "completed_reported" ? "owner_reported" : undefined });
+  }));
 
   app.get("/v1/agents", authenticated, asyncRoute(async (req, res) => {
     requireScopes(req, ["agent:read"]);
@@ -417,7 +465,7 @@ export async function createAgentPlatform(env: NodeJS.ProcessEnv = process.env):
     const status = error instanceof AuthenticationError ? 401 :
       message.startsWith("INSUFFICIENT_SCOPE") ? 403 :
       message === "MODEL_PROVIDER_NOT_CONFIGURED" ? 503 :
-      message === "CONVERSATION_NOT_FOUND" ? 404 : 422;
+      message === "CONVERSATION_NOT_FOUND" || message === "WORKFLOW_NOT_FOUND" ? 404 : 422;
     if (status >= 500) {
       res.status(status).json({ error: status === 503 ? message : "INTERNAL_ERROR" });
     } else {
