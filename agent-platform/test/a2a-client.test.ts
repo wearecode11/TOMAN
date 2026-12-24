@@ -698,7 +698,7 @@ test("MemoryAgentStore rotates callback credentials with a version CAS and rejec
   ), undefined);
 });
 
-test("remote A2A agent registry is tenant-scoped and does not expose token references", () => {
+test("remote A2A agent registry is tenant-scoped and does not expose token references", async () => {
   const service = new RemoteA2AService(JSON.stringify([
     entry,
     { ...entry, id: "other-agent", tenantId: "tenant-b", name: "Other Tenant Agent" }
@@ -707,7 +707,7 @@ test("remote A2A agent registry is tenant-scoped and does not expose token refer
   assert.equal(listed.length, 1);
   assert.equal(listed[0]?.id, "partner-agent");
   assert.equal(JSON.stringify(listed).includes("tokenEnv"), false);
-  assert.equal(service.list({ ...actor, tenantId: "tenant-b" })[0]?.id, "other-agent");
+  assert.equal((await service.list({ ...actor, tenantId: "tenant-b" }))[0]?.id, "other-agent");
 });
 
 test("remote A2A registry rejects duplicate IDs within a tenant", () => {
@@ -777,7 +777,7 @@ test("remote A2A delegation rejects integrations outside the actor tenant", asyn
   }), /REMOTE_A2A_AGENT_NOT_FOUND_OR_DISABLED/);
 });
 
-test("remote A2A registry accepts localhost endpoints for local testing", () => {
+test("remote A2A registry accepts localhost endpoints for local testing", async () => {
   const service = new RemoteA2AService(JSON.stringify([
     { ...entry, baseUrl: "http://127.0.0.1:41241" }
   ]), {}, new MemoryAgentStore());
