@@ -80,6 +80,13 @@ export class MemoryAgentStore implements AgentStore {
     this.records.set(recordKey(tenantId, ownerId, kind, id), structuredClone(value));
   }
 
+  async putIfAbsent<T>(tenantId: string, ownerId: string, kind: string, id: string, value: T): Promise<boolean> {
+    const key = recordKey(tenantId, ownerId, kind, id);
+    if (this.records.has(key)) return false;
+    this.records.set(key, structuredClone(value));
+    return true;
+  }
+
   async compareAndSwapWithAudit<T>(
     tenantId: string,
     ownerId: string,
