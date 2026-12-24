@@ -35,21 +35,36 @@ resolved address is globally routable at connection time. A pinned-IP HTTPS tran
 It resolves DNS for each request, rejects mixed/private/reserved IPv4 and IPv6
 answers, pins the selected address at the HTTPS connection layer while retaining
 TLS hostname verification, blocks redirects, and bounds request/response sizes.
-The transport has passed the Agent Platform test and type-check jobs on the
-validated code revision. `RemoteA2AService` now reads tenant-scoped registry
-records for the catalog and only accepts a record for delegation when both
-`enabled=true` and `status=active`; tenant ID is always taken from the caller.
-The admin registry API still cannot set either activation state, so new records
-remain `registered_not_activated`. The activation gate stays closed until an
-explicit activation workflow performs live preflight over this same transport
-and verifies the counterparty card and mandate configuration. This keeps
-registration separate from trust and prevents accidental activation.
+The transport also bounds DNS resolution with the request deadline, supports
+abort during DNS lookup, rejects the IPv6 IETF protocol-assignment block
+(`2001::/23`) conservatively, and rejects compressed responses because the
+transport does not implement decompression. The most recent transport hardening
+is awaiting its CI run.
+
+`RemoteA2AService` reads tenant-scoped registry records for the catalog and
+only accepts a record for delegation when both `enabled=true` and
+`status=active`; tenant ID is always taken from the caller. New records remain
+`registered_not_activated`. A new read-only administrator preflight endpoint
+(`GET /v1/admin/a2a/agents/:id/preflight`) checks the registered endpoint
+through the same pinned transport without changing either activation field.
+A missing token, unreachable endpoint, invalid signed Agent Card, missing
+pinned keys or invalid callback ingress remains a blocker.
+
+Preflight readiness is not equivalent to proof that the counterparty will
+honor mandate signatures. TOMAN verifies the counterparty's signed acceptance
+for each submitted mandate and rejects the task if that proof is absent or
+invalid. No endpoint currently activates a dynamic registration: the
+activation gate remains deliberately closed until an explicit trust-approval
+flow can bind a fresh preflight result to the exact registration revision and
+record an auditable operator approval. This keeps registration, reachability,
+cryptographic verification and operational trust as separate states.
 
 ## API
 
 - `GET /v1/admin/a2a/agents`
 - `POST /v1/admin/a2a/agents`
 - `GET /v1/admin/a2a/agents/:id`
+- `GET /v1/admin/a2a/agents/:id/preflight` (read-only; never activates)
 - `PATCH /v1/admin/a2a/agents/:id`
 - `DELETE /v1/admin/a2a/agents/:id`
 
