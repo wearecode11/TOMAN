@@ -914,6 +914,11 @@ export class RemoteA2AService {
       } else {
         agentCardSignature = "not_configured";
       }
+      const published = new Set(publishedSkills);
+      const missingRequiredSkills = agent.allowedSkills.filter((skill) => !published.has(skill));
+      if (missingRequiredSkills.length > 0) {
+        blockers.push("REMOTE_AGENT_REQUIRED_SKILLS_MISSING");
+      }
     } catch {
       agentCardSignature = remoteCardRetrieved ? "invalid" : "unreachable";
       blockers.push(remoteCardRetrieved ? "REMOTE_AGENT_CARD_SIGNATURE_INVALID" : "REMOTE_AGENT_CARD_UNREACHABLE");
