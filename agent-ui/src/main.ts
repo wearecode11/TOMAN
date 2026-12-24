@@ -1120,6 +1120,19 @@ async function refreshRemoteA2ATasks(): Promise<void> {
   }
 }
 
+remoteTaskCreateButton.addEventListener("click", async () => {
+  remoteTaskCreateButton.disabled = true;
+  try {
+    await openRemoteA2ACreationForm();
+  } catch (error) {
+    remoteTaskCreateForm.hidden = false;
+    remoteTaskCreateForm.replaceChildren(element("p", "approval-error",
+      error instanceof Error ? error.message : "خواندن فهرست ایجنت‌های همکار ناموفق بود."));
+  } finally {
+    remoteTaskCreateButton.disabled = false;
+  }
+});
+
 remoteTasksButton.addEventListener("click", async () => {
   const next = remoteTasksPanel.hidden;
   remoteTasksPanel.hidden = !next;
