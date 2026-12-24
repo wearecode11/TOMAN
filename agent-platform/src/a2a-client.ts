@@ -122,7 +122,20 @@ export interface RemoteAgentSummary {
   baseUrl: string;
   enabled: boolean;
   allowedSkills: string[];
+  mandateAcceptanceConfigured: boolean;
+  mandateAcceptanceRequired: boolean;
 }
+
+export interface RemoteA2ACounterpartyAcceptance {
+  algorithm: "ECDSA-P256-SHA256";
+  keyId: string;
+  signature: string;
+  acceptedAt: string;
+  signedPayloadDigest: string;
+}
+
+export type RemoteA2ACounterpartyAcceptanceStatus =
+  | "accepted" | "not_configured" | "missing" | "invalid";
 
 export interface RemoteA2ADelegationRecord {
   id: string;
