@@ -1232,7 +1232,7 @@ test("ambiguous A2A submission is durably journaled and the signed mandate canno
     { AGENT_REMOTE_A2A_TOKEN_PARTNER: "test-secret" },
     store,
     async () => ({
-      getAgentCard: async () => ({}),
+      getAgentCard: async () => ({ skills: [{ id: "contract-review", name: "Contract review" }] }),
       sendMessage: async () => {
         sendCalls += 1;
         throw new Error("REMOTE_A2A_REQUEST_TIMEOUT");
