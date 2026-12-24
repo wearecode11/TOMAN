@@ -362,6 +362,7 @@ test("A2A push callbacks use task-scoped Bearer auth, atomic replay protection a
       $case: "artifactUpdate",
       value: {
         taskId: delegated.remoteTaskId,
+        append: true,
         artifact: {
           artifactId: "draft-2",
           parts: [{ content: { $case: "text" as const, value: "B".repeat(300) } }]
