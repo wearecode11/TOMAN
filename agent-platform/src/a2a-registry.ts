@@ -99,7 +99,7 @@ export class TenantA2ARegistry {
   async register(actor: Principal, input: unknown) {
     requireTenantAdmin(actor);
     const parsed = registrationSchema.parse(input);
-    if (parsed.enabled) throw new Error("A2A_REGISTRY_ACTIVATION_REQUIRES_PINNED_TRANSPORT");
+    if (parsed.enabled) throw new Error("A2A_REGISTRY_ACTIVATION_NOT_AVAILABLE_VIA_REGISTRATION");
     const baseUrl = normalizeEndpoint(parsed.baseUrl);
     validatePublicKey(parsed.mandateAcceptancePublicKeyJwk);
     validatePublicKey(parsed.agentCardVerificationPublicKeyJwk);
@@ -141,7 +141,7 @@ export class TenantA2ARegistry {
     requireTenantAdmin(actor);
     const current = await this.owned(actor, id);
     const parsed = registrationSchema.omit({ id: true }).partial().strict().parse(input);
-    if (parsed.enabled === true) throw new Error("A2A_REGISTRY_ACTIVATION_REQUIRES_PINNED_TRANSPORT");
+    if (parsed.enabled === true) throw new Error("A2A_REGISTRY_ACTIVATION_NOT_AVAILABLE_VIA_REGISTRATION");
     const {
       agentCardVerificationKeyId,
       mandateAcceptancePublicKeyJwk,
