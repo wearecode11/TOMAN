@@ -70,6 +70,22 @@ const remoteAgentSchema = z.object({
 
 type RemoteAgent = z.infer<typeof remoteAgentSchema>;
 
+type TenantA2ARegistrationRecord = {
+  id: string;
+  tenantId: string;
+  name: string;
+  baseUrl: string;
+  tokenEnv: string;
+  allowedSkills: string[];
+  mandateAcceptancePublicKeyJwk: z.infer<typeof remoteAcceptancePublicKeySchema>;
+  mandateAcceptanceRequired: true;
+  agentCardVerificationPublicKeyJwk: z.infer<typeof remoteAcceptancePublicKeySchema>;
+  agentCardVerificationKeyId?: string;
+  agentCardSignatureRequired: true;
+  enabled: boolean;
+  status: "registered_not_activated" | "active" | "removed";
+};
+
 /**
  * Adds a bounded, same-origin authenticated transport for outbound A2A calls.
  * A timeout is surfaced distinctly; callers must not blindly retry SendMessage
@@ -785,21 +801,27 @@ export class RemoteA2AService {
     this.agents = parsed;
   }
 
-  list(actor: Principal): RemoteAgentSummary[] {
+  async list(actor: Principal): Promise<RemoteAgentSummary[]> {
     if (!actor.scopes.includes("a2a:read")) throw new Error("INSUFFICIENT_SCOPE:a2a:read");
-    return this.agents
-      .filter((agent) => agent.tenantId === actor.tenantId)
-      .map(({
-        id, name, baseUrl, enabled, allowedSkills,
-        mandateAcceptancePublicKeyJwk, mandateAcceptanceRequired,
-        agentCardVerificationPublicKeyJwk, agentCardSignatureRequired
-      }) => ({
-        id, name, baseUrl, enabled, allowedSkills,
-        mandateAcceptanceConfigured: Boolean(mandateAcceptancePublicKeyJwk),
-        mandateAcceptanceRequired,
-        agentCardVerificationConfigured: Boolean(agentCardVerificationPublicKeyJwk),
-        agentCardSignatureRequired
-      }));
+    const staticAgents = this.agents.filter((agent) => agent.tenantId === actor.tenantId);
+    const staticIds = new Set(staticAgents.map((agent) => agent.id));
+    const dynamicRecords = await this.store.list<TenantA2ARegistrationRecord>(
+      actor.tenantId, "__tenant_a2a_registry__", "tenant-a2a-registration"
+    );
+    const dynamicAgents = dynamicRecords
+      .filter((record) => record.tenantId === actor.tenantId && record.status !== "removed" && !staticIds.has(record.id))
+      .map((record) => this.parseDynamicAgent(record));
+    return [...staticAgents, ...dynamicAgents].map(({
+      id, name, baseUrl, enabled, allowedSkills,
+      mandateAcceptancePublicKeyJwk, mandateAcceptanceRequired,
+      agentCardVerificationPublicKeyJwk, agentCardSignatureRequired
+    }) => ({
+      id, name, baseUrl, enabled, allowedSkills,
+      mandateAcceptanceConfigured: Boolean(mandateAcceptancePublicKeyJwk),
+      mandateAcceptanceRequired,
+      agentCardVerificationConfigured: Boolean(agentCardVerificationPublicKeyJwk),
+      agentCardSignatureRequired
+    }));
   }
 
   async getOwnerSigningKey(actor: Principal): Promise<{
@@ -841,7 +863,7 @@ export class RemoteA2AService {
     warnings: string[];
   }> {
     if (!actor.scopes.includes("a2a:read")) throw new Error("INSUFFICIENT_SCOPE:a2a:read");
-    const agent = this.findAgent(actor, integrationId);
+    const agent = await this.findAgent(actor, integrationId);
     const checkedAt = new Date().toISOString();
     const blockers: string[] = [];
     const warnings: string[] = [];
@@ -913,7 +935,7 @@ export class RemoteA2AService {
     }
   ): Promise<{ handoffToken: string; handoffId: string; expiresAt: string }> {
     if (!actor.scopes.includes("a2a:delegate")) throw new Error("INSUFFICIENT_SCOPE:a2a:delegate");
-    const agent = this.findAgent(actor, input.integrationId);
+    const agent = await this.findAgent(actor, input.integrationId);
     if (input.task.trim().length < 2 || input.task.length > 12_000) {
       throw new Error("A2A_HANDOFF_TASK_INVALID");
     }
@@ -1016,7 +1038,7 @@ export class RemoteA2AService {
       });
       throw new Error("A2A_HANDOFF_EXPIRED");
     }
-    this.findAgent(actor, record.integrationId);
+    await this.findAgent(actor, record.integrationId);
     const consumedAt = new Date().toISOString();
     const consumed = await this.store.putIfAbsent(
       actor.tenantId, actor.subject, "a2a-delegation-handoff-consumed", tokenDigest,
@@ -1312,12 +1334,39 @@ export class RemoteA2AService {
     };
   }
 
-  private findAgent(actor: Principal, integrationId: string): RemoteAgent {
-    const agent = this.agents.find((candidate) =>
-      candidate.id === integrationId && candidate.tenantId === actor.tenantId && candidate.enabled
+  private parseDynamicAgent(record: TenantA2ARegistrationRecord): RemoteAgent {
+    return remoteAgentSchema.parse({
+      id: record.id,
+      tenantId: record.tenantId,
+      name: record.name,
+      baseUrl: record.baseUrl,
+      tokenEnv: record.tokenEnv,
+      enabled: record.enabled,
+      allowedSkills: record.allowedSkills,
+      mandateAcceptancePublicKeyJwk: record.mandateAcceptancePublicKeyJwk,
+      mandateAcceptanceRequired: record.mandateAcceptanceRequired,
+      agentCardVerificationPublicKeyJwk: record.agentCardVerificationPublicKeyJwk,
+      ...(record.agentCardVerificationKeyId ? { agentCardVerificationKeyId: record.agentCardVerificationKeyId } : {}),
+      agentCardSignatureRequired: record.agentCardSignatureRequired
+    });
+  }
+
+  private async findAgent(actor: Principal, integrationId: string): Promise<RemoteAgent> {
+    const staticAgent = this.agents.find((candidate) =>
+      candidate.id === integrationId && candidate.tenantId === actor.tenantId
     );
-    if (!agent) throw new Error("REMOTE_A2A_AGENT_NOT_FOUND_OR_DISABLED");
-    return agent;
+    if (staticAgent) {
+      if (!staticAgent.enabled) throw new Error("REMOTE_A2A_AGENT_NOT_FOUND_OR_DISABLED");
+      return staticAgent;
+    }
+    const record = await this.store.get<TenantA2ARegistrationRecord>(
+      actor.tenantId, "__tenant_a2a_registry__", "tenant-a2a-registration", integrationId
+    );
+    if (!record || record.tenantId !== actor.tenantId || record.id !== integrationId ||
+        record.status !== "active" || record.enabled !== true) {
+      throw new Error("REMOTE_A2A_AGENT_NOT_FOUND_OR_DISABLED");
+    }
+    return this.parseDynamicAgent(record);
   }
 
   private async createClient(agent: RemoteAgent): Promise<RemoteA2AClientLike> {
@@ -1835,7 +1884,7 @@ export class RemoteA2AService {
 
     let pushStatus: "configured" | "failed" = "failed";
     try {
-      const agent = this.findAgent(actor, record.integrationId);
+      const agent = await this.findAgent(actor, record.integrationId);
       const client = await this.createClient(agent);
       if (!client.createTaskPushNotificationConfig || !client.deleteTaskPushNotificationConfig) {
         throw new Error("REMOTE_A2A_PUSH_CREDENTIAL_ROTATION_UNSUPPORTED");
