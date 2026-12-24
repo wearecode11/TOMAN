@@ -412,8 +412,19 @@ export class RemoteA2AService {
     const result = await client.sendMessage(message);
     const resource = taskResource(result);
     const now = new Date().toISOString();
+    const delegationId = randomUUID();
+    const callbackBaseUrl = resource.resourceType === "task" ? this.callbackBaseUrl() : undefined;
+    const canPush = Boolean(
+      callbackBaseUrl && remoteCard.capabilities?.pushNotifications === true &&
+      client.createTaskPushNotificationConfig
+    );
+    const callbackId = canPush ? randomUUID() : undefined;
+    const callbackToken = canPush ? randomBytes(32).toString("base64url") : undefined;
+    const callbackTokenHash = callbackToken
+      ? createHash("sha256").update(callbackToken).digest("hex")
+      : undefined;
     const record: RemoteA2ADelegationRecord = {
-      id: randomUUID(),
+      id: delegationId,
       tenantId: actor.tenantId,
       ownerId: actor.subject,
       integrationId: agent.id,
@@ -424,13 +435,50 @@ export class RemoteA2AService {
       state: stateName(result),
       stateCategory: stateCategory(stateName(result)),
       taskDigest: taskDigest(input),
-      outputText: collectText(result),
+      mandate,
+      mandateDigest,
+      mandateStatus: "owner_confirmed_local_policy",
+      outputText: collectText(result, mandate.maxOutputCharacters),
       trust: "untrusted_external_agent_content",
       sharingConsent: "explicitly_confirmed",
+      pushNotifications: canPush ? "failed" : callbackBaseUrl ? "unsupported" : "not_configured",
+      ...(callbackId ? { callbackId, callbackConfigured: false } : {}),
       createdAt: now,
       updatedAt: now,
       ...(resource.resourceType === "task" ? { lastSyncedAt: now } : {})
     };
+    await this.store.put(actor.tenantId, actor.subject, "remote-a2a-delegation", record.id, record);
+
+    if (callbackId && callbackToken && callbackTokenHash && callbackBaseUrl) {
+      const route: RemoteA2ACallbackRoute = {
+        id: callbackId,
+        tenantId: actor.tenantId,
+        ownerId: actor.subject,
+        integrationId: agent.id,
+        delegationId: record.id,
+        remoteTaskId: record.remoteTaskId,
+        tokenHash: callbackTokenHash,
+        expiresAt: mandate.expiresAt
+      };
+      await this.store.put("__system__", "__system__", "remote-a2a-callback-route", callbackId, route);
+      try {
+        await client.createTaskPushNotificationConfig!({
+          tenant: "",
+          id: callbackId,
+          taskId: record.remoteTaskId,
+          url: `${callbackBaseUrl}/v1/integrations/a2a/callbacks/${encodeURIComponent(callbackId)}`,
+          token: callbackId,
+          authentication: { scheme: "Bearer", credentials: callbackToken }
+        });
+        record.pushNotifications = "configured";
+        record.callbackConfigured = true;
+      } catch {
+        // Polling remains available. Do not retry SendMessage or claim push delivery.
+        record.pushNotifications = "failed";
+        record.callbackConfigured = false;
+      }
+    }
+    record.updatedAt = new Date().toISOString();
     await this.store.put(actor.tenantId, actor.subject, "remote-a2a-delegation", record.id, record);
     await this.store.appendAudit({
       id: randomUUID(),
@@ -439,9 +487,13 @@ export class RemoteA2AService {
       agentId: "remote-a2a",
       eventType: "a2a.remote_task.delegated",
       targetId: record.id,
-      inputDigest: record.taskDigest,
+      inputDigest: createHash("sha256").update(stableJson({
+        taskDigest: record.taskDigest,
+        mandateDigest,
+        pushNotifications: record.pushNotifications
+      })).digest("hex"),
       outcome: "success",
-      createdAt: now
+      createdAt: record.updatedAt
     });
     return { ...record, delegationId: record.id };
   }
