@@ -26,6 +26,7 @@ const registrationSchema = z.object({
 export interface TenantA2ARegistration {
   id: string;
   tenantId: string;
+  ownerId: string;
   name: string;
   baseUrl: string;
   tokenEnv: string;
@@ -117,6 +118,7 @@ export class TenantA2ARegistry {
     const registration: TenantA2ARegistration = {
       id: parsed.id,
       tenantId: actor.tenantId,
+      ownerId: REGISTRY_OWNER,
       name: parsed.name,
       baseUrl,
       tokenEnv: parsed.tokenEnv,
@@ -138,7 +140,7 @@ export class TenantA2ARegistry {
       actor.tenantId, REGISTRY_OWNER, RECORD_KIND, registration.id, registration
     );
     if (!created) throw new Error("A2A_REGISTRY_ENTRY_ALREADY_EXISTS");
-    await this.audit(actor, "a2a.registry.registered", registration.id, registration);
+    await this.store.appendAudit(this.auditEvent(actor, "a2a.registry.registered", registration.id, registration));
     return { registration: this.publicView(registration) };
   }
 
@@ -312,6 +314,7 @@ export class TenantA2ARegistry {
 
   private publicView(record: TenantA2ARegistration) {
     const {
+      ownerId: _ownerId,
       tokenEnv: _tokenEnv,
       mandateAcceptancePublicKeyJwk: _acceptanceKey,
       agentCardVerificationPublicKeyJwk: _cardKey,
