@@ -77,7 +77,7 @@ function normalizeEndpoint(value: string): string {
 }
 
 export class TenantA2ARegistry {
-  constructor(private readonly store: AgentStore) {}
+  constructor(private readonly store: AgentStore, private readonly env: NodeJS.ProcessEnv = process.env) {}
 
   async list(actor: Principal): Promise<Array<Omit<TenantA2ARegistration, "tokenEnv" | "mandateAcceptancePublicKeyJwk" | "agentCardVerificationPublicKeyJwk"> & {
     credentialConfigured: boolean;
@@ -85,12 +85,12 @@ export class TenantA2ARegistry {
     agentCardKeyPinned: boolean;
   }>> {
     requireTenantAdmin(actor);
-    const records = await this.store.list<TenantA2ARegistration>(
+    const records = (await this.store.list<TenantA2ARegistration>(
       actor.tenantId, REGISTRY_OWNER, RECORD_KIND
-    );
+    )).filter((record) => record.status !== "removed");
     return records.map(({ tokenEnv, mandateAcceptancePublicKeyJwk, agentCardVerificationPublicKeyJwk, ...item }) => ({
       ...item,
-      credentialConfigured: Boolean(process.env[tokenEnv]?.trim()),
+      credentialConfigured: Boolean(this.env[tokenEnv]?.trim()),
       mandateAcceptanceKeyPinned: Boolean(mandateAcceptancePublicKeyJwk),
       agentCardKeyPinned: Boolean(agentCardVerificationPublicKeyJwk)
     }));
@@ -176,7 +176,7 @@ export class TenantA2ARegistry {
     } = record;
     return {
       ...safe,
-      credentialConfigured: Boolean(process.env[record.tokenEnv]?.trim()),
+      credentialConfigured: Boolean(this.env[record.tokenEnv]?.trim()),
       mandateAcceptanceKeyPinned: true,
       agentCardKeyPinned: true
     };
