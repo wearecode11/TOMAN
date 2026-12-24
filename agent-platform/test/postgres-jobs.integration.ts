@@ -768,3 +768,73 @@ test("PostgreSQL A2A submission journal is encrypted, owner-scoped and single-wr
     "stable A2A message identifiers must remain encrypted at rest"
   );
 });
+
+test("PostgreSQL owner-key rotation is atomic, preserves encrypted history and rejects stale writers", {
+  skip: !databaseUrl
+}, async (t) => {
+  if (!databaseUrl) return;
+  const admin = new Pool({ connectionString: databaseUrl, max: 2 });
+  const firstStore = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: encryptionKey });
+  const secondStore = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: encryptionKey });
+  const tenantId = "pg-a2a-key-rotation-tenant";
+  const ownerId = "pg-a2a-key-rotation-owner";
+  const oldKeyId = randomUUID();
+  const nextAId = randomUUID();
+  const nextBId = randomUUID();
+  const oldKey = {
+    id: "active", tenantId, ownerId, keyId: oldKeyId, algorithm: "ECDSA-P256-SHA256",
+    publicKeyJwk: { kty: "EC", crv: "P-256", x: "A".repeat(43), y: "B".repeat(43) },
+    createdAt: new Date().toISOString()
+  };
+  const nextKey = (keyId: string) => ({
+    ...oldKey, keyId, publicKeyJwk: { ...oldKey.publicKeyJwk, x: "C".repeat(43), y: "D".repeat(43) },
+    createdAt: new Date().toISOString()
+  });
+  const audit = (keyId: string): AgentAuditEvent => ({
+    id: randomUUID(), tenantId, actorId: ownerId, agentId: "remote-a2a",
+    eventType: "a2a.owner_key.rotated", targetId: keyId,
+    inputDigest: createHash("sha256").update(keyId).digest("hex"),
+    outcome: "success", createdAt: new Date().toISOString()
+  });
+  t.after(async () => {
+    await Promise.allSettled([firstStore.close(), secondStore.close()]);
+    await admin.query(
+      "DELETE FROM toman_agent_records WHERE tenant_id=$1 AND owner_id=$2 AND record_kind IN ('a2a-owner-signing-key','a2a-owner-signing-key-history')",
+      [tenantId, ownerId]
+    );
+    await admin.query("DELETE FROM toman_agent_audit WHERE tenant_id=$1 AND actor_id=$2", [tenantId, ownerId]);
+    await admin.end();
+  });
+  await firstStore.initialize();
+  await secondStore.initialize();
+  assert.equal(await firstStore.putIfAbsent(tenantId, ownerId, "a2a-owner-signing-key", "active", oldKey), true);
+  const outcomes = await Promise.all([
+    firstStore.rotateA2AOwnerSigningKey({
+      tenantId, ownerId, expectedKeyId: oldKeyId, nextKey: nextKey(nextAId), audit: audit(nextAId)
+    }),
+    secondStore.rotateA2AOwnerSigningKey({
+      tenantId, ownerId, expectedKeyId: oldKeyId, nextKey: nextKey(nextBId), audit: audit(nextBId)
+    })
+  ]);
+  assert.deepEqual([...outcomes].sort(), ["conflict", "rotated"]);
+  const active = await firstStore.get<{ keyId: string }>(tenantId, ownerId, "a2a-owner-signing-key", "active");
+  assert.ok(active?.keyId === nextAId || active?.keyId === nextBId);
+  const historical = await secondStore.get<typeof oldKey>(
+    tenantId, ownerId, "a2a-owner-signing-key-history", oldKeyId
+  );
+  assert.deepEqual(historical, oldKey);
+  const rows = await admin.query(
+    "SELECT record_kind,record_id,payload_ciphertext FROM toman_agent_records WHERE tenant_id=$1 AND owner_id=$2 AND record_kind IN ('a2a-owner-signing-key','a2a-owner-signing-key-history')",
+    [tenantId, ownerId]
+  );
+  assert.equal(rows.rowCount, 2);
+  for (const row of rows.rows) {
+    assert.ok(Buffer.isBuffer(row.payload_ciphertext));
+    assert.equal(Buffer.from(row.payload_ciphertext).includes(Buffer.from(oldKeyId)), false);
+  }
+  const auditRows = await admin.query(
+    "SELECT event_type FROM toman_agent_audit WHERE tenant_id=$1 AND actor_id=$2 AND event_type='a2a.owner_key.rotated'",
+    [tenantId, ownerId]
+  );
+  assert.equal(auditRows.rowCount, 1, "only the winning rotation may commit its audit event");
+});
