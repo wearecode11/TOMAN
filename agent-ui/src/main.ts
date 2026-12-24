@@ -57,6 +57,21 @@ type AgentNotification = {
   readAt?: string;
 };
 type AgentNotificationList = { notifications: AgentNotification[]; unreadCount: number };
+type RemoteA2AAgent = {
+  id: string;
+  name: string;
+  baseUrl: string;
+  enabled: boolean;
+  allowedSkills: string[];
+};
+type RemoteA2AMandate = {
+  purpose: string;
+  dataClasses: Array<"public" | "business_confidential" | "personal_data">;
+  allowedOutputs: Array<"analysis" | "draft" | "structured_data" | "status_updates">;
+  expiresAt: string;
+  maxOutputCharacters: number;
+  nonDelegableActions: string[];
+};
 type RemoteA2ATask = {
   id: string;
   integrationId: string;
@@ -66,9 +81,16 @@ type RemoteA2ATask = {
   resourceType: "task" | "message";
   state: string;
   stateCategory: "submitted" | "working" | "input_required" | "completed" | "canceled" | "failed" | "rejected" | "unknown" | "message";
+  mandate: RemoteA2AMandate;
+  mandateDigest: string;
+  mandateStatus: "owner_confirmed_local_policy" | "expired";
   outputText: string[];
   trust: "untrusted_external_agent_content";
   sharingConsent: "explicitly_confirmed";
+  pushNotifications: "configured" | "unsupported" | "not_configured" | "failed";
+  callbackConfigured?: boolean;
+  remoteEventTimestamp?: string;
+  lastCallbackAt?: string;
   createdAt: string;
   updatedAt: string;
   lastSyncedAt?: string;
