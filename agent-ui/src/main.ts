@@ -105,7 +105,7 @@ type RemoteA2ATask = {
   outputText: string[];
   trust: "untrusted_external_agent_content";
   sharingConsent: "explicitly_confirmed";
-  pushNotifications: "configured" | "unsupported" | "not_configured" | "failed";
+  pushNotifications: "configured" | "unsupported" | "not_configured" | "failed" | "revoked";
   callbackConfigured?: boolean;
   remoteEventTimestamp?: string;
   lastCallbackAt?: string;
