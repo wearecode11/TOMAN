@@ -1283,6 +1283,7 @@ async function openRemoteA2ACreationForm(): Promise<void> {
         tenantId: signingStatus.tenantId,
         ownerId: signingStatus.ownerId,
         integrationId: agentSelect.value,
+        remoteAgentBaseUrl: selectedAgent.baseUrl,
         task: taskInput.value,
         mandateNonce,
         mandate
