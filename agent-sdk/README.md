@@ -32,6 +32,28 @@ Approving an action changes the approval record only. It does not itself execute
 
 The `chat()` response includes artifact metadata for generated drafts. Retrieve the private artifact body with `getArtifact(id)`; the API enforces the `artifacts:read` scope and tenant/user ownership. Draft artifacts are not official filings or signed contracts.
 
+## Workflow plans
+
+The SDK can create and track tenant-owned workflow plans. These APIs save ordered steps and dependencies; they do not execute external actions.
+
+```ts
+const { workflow } = await client.createWorkflow({
+  title: "قرارداد حمل محموله",
+  goal: "تهیه قرارداد و پیگیری تحویل بار",
+  steps: [
+    { id: "review", title: "بررسی مدارک", description: "مدارک طرفین و محموله بررسی شود.", actionClass: "read_only" },
+    { id: "draft", title: "تهیه قرارداد", description: "پیش‌نویس قرارداد حمل تهیه شود.", actionClass: "draft_only", dependsOn: ["review"] },
+    { id: "booking", title: "رزرو حمل", description: "رزرو پس از تأیید صریح صاحب حساب انجام شود.", actionClass: "requires_human_approval", dependsOn: ["draft"] }
+  ]
+});
+await client.activateWorkflow(workflow.id);
+await client.updateWorkflowStep(workflow.id, "review", {
+  status: "in_progress"
+});
+```
+
+Available methods: `createWorkflow`, `listWorkflows`, `getWorkflow`, `activateWorkflow`, `pauseWorkflow`, `resumeWorkflow`, `cancelWorkflow` and `updateWorkflowStep`. A step marked `completed_reported` records an owner-reported statement, not independent evidence. Durable worker queues, multi-worker compare-and-swap updates and external action execution remain future production work.
+
 ## Document attachments
 
 Use `uploadAttachment({ conversationId, fileName, mimeType, bytes })` to upload a supported PDF, TXT, Markdown, CSV or JSON file. Pass the returned attachment ID in `chat({ message, conversationId, attachmentIds })`. The API binds each attachment to the authenticated user and conversation and extracts a bounded text representation. Scanned PDFs may have no extractable text; DOCX, image OCR and spreadsheet formats are not included in this initial release.

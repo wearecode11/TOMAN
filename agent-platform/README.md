@@ -9,7 +9,7 @@ This package is the first executable backend foundation for the TOMAN Agent Plat
 - Central tool allowlist and specialist selection for legal research, contract drafting, tax/accounting preparation, commerce/logistics, dispute preparation and administrative workflows. Selected specialists run as separate parallel model calls with isolated no-tool prompts; their reports are handed to the coordinator as untrusted analytical context and surfaced in the response/UI.
 - Draft-only contract and general-document generation (letters, memos, reports, checklists, commercial offers, invoice drafts and meeting minutes). Generated Markdown artifacts are private per-user records encrypted in PostgreSQL at rest and retrievable through a scoped API. Approval-request creation records a human decision only; it does not execute a carrier booking, bank transfer, government filing, escrow release or blockchain transaction.
 - Private conversation attachments: PDF text extraction and UTF-8 TXT/Markdown/CSV/JSON extraction, file SHA-256, 8 MiB per file, five files per chat request and 100,000 extracted characters total. Original bytes and extracted text are stored inside the encrypted record payload. Scanned PDFs return `no_text` and require OCR/manual review; DOCX, image uploads and OCR are not supported in this initial version.
-- Tenant-owned conversation and private approval records.
+- Tenant-owned conversation, private approval records and persistent workflow plans with ordered steps, dependencies, revision history, pause/resume/cancel and owner-reported progress.
 - PostgreSQL record storage with AES-256-GCM encrypted payloads, plus a non-persistent in-memory adapter for local development.
 - Tenant legal-source registry with publication/effective dates, document status, issuing authority, HTTPS source reference and SHA-256 content digest. Only sources explicitly marked active by a principal with `legal:sources:verify` are returned in legal search.
 - A2A v1.0 server endpoint and discovery card, using the official `@a2a-js/sdk` package.
@@ -37,7 +37,7 @@ AGENT_PORT=8790
 AGENT_DEV_BEARER_TOKEN=replace-with-a-long-local-only-token
 AGENT_DEV_TENANT_ID=local-development
 AGENT_DEV_SUBJECT=local-user
-AGENT_DEV_SCOPES=agent:chat agent:read legal:read legal:sources:write legal:sources:verify contracts:draft actions:request approval:read approval:decide tax:read commerce:read logistics:read disputes:read admin:read
+AGENT_DEV_SCOPES=agent:chat agent:read legal:read legal:sources:write legal:sources:verify contracts:draft actions:request approval:read approval:decide workflow:create workflow:read workflow:write tax:read commerce:read logistics:read disputes:read admin:read
 AGENT_AI_BASE_URL=https://your-approved-provider.example/v1
 AGENT_AI_API_KEY=secret-from-your-local-secret-manager
 AGENT_AI_MODEL=your-chat-model
@@ -136,6 +136,10 @@ Default development listener: `http://127.0.0.1:8790`.
 - `GET /v1/agents` — `agent:read`
 - `POST /v1/agent/chat` — `agent:chat`, JSON response.
 - `POST /v1/agent/chat/stream` — `agent:chat`, SSE events: `meta` (conversation ID), `delta` (incremental text), `complete` (full structured result), `error` (safe error code).
+- `POST /v1/workflows` — `workflow:create`, saves a draft workflow plan; no action is executed.
+- `GET /v1/workflows` and `GET /v1/workflows/:id` — `workflow:read`, owner/tenant-scoped records.
+- `POST /v1/workflows/:id/activate`, `/pause`, `/resume`, `/cancel` — `workflow:write`.
+- `PATCH /v1/workflows/:id/steps/:stepId` — `workflow:write`, advances a step's tracking state after dependency checks.
 - `GET /v1/conversations/:id` — `agent:read`
 - `GET /v1/artifacts/:id` — `artifacts:read`, private to the authenticated tenant/user
 - `POST /v1/conversations/:id/attachments?fileName=...` — `attachments:write`, raw `application/octet-stream` body and `x-file-mime` header
@@ -144,6 +148,8 @@ Default development listener: `http://127.0.0.1:8790`.
 - `POST /v1/approvals/:id/approve` and `/reject` — `approval:decide`
 - `GET /v1/legal/sources/search?q=...` — `legal:read`
 - `POST /v1/legal/sources` — `legal:sources:write`; marking a source active additionally requires `legal:sources:verify`
+
+Workflow plans can also be created from chat through the `workflow_plan_create` tool and queried with `workflow_get`. `completed_reported` means the owner reported completion; it is not proof that an external operation occurred. A step waiting for approval cannot be marked complete through the workflow API.
 
 Every route requires a bearer token. Legal source search only queries this tenant's curated registry. A missing result means the current tenant corpus does not contain a matching approved record; it does not mean no law exists.
 
@@ -168,7 +174,7 @@ Contract and document draft tools return draft-only Markdown. The orchestrator v
 - API credentials are server-side environment secrets, not UI input fields.
 - Tool execution is allowlisted and scope-checked. Model-supplied tool arguments are parsed and validated before execution.
 - Retrieved content is untrusted data and cannot grant tools or scopes.
-- External action requests create approval records. An approval does not execute the action. A future executor must re-check current permissions and exact parameters and require a transaction-specific wallet/authorized-service signature.
+- External action requests create approval records. An approval does not execute the action. Workflow plans persist a manual progress state machine only; there is no background worker, automatic retry queue or external-action executor yet. A future executor must re-check current permissions and exact immutable parameters and require a transaction-specific wallet/authorized-service signature.
 - Conversation records are scoped by tenant and user. The curated legal corpus is shared within a tenant. Private counterparty evidence and strategy are not shared by the default conversation API.
 - The initial in-memory storage mode is for development only; production startup requires PostgreSQL.
 - In-memory A2A tasks are not durable. Production A2A task persistence and push-notification storage need to be implemented before relying on long-running delegated tasks.
