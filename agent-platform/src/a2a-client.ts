@@ -743,7 +743,12 @@ export class RemoteA2AService {
         taskId: "",
         contextId: "",
         extensions: [],
-        metadata: { tomanDelegationMandate: mandate, tomanMandateDigest: mandateDigest },
+        metadata: {
+          tomanDelegationMandate: mandate,
+          tomanMandateDigest: mandateDigest,
+          tomanMandateSignature: mandateSignature,
+          tomanOwnerPublicKey: ownerKey.publicKeyJwk
+        },
         referenceTaskIds: []
       },
       configuration: undefined
