@@ -1,0 +1,278 @@
+import { createHash, randomUUID } from "node:crypto";
+import type { PendingApproval, Principal } from "./types.ts";
+import type { AgentJob, AgentJobQueue } from "./jobs.ts";
+import { WorkflowService } from "./workflows.ts";
+import type { AgentStore } from "./store.ts";
+
+export interface ActionExecutionContext {
+  tenantId: string;
+  ownerId: string;
+  approvalId: string;
+  idempotencyKey: string;
+  signal: AbortSignal;
+}
+
+export interface ActionExecutor {
+  readonly toolName: string;
+  execute(input: Readonly<Record<string, unknown>>, context: ActionExecutionContext): Promise<unknown>;
+}
+
+interface ApprovedActionPayload {
+  approvalId: string;
+  approvalDigest: string;
+}
+
+export class RetryableExecutionError extends Error {
+  readonly code: string;
+  constructor(code = "EXECUTOR_TEMPORARILY_UNAVAILABLE") {
+    super(code);
+    this.name = "RetryableExecutionError";
+    this.code = code;
+  }
+}
+
+export class PermanentExecutionError extends Error {
+  readonly code: string;
+  constructor(code = "EXECUTION_REJECTED") {
+    super(code);
+    this.name = "PermanentExecutionError";
+    this.code = code;
+  }
+}
+
+function canonical(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
+  const record = value as Record<string, unknown>;
+  return "{" + Object.keys(record).sort().map((key) => JSON.stringify(key) + ":" + canonical(record[key])).join(",") + "}";
+}
+
+function approvalDigest(approval: PendingApproval): string {
+  return createHash("sha256").update(canonical({
+    id: approval.id,
+    tenantId: approval.tenantId,
+    ownerId: approval.ownerId,
+    toolName: approval.toolName,
+    risk: approval.risk,
+    input: approval.input,
+    status: approval.status,
+    decidedAt: approval.decidedAt ?? null,
+    decisionBy: approval.decisionBy ?? null
+  })).digest("hex");
+}
+
+function safeExecutorError(error: unknown): string {
+  const code = error instanceof RetryableExecutionError || error instanceof PermanentExecutionError
+    ? error.code
+    : "EXECUTOR_INTERNAL_ERROR";
+  return /^[A-Z0-9_:-]{2,100}$/.test(code) ? code : "EXECUTOR_INTERNAL_ERROR";
+}
+
+/**
+ * The gateway accepts only an existing, approved, owner-scoped approval record.
+ * Adapter code is registered by the server, never supplied by a client or model.
+ */
+export class ExecutionGateway {
+  private readonly executors = new Map<string, ActionExecutor>();
+
+  constructor(
+    private readonly store: AgentStore,
+    private readonly queue: AgentJobQueue,
+    executors: readonly ActionExecutor[] = []
+  ) {
+    for (const executor of executors) {
+      if (!/^[a-zA-Z0-9._:-]{3,100}$/.test(executor.toolName)) throw new Error("INVALID_EXECUTOR_TOOL_NAME");
+      if (this.executors.has(executor.toolName)) throw new Error("DUPLICATE_EXECUTOR_TOOL_NAME");
+      this.executors.set(executor.toolName, executor);
+    }
+  }
+
+  configuredExecutors(): string[] {
+    return [...this.executors.keys()].sort();
+  }
+
+  async dispatch(actor: Principal, approvalId: string): Promise<AgentJob<ApprovedActionPayload>> {
+    if (!actor.scopes.includes("actions:execute")) throw new Error("INSUFFICIENT_SCOPE:actions:execute");
+    const approval = await this.store.get<PendingApproval>(actor.tenantId, actor.subject, "approval", approvalId);
+    if (!approval || approval.tenantId !== actor.tenantId || approval.ownerId !== actor.subject) {
+      throw new Error("APPROVAL_NOT_FOUND");
+    }
+    if (approval.status !== "approved" || !approval.decidedAt || !approval.decisionBy) {
+      throw new Error("APPROVAL_NOT_APPROVED");
+    }
+    if (Date.parse(approval.expiresAt) <= Date.now()) throw new Error("APPROVAL_EXPIRED_BEFORE_DISPATCH");
+    if (!this.executors.has(approval.toolName)) throw new Error("EXECUTOR_NOT_CONFIGURED");
+    const payload: ApprovedActionPayload = {
+      approvalId,
+      approvalDigest: approvalDigest(approval)
+    };
+    const job = await this.queue.enqueue({
+      tenantId: actor.tenantId,
+      ownerId: actor.subject,
+      jobType: "approved_action",
+      payload,
+      idempotencyKey: approval.id,
+      maxAttempts: 5
+    });
+    await this.store.appendAudit({
+      id: randomUUID(),
+      tenantId: actor.tenantId,
+      actorId: actor.subject,
+      agentId: "execution-gateway",
+      eventType: "execution.job_dispatched",
+      targetId: job.id,
+      inputDigest: payload.approvalDigest,
+      outcome: "pending",
+      createdAt: new Date().toISOString()
+    });
+    return job;
+  }
+
+  async getJob(actor: Principal, jobId: string): Promise<AgentJob<ApprovedActionPayload>> {
+    if (!actor.scopes.includes("execution:read")) throw new Error("INSUFFICIENT_SCOPE:execution:read");
+    const job = await this.queue.get<ApprovedActionPayload>(actor.tenantId, actor.subject, jobId);
+    if (!job) throw new Error("EXECUTION_JOB_NOT_FOUND");
+    return job;
+  }
+
+  async execute(job: AgentJob, signal: AbortSignal): Promise<unknown> {
+    if (job.jobType !== "approved_action") throw new PermanentExecutionError("UNSUPPORTED_JOB_TYPE");
+    const payload = job.payload as Partial<ApprovedActionPayload>;
+    if (typeof payload.approvalId !== "string" || typeof payload.approvalDigest !== "string") {
+      throw new PermanentExecutionError("INVALID_APPROVED_ACTION_PAYLOAD");
+    }
+    const approval = await this.store.get<PendingApproval>(job.tenantId, job.ownerId, "approval", payload.approvalId);
+    if (!approval || approval.status !== "approved" || !approval.decidedAt || !approval.decisionBy) {
+      throw new PermanentExecutionError("APPROVAL_NO_LONGER_VALID");
+    }
+    if (approvalDigest(approval) !== payload.approvalDigest) {
+      throw new PermanentExecutionError("APPROVAL_PARAMETERS_CHANGED");
+    }
+    const executor = this.executors.get(approval.toolName);
+    if (!executor) throw new PermanentExecutionError("EXECUTOR_NOT_CONFIGURED");
+    if (signal.aborted) throw new PermanentExecutionError("EXECUTION_CANCELLED");
+    return executor.execute(Object.freeze(structuredClone(approval.input)), {
+      tenantId: job.tenantId,
+      ownerId: job.ownerId,
+      approvalId: approval.id,
+      idempotencyKey: job.idempotencyKey,
+      signal
+    });
+  }
+}
+
+export interface WorkerConfig {
+  workerId: string;
+  leaseMs: number;
+  pollIntervalMs: number;
+}
+
+export class AgentJobWorker {
+  private readonly abort = new AbortController();
+  private activeAbort: AbortController | undefined;
+  private running: Promise<void> | undefined;
+
+  constructor(
+    private readonly queue: AgentJobQueue,
+    private readonly gateway: ExecutionGateway,
+    private readonly config: WorkerConfig
+  ) {
+    if (!config.workerId || config.workerId.length > 128) throw new Error("INVALID_WORKER_ID");
+    if (config.leaseMs < 3_000 || config.leaseMs > 300_000) throw new Error("INVALID_WORKER_LEASE");
+    if (config.pollIntervalMs < 100 || config.pollIntervalMs > 30_000) throw new Error("INVALID_WORKER_POLL_INTERVAL");
+  }
+
+  async processOnce(): Promise<boolean> {
+    const job = await this.queue.claim(this.config.workerId, this.config.leaseMs);
+    if (!job) return false;
+    const controller = new AbortController();
+    this.activeAbort = controller;
+    let leaseLost = false;
+    const heartbeat = setInterval(() => {
+      void this.queue.heartbeat(job.id, this.config.workerId, this.config.leaseMs)
+        .then((ok) => {
+          if (!ok) {
+            leaseLost = true;
+            controller.abort(new Error("JOB_LEASE_LOST"));
+          }
+        })
+        .catch(() => {
+          leaseLost = true;
+          controller.abort(new Error("JOB_HEARTBEAT_FAILED"));
+        });
+    }, Math.max(1_000, Math.floor(this.config.leaseMs / 3)));
+
+    try {
+      const result = await this.gateway.execute(job, controller.signal);
+      if (leaseLost || controller.signal.aborted) throw new PermanentExecutionError("JOB_LEASE_LOST");
+      await this.queue.complete(job.id, this.config.workerId, result);
+    } catch (error) {
+      if (leaseLost) return true;
+      const code = safeExecutorError(error);
+      if (error instanceof RetryableExecutionError) {
+        const delay = Math.min(300_000, 1_000 * (2 ** Math.max(0, job.attempts - 1)));
+        await this.queue.retry(job.id, this.config.workerId, code, delay);
+      } else {
+        await this.queue.fail(job.id, this.config.workerId, code);
+      }
+    } finally {
+      clearInterval(heartbeat);
+      if (this.activeAbort === controller) this.activeAbort = undefined;
+    }
+    return true;
+  }
+
+  start(): void {
+    if (this.running) return;
+    this.running = this.loop().finally(() => { this.running = undefined; });
+  }
+
+  private async loop(): Promise<void> {
+    while (!this.abort.signal.aborted) {
+      try {
+        const processed = await this.processOnce();
+        if (!processed) await this.wait(this.config.pollIntervalMs);
+      } catch {
+        await this.wait(Math.min(5_000, this.config.pollIntervalMs * 2));
+      }
+    }
+  }
+
+  private wait(ms: number): Promise<void> {
+    if (this.abort.signal.aborted) return Promise.resolve();
+    return new Promise((resolve) => {
+      const onAbort = (): void => {
+        clearTimeout(timer);
+        this.abort.signal.removeEventListener("abort", onAbort);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        this.abort.signal.removeEventListener("abort", onAbort);
+        resolve();
+      }, ms);
+      this.abort.signal.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+
+  async close(): Promise<void> {
+    this.abort.abort();
+    this.activeAbort?.abort(new Error("WORKER_SHUTDOWN"));
+    await this.running?.catch(() => undefined);
+  }
+}
+
+export class AgentWorkerPool {
+  private readonly workers: AgentJobWorker[];
+
+  constructor(queue: AgentJobQueue, gateway: ExecutionGateway, concurrency: number, leaseMs = 30_000, pollIntervalMs = 1_000) {
+    if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 8) throw new Error("INVALID_WORKER_CONCURRENCY");
+    this.workers = Array.from({ length: concurrency }, (_, index) => new AgentJobWorker(queue, gateway, {
+      workerId: "toman-agent-" + randomUUID() + "-" + index,
+      leaseMs,
+      pollIntervalMs
+    }));
+  }
+
+  start(): void { for (const worker of this.workers) worker.start(); }
+  async close(): Promise<void> { await Promise.all(this.workers.map((worker) => worker.close())); }
+}
