@@ -35,11 +35,15 @@ resolved address is globally routable at connection time. A pinned-IP HTTPS tran
 It resolves DNS for each request, rejects mixed/private/reserved IPv4 and IPv6
 answers, pins the selected address at the HTTPS connection layer while retaining
 TLS hostname verification, blocks redirects, and bounds request/response sizes.
-The transport is being validated by CI. Dynamic records are still not wired into
-`RemoteA2AService`, and the activation gate remains closed until the same
-transport is used for both preflight and every outbound operation, with tenant
-isolation and DNS-rebinding tests passing. This avoids exposing an SSRF-capable
-integration during the transition.
+The transport has passed the Agent Platform test and type-check jobs on the
+validated code revision. `RemoteA2AService` now reads tenant-scoped registry
+records for the catalog and only accepts a record for delegation when both
+`enabled=true` and `status=active`; tenant ID is always taken from the caller.
+The admin registry API still cannot set either activation state, so new records
+remain `registered_not_activated`. The activation gate stays closed until an
+explicit activation workflow performs live preflight over this same transport
+and verifies the counterparty card and mandate configuration. This keeps
+registration separate from trust and prevents accidental activation.
 
 ## API
 
