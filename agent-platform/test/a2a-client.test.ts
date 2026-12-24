@@ -266,11 +266,7 @@ test("A2A push callbacks use task-scoped Bearer auth, atomic replay protection a
       capabilities: { pushNotifications: true }
     }),
     sendMessage: async () => remoteTask(TaskState.TASK_STATE_SUBMITTED, "Accepted."),
-    createTaskPushNotificationConfig: async (config: {
-      url?: string;
-      token?: string;
-      authentication?: { scheme?: string; credentials?: string };
-    }) => {
+    createTaskPushNotificationConfig: async (config: TaskPushNotificationConfig) => {
       pushConfig = config;
       return config;
     },
