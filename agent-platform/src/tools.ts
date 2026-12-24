@@ -4,6 +4,7 @@ import type { AgentStore } from "./store.ts";
 import { LegalKnowledgeService } from "./legal.ts";
 import type { Principal, PendingApproval, ToolDefinition, ToolRisk } from "./types.ts";
 import type { RemoteMcpService } from "./mcp-client.ts";
+import { WorkflowService } from "./workflows.ts";
 
 const contractDraftInput = z.object({
   title: z.string().min(3).max(200),
@@ -25,7 +26,7 @@ export class ToolRegistry {
   readonly definitions: ToolDefinition[];
   private readonly byName: Map<string, ToolDefinition>;
 
-  constructor(private readonly store: AgentStore, legal: LegalKnowledgeService, remoteMcp?: RemoteMcpService) {
+  constructor(private readonly store: AgentStore, legal: LegalKnowledgeService, remoteMcp?: RemoteMcpService, workflows = new WorkflowService(store)) {
     this.definitions = [
       {
         name: "legal_sources_search",
@@ -178,6 +179,54 @@ export class ToolRegistry {
             status: "draft_only",
             createdAt
           };
+        }
+      },
+      {
+        name: "workflow_plan_create",
+        description: "Create a persistent draft workflow plan with ordered steps, dependencies and required inputs. This only records the plan; it does not execute external, financial, legal or government actions.",
+        risk: "draft_only",
+        requiredScopes: ["workflow:create"],
+        parameters: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            title: { type: "string", minLength: 3, maxLength: 180 },
+            goal: { type: "string", minLength: 5, maxLength: 4000 },
+            conversationId: { type: "string", minLength: 8, maxLength: 128 },
+            steps: {
+              type: "array", minItems: 1, maxItems: 20,
+              items: {
+                type: "object", additionalProperties: false,
+                properties: {
+                  id: { type: "string", minLength: 2, maxLength: 64 },
+                  title: { type: "string", minLength: 2, maxLength: 180 },
+                  description: { type: "string", minLength: 5, maxLength: 2000 },
+                  actionClass: { type: "string", enum: ["read_only","draft_only","requires_human_approval","external"] },
+                  dependsOn: { type: "array", items: { type: "string" } },
+                  requiredInputs: { type: "array", items: { type: "string" } }
+                },
+                required: ["id","title","description","actionClass"]
+              }
+            }
+          },
+          required: ["title","goal","steps"]
+        },
+        execute: async (actor, input) => workflows.create(actor, input)
+      },
+      {
+        name: "workflow_get",
+        description: "Read a persistent workflow, its step states, dependencies and owner-reported completion history. This does not execute or verify external operations.",
+        risk: "read_only",
+        requiredScopes: ["workflow:read"],
+        parameters: {
+          type: "object",
+          additionalProperties: false,
+          properties: { workflowId: { type: "string", minLength: 8, maxLength: 128 } },
+          required: ["workflowId"]
+        },
+        execute: async (actor, input) => {
+          const args = z.object({ workflowId: z.string().min(8).max(128) }).parse(input);
+          return workflows.get(actor, args.workflowId);
         }
       },
       {
