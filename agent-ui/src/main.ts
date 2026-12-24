@@ -1155,7 +1155,20 @@ async function setupA2AOwnerSigningKey(): Promise<void> {
     "کلید امضای مالک ثبت شد. کلید خصوصی غیرقابل‌استخراج در IndexedDB همین مرورگر نگهداری می‌شود و به سرور ارسال نشده است."));
 }
 
-async function openRemoteA2ACreationForm(): Promise<void> {
+type A2ADelegationHandoffPayload = {
+  integrationId: string;
+  task: string;
+  mandate: {
+    purpose: string;
+    dataClasses: Array<"public" | "business_confidential" | "personal_data">;
+    allowedOutputs: Array<"analysis" | "draft" | "structured_data" | "status_updates">;
+    expiresAt: string;
+    maxOutputCharacters: number;
+  };
+  expiresAt: string;
+};
+
+async function openRemoteA2ACreationForm(prefill?: A2ADelegationHandoffPayload): Promise<void> {
   remoteTaskCreateForm.replaceChildren();
   remoteTaskCreateForm.hidden = false;
   const form = element("form", "remote-a2a-form");
@@ -1180,6 +1193,12 @@ async function openRemoteA2ACreationForm(): Promise<void> {
   }
   agentLabel.append(agentSelect);
   form.append(agentLabel);
+  if (prefill) {
+    if (!availableAgents.some((agent) => agent.id === prefill.integrationId)) {
+      throw new Error("ایجنت مقصد handoff دیگر فعال یا در دسترس نیست.");
+    }
+    agentSelect.value = prefill.integrationId;
+  }
 
   const taskLabel = element("label", "remote-a2a-label", "شرح دقیق وظیفه");
   const taskInput = element("textarea", "remote-a2a-field");
@@ -1189,6 +1208,7 @@ async function openRemoteA2ACreationForm(): Promise<void> {
   taskInput.placeholder = "مثلاً: پیش‌نویس قرارداد را از نظر بندهای فسخ و مسئولیت بررسی کن.";
   taskLabel.append(taskInput);
   form.append(taskLabel);
+  if (prefill) taskInput.value = prefill.task;
 
   const purposeLabel = element("label", "remote-a2a-label", "هدف این واگذاری");
   const purposeInput = element("input", "remote-a2a-field");
@@ -1198,6 +1218,7 @@ async function openRemoteA2ACreationForm(): Promise<void> {
   purposeInput.placeholder = "مثلاً: تهیه گزارش اولیه برای بررسی انسانی";
   purposeLabel.append(purposeInput);
   form.append(purposeLabel);
+  if (prefill) purposeInput.value = prefill.mandate.purpose;
 
   const makeChecks = <T extends string>(
     heading: string,
@@ -1231,6 +1252,10 @@ async function openRemoteA2ACreationForm(): Promise<void> {
     ["status_updates", "گزارش وضعیت"]
   ] as const, ["analysis", "draft"]);
   form.append(dataGroup.wrapper, outputGroup.wrapper);
+  if (prefill) {
+    for (const item of dataGroup.inputs) item.input.checked = prefill.mandate.dataClasses.includes(item.value);
+    for (const item of outputGroup.inputs) item.input.checked = prefill.mandate.allowedOutputs.includes(item.value);
+  }
 
   const expiryLabel = element("label", "remote-a2a-label", "اعتبار mandate");
   const expirySelect = element("select", "remote-a2a-field");
@@ -1242,6 +1267,10 @@ async function openRemoteA2ACreationForm(): Promise<void> {
   }
   expiryLabel.append(expirySelect);
   form.append(expiryLabel);
+  if (prefill) {
+    const remainingHours = Math.max(1, Math.ceil((Date.parse(prefill.mandate.expiresAt) - Date.now()) / 3_600_000));
+    expirySelect.value = String(remainingHours <= 24 ? 24 : remainingHours <= 72 ? 72 : 168);
+  }
 
   const outputLimitLabel = element("label", "remote-a2a-label", "سقف متن خروجی (کاراکتر)");
   const outputLimitInput = element("input", "remote-a2a-field");
@@ -1253,6 +1282,7 @@ async function openRemoteA2ACreationForm(): Promise<void> {
   outputLimitInput.required = true;
   outputLimitLabel.append(outputLimitInput);
   form.append(outputLimitLabel);
+  if (prefill) outputLimitInput.value = String(prefill.mandate.maxOutputCharacters);
 
   const sharingConfirm = element("label", "remote-a2a-consent");
   const sharingCheckbox = element("input");
@@ -1316,9 +1346,14 @@ async function openRemoteA2ACreationForm(): Promise<void> {
         purpose: purposeInput.value.trim(),
         dataClasses,
         allowedOutputs,
-        expiresAt: new Date(Date.now() + Number(expirySelect.value) * 60 * 60_000).toISOString(),
+        expiresAt: prefill
+          ? prefill.mandate.expiresAt
+          : new Date(Date.now() + Number(expirySelect.value) * 60 * 60_000).toISOString(),
         maxOutputCharacters
       };
+      if (prefill && Date.parse(prefill.expiresAt) <= Date.now()) {
+        throw new Error("مهلت handoff منقضی شده است؛ از ChatGPT دوباره درخواست انتقال کنید.");
+      }
       reviewedMandate = mandate;
       reviewedAgentId = agentSelect.value;
       reviewedTask = taskInput.value;
@@ -1653,11 +1688,31 @@ remoteTasksButton.addEventListener("click", async () => {
   }
 });
 
+async function processA2AOwnerPortalHandoff(): Promise<void> {
+  if (!window.location.hash.startsWith("#a2a")) return;
+  const hash = window.location.hash;
+  const queryIndex = hash.indexOf("?");
+  const handoffToken = queryIndex >= 0
+    ? new URLSearchParams(hash.slice(queryIndex + 1)).get("handoff")
+    : null;
+  // Remove the one-time handoff token from browser history before any network request.
+  if (handoffToken) history.replaceState(null, "", window.location.pathname + window.location.search);
+  await openRemoteA2APanel();
+  if (!handoffToken) return;
+  const payload = await request<A2ADelegationHandoffPayload>(
+    "/v1/integrations/a2a/handoffs/consume",
+    { method: "POST", body: JSON.stringify({ handoffToken }) }
+  );
+  await openRemoteA2ACreationForm(payload);
+  remoteTasksList.prepend(element("p", "approval-result",
+    "پیش‌نویس امن از ChatGPT دریافت شد. هنوز هیچ امضا یا واگذاری انجام نشده است؛ متن و محدوده اختیار را بررسی کنید."));
+}
+
 window.addEventListener("hashchange", () => {
-  if (window.location.hash === "#a2a") {
-    void openRemoteA2APanel().catch((error) => {
+  if (window.location.hash.startsWith("#a2a")) {
+    void processA2AOwnerPortalHandoff().catch((error) => {
       remoteTasksList.replaceChildren(element("p", "approval-error",
-        error instanceof Error ? error.message : "بازکردن محیط امن A2A ناموفق بود."));
+        error instanceof Error ? error.message : "بازکردن یا دریافت handoff امن A2A ناموفق بود."));
     });
   }
 });
@@ -1929,10 +1984,10 @@ newChat.addEventListener("click", () => {
 });
 
 if (apiBaseUrl && auth?.getAccessToken) {
-  if (window.location.hash === "#a2a") {
-    void openRemoteA2APanel().catch((error) => {
+  if (window.location.hash.startsWith("#a2a")) {
+    void processA2AOwnerPortalHandoff().catch((error) => {
       remoteTasksList.replaceChildren(element("p", "approval-error",
-        error instanceof Error ? error.message : "بازکردن محیط امن A2A ناموفق بود."));
+        error instanceof Error ? error.message : "بازکردن یا دریافت handoff امن A2A ناموفق بود."));
     });
   }
   void refreshNotifications().catch(() => undefined);
