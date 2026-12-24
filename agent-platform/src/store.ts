@@ -36,7 +36,7 @@ export interface RemoteA2ACallbackCommitInput {
     outputText?: string[];
     appendOutputText?: boolean;
     outputLimit?: number;
-    mandateStatus?: "owner_confirmed_local_policy" | "expired";
+    mandateStatus?: "owner_signed" | "owner_confirmed_local_policy" | "expired" | "revoked";
   };
   audit: AgentAuditEvent;
 }
