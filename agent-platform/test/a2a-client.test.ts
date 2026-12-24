@@ -22,6 +22,16 @@ const entry = {
   allowedSkills: ["contract-review"]
 };
 
+function testMandate(maxOutputCharacters = 5_000) {
+  return {
+    purpose: "Review a draft and identify risks",
+    dataClasses: ["business_confidential" as const],
+    allowedOutputs: ["analysis" as const, "draft" as const],
+    expiresAt: new Date(Date.now() + 60 * 60_000).toISOString(),
+    maxOutputCharacters
+  };
+}
+
 function remoteTask(state: number, output: string) {
   return {
     id: "remote-task-1",
@@ -84,7 +94,9 @@ test("delegation requires explicit sharing consent and a dedicated scope before 
   await assert.rejects(() => service.delegate({ ...actor, scopes: [] }, {
     integrationId: "partner-agent",
     task: "Review this draft contract.",
-    confirmExternalDataSharing: true
+    confirmExternalDataSharing: true,
+    confirmMandate: true,
+    mandate: testMandate()
   }), /INSUFFICIENT_SCOPE:a2a:delegate/);
   assert.equal(factoryCalls, 0);
 });
@@ -98,7 +110,9 @@ test("remote A2A delegation rejects integrations outside the actor tenant", asyn
   await assert.rejects(() => service.delegate({ ...actor, tenantId: "tenant-b" }, {
     integrationId: "partner-agent",
     task: "Review this draft contract.",
-    confirmExternalDataSharing: true
+    confirmExternalDataSharing: true,
+    confirmMandate: true,
+    mandate: testMandate()
   }), /REMOTE_A2A_AGENT_NOT_FOUND_OR_DISABLED/);
 });
 
@@ -123,7 +137,9 @@ test("remote A2A status responses cannot overwrite a delegation with a different
   const delegated = await service.delegate(actor, {
     integrationId: "partner-agent",
     task: "Review this draft contract.",
-    confirmExternalDataSharing: true
+    confirmExternalDataSharing: true,
+    confirmMandate: true,
+    mandate: testMandate()
   });
   await assert.rejects(() => service.refreshTask(actor, delegated.id), /REMOTE_A2A_TASK_ID_MISMATCH/);
   const unchanged = await service.getTask(actor, delegated.id);
@@ -164,7 +180,9 @@ test("delegated A2A tasks persist, refresh and cancel with owner and consent con
     integrationId: "partner-agent",
     task: "Review this draft contract.",
     skillId: "contract-review",
-    confirmExternalDataSharing: true
+    confirmExternalDataSharing: true,
+    confirmMandate: true,
+    mandate: testMandate()
   });
   assert.equal(sent, 1);
   assert.equal(delegated.resourceType, "task");
