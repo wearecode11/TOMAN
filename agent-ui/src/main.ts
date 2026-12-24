@@ -1268,6 +1268,8 @@ async function openRemoteA2ACreationForm(): Promise<void> {
       if (!privateKey) {
         throw new Error("کلید خصوصی این حساب در این مرورگر پیدا نشد؛ بدون آن امکان امضای واگذاری وجود ندارد.");
       }
+      const selectedAgent = availableAgents.find((candidate) => candidate.id === agentSelect.value);
+      if (!selectedAgent) throw new Error("ایجنت مقصد دیگر در فهرست مجاز وجود ندارد.");
       const mandateNonce = crypto.randomUUID();
       const mandate = {
         purpose: purposeInput.value,
