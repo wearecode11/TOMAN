@@ -82,6 +82,8 @@ A2A discovery and authenticated RPC/HTTP+JSON routes are mounted when `AGENT_PUB
 - JSON-RPC endpoint: `/a2a/rpc`
 - HTTP+JSON endpoint: `/a2a`
 
+Before a live outbound partner is used, call the authenticated `GET /v1/integrations/a2a/:id/preflight` route with `a2a:read`. It performs a real Agent Card fetch without submitting a task and fails readiness unless the server-side bearer credential, pinned signed Agent Card key and mandatory pinned mandate-acceptance key are configured and verified. Callback ingress is checked separately; when it is absent, polling remains the fallback. See [the live partner preflight and acceptance protocol](../docs/A2A_OWNER_SIGNING_HANDOFF.md#live-partner-preflight).
+
 MCP is mounted when either `AGENT_MCP_RESOURCE_URL` or `AGENT_OAUTH_METADATA_JSON` is set; both are then required and startup validates them. The MCP resource URL must be a canonical HTTPS URL ending in `/mcp`, for example `https://agent-api.example.com/mcp`. The external Authorization Server metadata must advertise its issuer, authorization endpoint, token endpoint, PKCE `S256`, supported token endpoint client-auth methods, and either Client ID Metadata Documents (CIMD), Dynamic Client Registration (DCR), or an explicitly administrator-enabled preconfigured client.
 
 For production, configure all of the following against the same identity provider:
