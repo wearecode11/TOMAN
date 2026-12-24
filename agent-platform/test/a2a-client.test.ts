@@ -351,6 +351,53 @@ test("A2A live preflight fails closed when the remote bearer credential is absen
   assert.ok(result.blockers.includes("SIGNED_AGENT_CARD_NOT_ENFORCED") === false);
 });
 
+test("A2A preflight verifies a pinned live Agent Card and bilateral acceptance configuration", async () => {
+  const signer = await webcrypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]
+  ) as CryptoKeyPair;
+  const acceptance = await webcrypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]
+  ) as CryptoKeyPair;
+  const privateJwk = await webcrypto.subtle.exportKey("jwk", signer.privateKey);
+  const signerPublic = await webcrypto.subtle.exportKey("jwk", signer.publicKey);
+  const acceptancePublic = await webcrypto.subtle.exportKey("jwk", acceptance.publicKey);
+  const cardJwk = { kty: "EC" as const, crv: "P-256" as const, x: signerPublic.x!, y: signerPublic.y! };
+  const acceptanceJwk = { kty: "EC" as const, crv: "P-256" as const, x: acceptancePublic.x!, y: acceptancePublic.y! };
+  const cardKeyId = createHash("sha256").update(stableJson(cardJwk)).digest("hex");
+  const card = await generateAgentCardSignature(
+    privateJwk as never, { alg: "ES256", typ: "JOSE", kid: cardKeyId }
+  )({
+    name: "Partner Agent", description: "Live partner preflight fixture", version: "1.0.0",
+    supportedInterfaces: [{ url: entry.baseUrl, protocolBinding: "JSONRPC", protocolVersion: "1.0" }],
+    capabilities: { streaming: false, pushNotifications: true, stateTransitionHistory: false },
+    defaultInputModes: ["text/plain"], defaultOutputModes: ["text/plain"],
+    skills: [{ id: "contract-review", name: "Contract review", description: "Reviews contracts", tags: [], examples: [] }]
+  } as never);
+  const client = {
+    getAgentCard: async () => card,
+    sendMessage: async () => { throw new Error("preflight must not submit a task"); },
+    getTask: async () => { throw new Error("preflight must not read tasks"); },
+    cancelTask: async () => { throw new Error("preflight must not cancel tasks"); }
+  };
+  const service = new RemoteA2AService(JSON.stringify([{
+    ...entry,
+    mandateAcceptancePublicKeyJwk: acceptanceJwk,
+    mandateAcceptanceRequired: true,
+    agentCardVerificationPublicKeyJwk: cardJwk,
+    agentCardSignatureRequired: true
+  }]), {
+    AGENT_REMOTE_A2A_TOKEN_PARTNER: "test-token",
+    AGENT_PUBLIC_BASE_URL: "https://toman.example.com"
+  }, new MemoryAgentStore(), async () => client);
+  const result = await service.preflight(actor, "partner-agent");
+  assert.equal(result.ready, true);
+  assert.equal(result.remoteCardRetrieved, true);
+  assert.equal(result.agentCardSignature, "verified");
+  assert.equal(result.mandateAcceptance, "required_and_pinned");
+  assert.equal(result.pushNotifications, "supported");
+  assert.deepEqual(result.blockers, []);
+});
+
 test("required A2A Agent Card rejects a signature from a key that is not pinned before sending task data", async () => {
   const signer = await webcrypto.subtle.generateKey(
     { name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]
