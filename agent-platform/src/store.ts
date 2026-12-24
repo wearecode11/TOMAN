@@ -6,6 +6,24 @@ export interface AgentStoreCommitOptions {
   linkedRecords?: Array<{ kind: "approval" | "notification"; id: string; value: unknown }>;
 }
 
+export interface RemoteA2ACallbackCommitInput {
+  tenantId: string;
+  ownerId: string;
+  delegationId: string;
+  expectedRemoteTaskId: string;
+  eventId: string;
+  eventDigest: string;
+  eventType: string;
+  eventTimestamp?: string;
+  receivedAt: string;
+  patch: {
+    state?: string;
+    stateCategory?: string;
+    outputText?: string[];
+  };
+  audit: AgentAuditEvent;
+}
+
 export interface AgentStore {
   get<T>(tenantId: string, ownerId: string, kind: string, id: string): Promise<T | undefined>;
   put<T>(tenantId: string, ownerId: string, kind: string, id: string, value: T): Promise<void>;
@@ -20,6 +38,7 @@ export interface AgentStore {
     options?: AgentStoreCommitOptions
   ): Promise<boolean>;
   list<T>(tenantId: string, ownerId: string, kind: string): Promise<T[]>;
+  commitRemoteA2ACallback(input: RemoteA2ACallbackCommitInput): Promise<"applied" | "stale" | "duplicate">;
   appendAudit(event: AgentAuditEvent): Promise<void>;
   close(): Promise<void>;
 }
@@ -93,6 +112,54 @@ export class MemoryAgentStore implements AgentStore {
     return [...this.records.entries()]
       .filter(([key]) => key.startsWith(prefix))
       .map(([, value]) => structuredClone(value as T));
+  }
+
+  async commitRemoteA2ACallback(
+    input: RemoteA2ACallbackCommitInput
+  ): Promise<"applied" | "stale" | "duplicate"> {
+    if (!/^[0-9a-f]{64}$/.test(input.eventId) || input.audit.tenantId !== input.tenantId ||
+        input.audit.actorId !== input.ownerId || input.audit.targetId !== input.delegationId) {
+      throw new Error("INVALID_A2A_CALLBACK_COMMIT");
+    }
+    const delegationKey = recordKey(input.tenantId, input.ownerId, "remote-a2a-delegation", input.delegationId);
+    const receiptKey = recordKey(input.tenantId, input.ownerId, "remote-a2a-callback", input.eventId);
+    const current = this.records.get(delegationKey) as Record<string, unknown> | undefined;
+    if (!current || current.id !== input.delegationId || current.tenantId !== input.tenantId ||
+        current.ownerId !== input.ownerId || current.remoteTaskId !== input.expectedRemoteTaskId) {
+      throw new Error("REMOTE_A2A_CALLBACK_BINDING_NOT_FOUND");
+    }
+    if (this.records.has(receiptKey)) return "duplicate";
+    const previousTimestamp = typeof current.remoteEventTimestamp === "string"
+      ? Date.parse(current.remoteEventTimestamp) : 0;
+    const incomingTimestamp = input.eventTimestamp ? Date.parse(input.eventTimestamp) : 0;
+    const stale = Boolean(incomingTimestamp && previousTimestamp && incomingTimestamp <= previousTimestamp);
+    const receipt = {
+      id: input.eventId,
+      tenantId: input.tenantId,
+      ownerId: input.ownerId,
+      delegationId: input.delegationId,
+      eventDigest: input.eventDigest,
+      eventType: input.eventType,
+      eventTimestamp: input.eventTimestamp,
+      receivedAt: input.receivedAt,
+      result: stale ? "stale" : "applied"
+    };
+    this.records.set(receiptKey, structuredClone(receipt));
+    if (!stale) {
+      this.records.set(delegationKey, structuredClone({
+        ...current,
+        ...input.patch,
+        ...(input.eventTimestamp ? { remoteEventTimestamp: input.eventTimestamp } : {}),
+        updatedAt: input.receivedAt,
+        lastSyncedAt: input.receivedAt,
+        lastCallbackAt: input.receivedAt
+      }));
+    }
+    this.audit.push(structuredClone({
+      ...input.audit,
+      eventType: stale ? "a2a.remote_task.callback_stale" : input.audit.eventType
+    }));
+    return stale ? "stale" : "applied";
   }
 
   async appendAudit(event: AgentAuditEvent): Promise<void> {
@@ -289,6 +356,105 @@ export class PostgresAgentStore implements AgentStore {
       [tenantId, ownerId, kind]
     );
     return result.rows.map((row) => this.open<T>(row as { payload_ciphertext: Buffer; payload_iv: Buffer; payload_tag: Buffer }));
+  }
+
+  async commitRemoteA2ACallback(
+    input: RemoteA2ACallbackCommitInput
+  ): Promise<"applied" | "stale" | "duplicate"> {
+    if (!/^[0-9a-f]{64}$/.test(input.eventId) || input.audit.tenantId !== input.tenantId ||
+        input.audit.actorId !== input.ownerId || input.audit.targetId !== input.delegationId) {
+      throw new Error("INVALID_A2A_CALLBACK_COMMIT");
+    }
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const selected = await client.query(
+        `SELECT payload_ciphertext, payload_iv, payload_tag
+         FROM toman_agent_records
+         WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='remote-a2a-delegation' AND record_id=$3
+         FOR UPDATE`,
+        [input.tenantId, input.ownerId, input.delegationId]
+      );
+      const row = selected.rows[0] as {
+        payload_ciphertext: Buffer; payload_iv: Buffer; payload_tag: Buffer;
+      } | undefined;
+      if (!row) throw new Error("REMOTE_A2A_CALLBACK_BINDING_NOT_FOUND");
+      const current = this.open<Record<string, unknown>>(row);
+      if (current.id !== input.delegationId || current.tenantId !== input.tenantId ||
+          current.ownerId !== input.ownerId || current.remoteTaskId !== input.expectedRemoteTaskId) {
+        throw new Error("REMOTE_A2A_CALLBACK_BINDING_NOT_FOUND");
+      }
+      const existing = await client.query(
+        `SELECT 1 FROM toman_agent_records
+         WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='remote-a2a-callback' AND record_id=$3`,
+        [input.tenantId, input.ownerId, input.eventId]
+      );
+      if (existing.rowCount) {
+        await client.query("ROLLBACK");
+        return "duplicate";
+      }
+      const previousTimestamp = typeof current.remoteEventTimestamp === "string"
+        ? Date.parse(current.remoteEventTimestamp) : 0;
+      const incomingTimestamp = input.eventTimestamp ? Date.parse(input.eventTimestamp) : 0;
+      const stale = Boolean(incomingTimestamp && previousTimestamp && incomingTimestamp <= previousTimestamp);
+      const receipt = {
+        id: input.eventId,
+        tenantId: input.tenantId,
+        ownerId: input.ownerId,
+        delegationId: input.delegationId,
+        eventDigest: input.eventDigest,
+        eventType: input.eventType,
+        eventTimestamp: input.eventTimestamp,
+        receivedAt: input.receivedAt,
+        result: stale ? "stale" : "applied"
+      };
+      const receiptSealed = this.seal(receipt);
+      await client.query(
+        `INSERT INTO toman_agent_records
+         (tenant_id, owner_id, record_kind, record_id, payload_ciphertext, payload_iv, payload_tag, record_revision)
+         VALUES ($1,$2,'remote-a2a-callback',$3,$4,$5,$6,NULL)`,
+        [input.tenantId, input.ownerId, input.eventId,
+          receiptSealed.ciphertext, receiptSealed.iv, receiptSealed.tag]
+      );
+      if (!stale) {
+        const updatedRecord = {
+          ...current,
+          ...input.patch,
+          ...(input.eventTimestamp ? { remoteEventTimestamp: input.eventTimestamp } : {}),
+          updatedAt: input.receivedAt,
+          lastSyncedAt: input.receivedAt,
+          lastCallbackAt: input.receivedAt
+        };
+        const sealed = this.seal(updatedRecord);
+        await client.query(
+          `UPDATE toman_agent_records
+           SET payload_ciphertext=$4, payload_iv=$5, payload_tag=$6, updated_at=now()
+           WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='remote-a2a-delegation' AND record_id=$3`,
+          [input.tenantId, input.ownerId, input.delegationId,
+            sealed.ciphertext, sealed.iv, sealed.tag]
+        );
+      }
+      const event = {
+        ...input.audit,
+        eventType: stale ? "a2a.remote_task.callback_stale" : input.audit.eventType
+      };
+      await client.query(
+        `INSERT INTO toman_agent_audit
+         (event_id, tenant_id, actor_id, agent_id, event_type, target_id, input_digest, outcome, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [event.id, event.tenantId, event.actorId, event.agentId, event.eventType,
+          event.targetId ?? null, event.inputDigest ?? null, event.outcome, event.createdAt]
+      );
+      await client.query("COMMIT");
+      return stale ? "stale" : "applied";
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      if (typeof error === "object" && error !== null && "code" in error &&
+          (error as { code?: unknown }).code === "23505") return "duplicate";
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   async appendAudit(event: AgentAuditEvent): Promise<void> {
