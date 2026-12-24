@@ -1438,6 +1438,9 @@ if (apiBaseUrl && auth?.getAccessToken) {
       remoteTasksButton.hidden = true;
     }
   });
+  void request<{ agents: RemoteA2AAgent[] }>("/v1/integrations/a2a")
+    .then(({ agents }) => { remoteTaskCreateButton.hidden = !agents.some((agent) => agent.enabled); })
+    .catch(() => { remoteTaskCreateButton.hidden = true; });
 }
 
 if (!apiBaseUrl || !auth?.getAccessToken) {
