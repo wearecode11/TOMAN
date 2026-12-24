@@ -249,7 +249,7 @@ function assertRemoteTaskIdentity(value: unknown, expectedId: string): void {
 }
 
 type ParsedA2APushEvent = {
-  eventType: "task" | "statusUpdate" | "artifactUpdate";
+  eventType: "task" | "message" | "statusUpdate" | "artifactUpdate";
   taskId: string;
   state?: string;
   timestamp?: string;
