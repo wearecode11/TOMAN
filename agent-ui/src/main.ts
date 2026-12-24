@@ -81,9 +81,9 @@ type RemoteA2ATask = {
   resourceType: "task" | "message";
   state: string;
   stateCategory: "submitted" | "working" | "input_required" | "completed" | "canceled" | "failed" | "rejected" | "unknown" | "message";
-  mandate: RemoteA2AMandate;
-  mandateDigest: string;
-  mandateStatus: "owner_confirmed_local_policy" | "expired";
+  mandate?: RemoteA2AMandate;
+  mandateDigest?: string;
+  mandateStatus?: "owner_confirmed_local_policy" | "expired";
   outputText: string[];
   trust: "untrusted_external_agent_content";
   sharingConsent: "explicitly_confirmed";
