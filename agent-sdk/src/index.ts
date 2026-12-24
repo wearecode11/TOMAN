@@ -151,6 +151,15 @@ export interface A2ADelegatedTask {
     signedAt: string;
     signedPayloadDigest: string;
   };
+  counterpartyAcceptanceRequired?: boolean;
+  counterpartyAcceptanceStatus?: "accepted" | "not_configured" | "missing" | "invalid";
+  counterpartyAcceptance?: {
+    algorithm: "ECDSA-P256-SHA256";
+    keyId: string;
+    signature: string;
+    acceptedAt: string;
+    signedPayloadDigest: string;
+  };
   mandateRevocation?: {
     algorithm: "ECDSA-P256-SHA256";
     keyId: string;
