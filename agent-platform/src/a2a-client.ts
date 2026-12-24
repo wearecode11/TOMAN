@@ -469,12 +469,12 @@ export class RemoteA2AService {
       "TOMAN DELEGATION MANDATE (owner-confirmed local policy; not transaction signing authority):",
       stableJson({ ...mandate, mandateDigest }),
       "The delegated agent may only produce the allowed output classes. It has no authority to make payments, transfer assets, sign contracts, submit government filings, execute blockchain transactions, or issue binding legal decisions."
-    ].join("\\n");
+    ].join("\n");
     const delegatedText = [
       input.skillId ? `Requested published skill: ${selectedSkill!.name} (id: ${selectedSkill!.id})` : "",
       mandateNotice,
       input.task
-    ].filter(Boolean).join("\\n\\n");
+    ].filter(Boolean).join("\n\n");
     const message: SendMessageRequest = {
       tenant: "",
       metadata: {},
