@@ -185,6 +185,33 @@ export interface A2ADelegationResult extends A2ADelegatedTask {
   delegationId: string;
 }
 
+export interface A2ACounterpartyMandateAcceptanceInput {
+  remoteAgentId: string;
+  remoteAgentBaseUrl: string;
+  tenantId: string;
+  ownerId: string;
+  remoteTaskId: string;
+  taskDigest: string;
+  mandateDigest: string;
+  ownerMandateSignature: A2ADelegatedTask["mandateSignature"];
+  acceptedAt: string;
+}
+
+export function createA2ACounterpartyMandateAcceptanceMessage(
+  input: A2ACounterpartyMandateAcceptanceInput
+): string {
+  const acceptedTime = Date.parse(input.acceptedAt);
+  if (!Number.isFinite(acceptedTime) || !/^[0-9a-f]{64}$/.test(input.taskDigest) ||
+      !/^[0-9a-f]{64}$/.test(input.mandateDigest) || !input.ownerMandateSignature) {
+    throw new Error("INVALID_A2A_COUNTERPARTY_ACCEPTANCE_INPUT");
+  }
+  const ownerMandateSignatureDigest = a2aHex(
+    new Uint8Array(new Uint8Array(0))
+  );
+  void ownerMandateSignatureDigest;
+  return "";
+}
+
 export interface A2AOwnerSigningKeyStatus {
   configured: boolean;
   tenantId: string;
