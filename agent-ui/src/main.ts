@@ -209,7 +209,12 @@ remoteTasksHeader.append(
   element("small", "notification-date", "وضعیت از مقصد راه دور دریافت می‌شود")
 );
 const remoteTasksList = element("div", "remote-a2a-list");
-remoteTasksPanel.append(remoteTasksHeader, remoteTasksList);
+const remoteTaskCreateButton = element("button", "notification-action", "واگذاری وظیفه جدید");
+remoteTaskCreateButton.type = "button";
+remoteTaskCreateButton.hidden = true;
+const remoteTaskCreateForm = element("section", "remote-a2a-create-form");
+remoteTaskCreateForm.hidden = true;
+remoteTasksPanel.append(remoteTasksHeader, remoteTaskCreateButton, remoteTaskCreateForm, remoteTasksList);
 topbar.append(mobileBrand, modelPill, remoteTasksButton, notificationButton, topRight);
 
 const content = element("div", "content");
