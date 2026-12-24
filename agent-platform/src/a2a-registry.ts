@@ -1,0 +1,184 @@
+import { createPublicKey } from "node:crypto";
+import { isIP } from "node:net";
+import { z } from "zod";
+import type { AgentStore } from "./store.ts";
+import type { Principal } from "./types.ts";
+
+const publicKeySchema = z.object({
+  kty: z.literal("EC"),
+  crv: z.literal("P-256"),
+  x: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  y: z.string().regex(/^[A-Za-z0-9_-]{43}$/)
+}).strict();
+
+const registrationSchema = z.object({
+  id: z.string().regex(/^[a-zA-Z0-9._-]{3,80}$/),
+  name: z.string().trim().min(2).max(160),
+  baseUrl: z.string().url().max(2048),
+  tokenEnv: z.string().regex(/^AGENT_REMOTE_A2A_TOKEN_[A-Z0-9_]{2,80}$/),
+  allowedSkills: z.array(z.string().trim().min(1).max(128)).max(50).default([]),
+  mandateAcceptancePublicKeyJwk: publicKeySchema,
+  agentCardVerificationPublicKeyJwk: publicKeySchema,
+  agentCardVerificationKeyId: z.string().trim().min(1).max(128).optional(),
+  enabled: z.boolean().default(false)
+}).strict();
+
+export interface TenantA2ARegistration {
+  id: string;
+  tenantId: string;
+  name: string;
+  baseUrl: string;
+  tokenEnv: string;
+  allowedSkills: string[];
+  mandateAcceptancePublicKeyJwk: z.infer<typeof publicKeySchema>;
+  mandateAcceptanceRequired: true;
+  agentCardVerificationPublicKeyJwk: z.infer<typeof publicKeySchema>;
+  agentCardVerificationKeyId?: string;
+  agentCardSignatureRequired: true;
+  enabled: boolean;
+  status: "registered_not_activated";
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+const REGISTRY_OWNER = "__tenant_a2a_registry__";
+const RECORD_KIND = "tenant-a2a-registration";
+
+function requireTenantAdmin(actor: Principal): void {
+  if (!actor.scopes.includes("a2a:admin") && !actor.roles.includes("tenant_admin")) {
+    throw new Error("A2A_TENANT_ADMIN_REQUIRED");
+  }
+}
+
+function validatePublicKey(jwk: z.infer<typeof publicKeySchema>): void {
+  const key = createPublicKey({ key: jwk, format: "jwk" });
+  if (key.asymmetricKeyType !== "ec" ||
+      key.asymmetricKeyDetails?.namedCurve !== "prime256v1") {
+    throw new Error("A2A_REGISTRY_PUBLIC_KEY_INVALID");
+  }
+}
+
+function normalizeEndpoint(value: string): string {
+  const url = new URL(value);
+  if (url.protocol !== "https:" || url.username || url.password ||
+      url.search || url.hash || (url.port && url.port !== "443")) {
+    throw new Error("A2A_REGISTRY_ENDPOINT_INVALID");
+  }
+  const hostname = url.hostname.toLowerCase().replace(/\\.$/, "");
+  if (isIP(hostname) || hostname === "localhost" || hostname.endsWith(".localhost") ||
+      hostname.endsWith(".local") || hostname.endsWith(".internal")) {
+    throw new Error("A2A_REGISTRY_ENDPOINT_HOST_INVALID");
+  }
+  url.hostname = hostname;
+  url.port = "";
+  url.pathname = url.pathname.replace(/\\/+$/, "") || "/";
+  return url.toString().replace(/\\/$/, "");
+}
+
+export class TenantA2ARegistry {
+  constructor(private readonly store: AgentStore) {}
+
+  async list(actor: Principal): Promise<Array<Omit<TenantA2ARegistration, "tokenEnv" | "mandateAcceptancePublicKeyJwk" | "agentCardVerificationPublicKeyJwk"> & {
+    credentialConfigured: boolean;
+    mandateAcceptanceKeyPinned: boolean;
+    agentCardKeyPinned: boolean;
+  }>> {
+    requireTenantAdmin(actor);
+    const records = await this.store.list<TenantA2ARegistration>(
+      actor.tenantId, REGISTRY_OWNER, RECORD_KIND
+    );
+    return records.map(({ tokenEnv, mandateAcceptancePublicKeyJwk, agentCardVerificationPublicKeyJwk, ...item }) => ({
+      ...item,
+      credentialConfigured: Boolean(process.env[tokenEnv]?.trim()),
+      mandateAcceptanceKeyPinned: Boolean(mandateAcceptancePublicKeyJwk),
+      agentCardKeyPinned: Boolean(agentCardVerificationPublicKeyJwk)
+    }));
+  }
+
+  async register(actor: Principal, input: unknown): Promise<{ registration: ReturnType<TenantA2ARegistry["publicView"]> }> {
+    requireTenantAdmin(actor);
+    const parsed = registrationSchema.parse(input);
+    const baseUrl = normalizeEndpoint(parsed.baseUrl);
+    validatePublicKey(parsed.mandateAcceptancePublicKeyJwk);
+    validatePublicKey(parsed.agentCardVerificationPublicKeyJwk);
+    const now = new Date().toISOString();
+    const registration: TenantA2ARegistration = {
+      ...parsed,
+      baseUrl,
+      tenantId: actor.tenantId,
+      mandateAcceptanceRequired: true,
+      agentCardSignatureRequired: true,
+      status: "registered_not_activated",
+      createdBy: actor.subject,
+      createdAt: now,
+      updatedAt: now
+    };
+    const created = await this.store.putIfAbsent(
+      actor.tenantId, REGISTRY_OWNER, RECORD_KIND, registration.id, registration
+    );
+    if (!created) throw new Error("A2A_REGISTRY_ENTRY_ALREADY_EXISTS");
+    return { registration: this.publicView(registration) };
+  }
+
+  async get(actor: Principal, id: string) {
+    requireTenantAdmin(actor);
+    const record = await this.owned(actor, id);
+    return this.publicView(record);
+  }
+
+  async update(actor: Principal, id: string, input: unknown) {
+    requireTenantAdmin(actor);
+    const current = await this.owned(actor, id);
+    const parsed = registrationSchema.omit({ id: true }).partial().strict().parse(input);
+    const next: TenantA2ARegistration = {
+      ...current,
+      ...parsed,
+      baseUrl: parsed.baseUrl ? normalizeEndpoint(parsed.baseUrl) : current.baseUrl,
+      ...(parsed.mandateAcceptancePublicKeyJwk
+        ? { mandateAcceptancePublicKeyJwk: parsed.mandateAcceptancePublicKeyJwk } : {}),
+      ...(parsed.agentCardVerificationPublicKeyJwk
+        ? { agentCardVerificationPublicKeyJwk: parsed.agentCardVerificationPublicKeyJwk } : {}),
+      updatedAt: new Date().toISOString(),
+      status: "registered_not_activated"
+    };
+    if (parsed.mandateAcceptancePublicKeyJwk) validatePublicKey(parsed.mandateAcceptancePublicKeyJwk);
+    if (parsed.agentCardVerificationPublicKeyJwk) validatePublicKey(parsed.agentCardVerificationPublicKeyJwk);
+    await this.store.put(actor.tenantId, REGISTRY_OWNER, RECORD_KIND, id, next);
+    return this.publicView(next);
+  }
+
+  async remove(actor: Principal, id: string): Promise<void> {
+    requireTenantAdmin(actor);
+    await this.owned(actor, id);
+    await this.store.put(actor.tenantId, REGISTRY_OWNER, RECORD_KIND, id, {
+      id, tenantId: actor.tenantId, status: "removed", removedAt: new Date().toISOString()
+    });
+  }
+
+  private async owned(actor: Principal, id: string): Promise<TenantA2ARegistration> {
+    const record = await this.store.get<TenantA2ARegistration>(
+      actor.tenantId, REGISTRY_OWNER, RECORD_KIND, id
+    );
+    if (!record || record.tenantId !== actor.tenantId || record.id !== id ||
+        (record as unknown as { status?: string }).status === "removed") {
+      throw new Error("A2A_REGISTRY_ENTRY_NOT_FOUND");
+    }
+    return record;
+  }
+
+  private publicView(record: TenantA2ARegistration) {
+    const {
+      tokenEnv: _tokenEnv,
+      mandateAcceptancePublicKeyJwk: _acceptanceKey,
+      agentCardVerificationPublicKeyJwk: _cardKey,
+      ...safe
+    } = record;
+    return {
+      ...safe,
+      credentialConfigured: Boolean(process.env[record.tokenEnv]?.trim()),
+      mandateAcceptanceKeyPinned: true,
+      agentCardKeyPinned: true
+    };
+  }
+}
