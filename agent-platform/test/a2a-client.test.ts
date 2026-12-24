@@ -117,7 +117,10 @@ async function signMandateForTest(
     mandateNonce,
     ownerSignature: { keyId: registered.keyId, signature },
     privateKey: pair.privateKey,
-    keyId: registered.keyId
+    keyId: registered.keyId,
+    challengeId: challenge.challengeId,
+    publicKeyJwk,
+    proofSignature
   };
 }
 
