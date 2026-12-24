@@ -13,6 +13,7 @@ import { mountA2A } from "./a2a-server.ts";
 import { mountMcp } from "./mcp-server.ts";
 import { createRemoteMcpService } from "./mcp-client.ts";
 import { createRemoteA2AService } from "./a2a-client.ts";
+import { TenantA2ARegistry } from "./a2a-registry.ts";
 import { AttachmentService } from "./attachments.ts";
 import { WorkflowService } from "./workflows.ts";
 import { createAgentJobQueue, type AgentJobQueue } from "./jobs.ts";
@@ -68,6 +69,7 @@ export async function createAgentPlatform(
   const attachments = new AttachmentService(store);
   const remoteMcp = createRemoteMcpService(env, store);
   const remoteA2A = createRemoteA2AService(env, store);
+  const tenantA2ARegistry = new TenantA2ARegistry(store, env);
   const jobs = await createAgentJobQueue(env);
   const workflows = new WorkflowService(store, jobs);
   const notifications = new AgentNotificationService(store);
@@ -651,6 +653,30 @@ export async function createAgentPlatform(
     res.status(201).json(await remoteA2A.registerOwnerSigningKey(req.principal!, body));
   }));
 
+  app.get("/v1/admin/a2a/agents", authenticated, asyncRoute(async (req, res) => {
+    res.json({ agents: await tenantA2ARegistry.list(req.principal!) });
+  }));
+
+  app.post("/v1/admin/a2a/agents", authenticated, asyncRoute(async (req, res) => {
+    const result = await tenantA2ARegistry.register(req.principal!, req.body);
+    res.status(201).json(result);
+  }));
+
+  app.get("/v1/admin/a2a/agents/:id", authenticated, asyncRoute(async (req, res) => {
+    res.json({ registration: await tenantA2ARegistry.get(req.principal!, routeParam(req, "id")) });
+  }));
+
+  app.patch("/v1/admin/a2a/agents/:id", authenticated, asyncRoute(async (req, res) => {
+    res.json({ registration: await tenantA2ARegistry.update(
+      req.principal!, routeParam(req, "id"), req.body
+    ) });
+  }));
+
+  app.delete("/v1/admin/a2a/agents/:id", authenticated, asyncRoute(async (req, res) => {
+    await tenantA2ARegistry.remove(req.principal!, routeParam(req, "id"));
+    res.status(204).end();
+  }));
+
   app.get("/v1/integrations/a2a", authenticated, asyncRoute(async (req, res) => {
     requireScopes(req, ["a2a:read"]);
     res.json({ agents: remoteA2A.list(req.principal!) });
@@ -773,8 +799,8 @@ export async function createAgentPlatform(
     if (res.headersSent) return;
     const message = error instanceof Error ? error.message : "INTERNAL_ERROR";
     const status = error instanceof AuthenticationError || message === "REMOTE_A2A_CALLBACK_UNAUTHORIZED" ? 401 :
-      message.startsWith("INSUFFICIENT_SCOPE") ? 403 :
-      message === "REMOTE_A2A_SUBMISSION_ATTEMPT_NOT_FOUND" ||
+      message.startsWith("INSUFFICIENT_SCOPE") || message === "A2A_TENANT_ADMIN_REQUIRED" ? 403 :
+      message === "A2A_REGISTRY_ENTRY_NOT_FOUND" || message === "REMOTE_A2A_SUBMISSION_ATTEMPT_NOT_FOUND" ||
       message === "REMOTE_A2A_CALLBACK_NOT_FOUND" || message === "REMOTE_A2A_CALLBACK_BINDING_NOT_FOUND" ||
       message === "REMOTE_A2A_MANDATE_BINDING_NOT_FOUND" || message === "A2A_OWNER_KEY_CHALLENGE_NOT_FOUND" ||
       message === "A2A_OWNER_KEY_ROTATION_CHALLENGE_NOT_FOUND" ||
@@ -783,9 +809,9 @@ export async function createAgentPlatform(
       message === "REMOTE_A2A_CALLBACK_EXPIRED" || message === "REMOTE_A2A_MANDATE_REVOKED" ||
       message === "A2A_OWNER_KEY_CHALLENGE_EXPIRED" ? 410 :
       message === "A2A_OWNER_KEY_CHALLENGE_USED" || message === "A2A_OWNER_SIGNING_KEY_ALREADY_CONFIGURED" ||
-      message === "A2A_MANDATE_SIGNATURE_REPLAYED" || message === "A2A_OWNER_SIGNING_KEY_ROTATION_CONFLICT" ||
+      message === "A2A_MANDATE_SIGNATURE_REPLAYED" || message === "A2A_OWNER_SIGNING_KEY_ROTATION_CONFLICT" || message === "A2A_REGISTRY_ENTRY_ALREADY_EXISTS" ||
       message === "A2A_OWNER_SIGNING_KEY_UNCHANGED" || message === "WORKFLOW_REVISION_CONFLICT" ? 409 :
-      message === "REMOTE_A2A_CALLBACK_TASK_ID_MISMATCH" || message === "APPROVAL_DIGEST_CONFLICT" ||
+      message === "A2A_REGISTRY_ENDPOINT_INVALID" || message === "A2A_REGISTRY_ENDPOINT_HOST_INVALID" || message === "A2A_REGISTRY_PUBLIC_KEY_INVALID" || message === "REMOTE_A2A_CALLBACK_TASK_ID_MISMATCH" || message === "APPROVAL_DIGEST_CONFLICT" ||
       message === "APPROVAL_DECISION_CONFLICT" ? 409 :
       message === "MODEL_PROVIDER_NOT_CONFIGURED" || message === "EXECUTOR_NOT_CONFIGURED" || message === "EXECUTION_WORKER_DISABLED" ? 503 :
       422;
