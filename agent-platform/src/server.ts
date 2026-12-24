@@ -696,10 +696,14 @@ export async function createAgentPlatform(
     const status = error instanceof AuthenticationError || message === "REMOTE_A2A_CALLBACK_UNAUTHORIZED" ? 401 :
       message.startsWith("INSUFFICIENT_SCOPE") ? 403 :
       message === "REMOTE_A2A_CALLBACK_NOT_FOUND" || message === "REMOTE_A2A_CALLBACK_BINDING_NOT_FOUND" ||
+      message === "REMOTE_A2A_MANDATE_BINDING_NOT_FOUND" || message === "A2A_OWNER_KEY_CHALLENGE_NOT_FOUND" ||
       message === "CONVERSATION_NOT_FOUND" || message === "WORKFLOW_NOT_FOUND" || message === "APPROVAL_NOT_FOUND" ||
       message === "EXECUTION_JOB_NOT_FOUND" || message === "NOTIFICATION_NOT_FOUND" ? 404 :
-      message === "REMOTE_A2A_CALLBACK_EXPIRED" || message === "REMOTE_A2A_MANDATE_REVOKED" ? 410 :
-      message === "REMOTE_A2A_CALLBACK_TASK_ID_MISMATCH" || message === "WORKFLOW_REVISION_CONFLICT" ? 409 :
+      message === "REMOTE_A2A_CALLBACK_EXPIRED" || message === "REMOTE_A2A_MANDATE_REVOKED" ||
+      message === "A2A_OWNER_KEY_CHALLENGE_EXPIRED" ? 410 :
+      message === "A2A_OWNER_KEY_CHALLENGE_USED" || message === "A2A_OWNER_SIGNING_KEY_ALREADY_CONFIGURED" ||
+      message === "A2A_MANDATE_SIGNATURE_REPLAYED" || message === "WORKFLOW_REVISION_CONFLICT" ? 409 :
+      message === "REMOTE_A2A_CALLBACK_TASK_ID_MISMATCH" ? 409 :
       message === "MODEL_PROVIDER_NOT_CONFIGURED" || message === "EXECUTOR_NOT_CONFIGURED" || message === "EXECUTION_WORKER_DISABLED" ? 503 :
       422;
     if (status >= 500) {
