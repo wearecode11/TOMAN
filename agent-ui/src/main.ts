@@ -175,7 +175,20 @@ notificationPanelHeader.append(
 );
 const notificationList = element("div", "notification-list");
 notificationPanel.append(notificationPanelHeader, notificationList);
-topbar.append(mobileBrand, modelPill, notificationButton, topRight);
+
+const remoteTasksButton = element("button", "notification-button", "ایجنت‌های همکار");
+remoteTasksButton.type = "button";
+remoteTasksButton.setAttribute("aria-expanded", "false");
+const remoteTasksPanel = element("section", "remote-a2a-panel");
+remoteTasksPanel.hidden = true;
+const remoteTasksHeader = element("div", "notification-panel-header");
+remoteTasksHeader.append(
+  element("strong", "", "واگذاری به ایجنت‌های همکار"),
+  element("small", "notification-date", "وضعیت از مقصد راه دور دریافت می‌شود")
+);
+const remoteTasksList = element("div", "remote-a2a-list");
+remoteTasksPanel.append(remoteTasksHeader, remoteTasksList);
+topbar.append(mobileBrand, modelPill, remoteTasksButton, notificationButton, topRight);
 
 const content = element("div", "content");
 const welcome = element("section", "welcome");
