@@ -472,11 +472,37 @@ test("PostgreSQL A2A callback inbox is encrypted, atomic, replay-safe and monoto
   assert.equal(await secondStore.get(
     "__system__", "__system__", "remote-a2a-callback-route", callbackId
   ), undefined, "mandate revocation must atomically delete the callback credential route");
+  const postRevokeSyncAt = new Date().toISOString();
+  const syncAfterRevocation = await secondStore.commitRemoteA2ATaskSync({
+    tenantId,
+    ownerId,
+    delegationId,
+    expectedRemoteTaskId: "remote-task-callback-1",
+    patch: {
+      state: "TASK_STATE_COMPLETED",
+      stateCategory: "completed",
+      outputText: ["POLL OUTPUT MUST NOT BE STORED AFTER REVOCATION"],
+      updatedAt: postRevokeSyncAt,
+      lastSyncedAt: postRevokeSyncAt
+    },
+    audit: {
+      id: randomUUID(),
+      tenantId,
+      actorId: ownerId,
+      agentId: "remote-a2a",
+      eventType: "a2a.remote_task.refreshed",
+      targetId: delegationId,
+      inputDigest: createHash("sha256").update("poll after revocation").digest("hex"),
+      outcome: "success",
+      createdAt: postRevokeSyncAt
+    }
+  });
+  assert.equal(syncAfterRevocation, "revoked");
   const postRevocation = await secondStore.commitRemoteA2ACallback({
     ...makeInput(
       postRevocationEventId,
       new Date(Date.parse(revokedAt) + 1_000).toISOString(),
-      "TASK_STATE_COMPLETED",
+      "TASK_STATE_FAILED",
       "late callback after mandate revocation"
     ),
     audit: {
@@ -495,7 +521,10 @@ test("PostgreSQL A2A callback inbox is encrypted, atomic, replay-safe and monoto
   const afterLateEvent = await firstStore.get<Record<string, unknown>>(
     tenantId, ownerId, "remote-a2a-delegation", delegationId
   );
-  assert.equal(afterLateEvent?.stateCategory, "working", "a callback after revocation must not change task state");
+  assert.equal(afterLateEvent?.stateCategory, "completed", "polling can reconcile remote state after revocation");
+  assert.equal((afterLateEvent?.outputText as string[]).join(""), "A".repeat(300) + "B".repeat(200),
+    "polling after revocation must not replace the last accepted output");
+  assert.equal(afterLateEvent?.mandateStatus, "revoked");
   const receiptsAfterRevoke = await firstStore.list<Record<string, unknown>>(
     tenantId, ownerId, "remote-a2a-callback"
   );
