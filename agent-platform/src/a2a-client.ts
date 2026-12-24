@@ -333,7 +333,7 @@ export class RemoteA2AService {
     if (record.resourceType !== "task") throw new Error("REMOTE_A2A_RESPONSE_IS_NOT_A_TASK");
     const agent = this.findAgent(actor, record.integrationId);
     const client = await this.createClient(agent);
-    const remoteTask = await client.getTask({ id: record.remoteTaskId, historyLength: 10 });
+    const remoteTask = await client.getTask({ tenant: "", id: record.remoteTaskId, historyLength: 10 });
     const now = new Date().toISOString();
     const state = stateName(remoteTask);
     const updated: RemoteA2ADelegationRecord = {
