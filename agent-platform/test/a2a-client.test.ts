@@ -109,6 +109,29 @@ test("remote A2A registry accepts localhost endpoints for local testing", () => 
   assert.equal(service.list(actor).length, 1);
 });
 
+test("remote A2A status responses cannot overwrite a delegation with a different task ID", async () => {
+  const store = new MemoryAgentStore();
+  const client = {
+    getAgentCard: async () => ({ skills: [{ id: "contract-review", name: "Contract review" }] }),
+    sendMessage: async () => remoteTask(TaskState.TASK_STATE_SUBMITTED, "Task accepted."),
+    getTask: async () => ({ ...remoteTask(TaskState.TASK_STATE_COMPLETED, "Wrong task."), id: "attacker-task" }),
+    cancelTask: async () => ({ ...remoteTask(TaskState.TASK_STATE_CANCELED, "Wrong task."), id: "attacker-task" })
+  };
+  const service = new RemoteA2AService(JSON.stringify([entry]), {
+    AGENT_REMOTE_A2A_TOKEN_PARTNER: "secret"
+  }, store, async () => client);
+  const delegated = await service.delegate(actor, {
+    integrationId: "partner-agent",
+    task: "Review this draft contract.",
+    confirmExternalDataSharing: true
+  });
+  await assert.rejects(() => service.refreshTask(actor, delegated.id), /REMOTE_A2A_TASK_ID_MISMATCH/);
+  const unchanged = await service.getTask(actor, delegated.id);
+  assert.equal(unchanged.stateCategory, "submitted");
+  await assert.rejects(() => service.cancelTask(actor, delegated.id, true), /REMOTE_A2A_TASK_ID_MISMATCH/);
+  assert.equal((await service.getTask(actor, delegated.id)).stateCategory, "submitted");
+});
+
 test("delegated A2A tasks persist, refresh and cancel with owner and consent controls", async () => {
   const store = new MemoryAgentStore();
   let current = remoteTask(TaskState.TASK_STATE_WORKING, "Agent is reviewing.");
