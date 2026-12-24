@@ -467,6 +467,8 @@ export class RemoteA2AService {
 
   async getOwnerSigningKey(actor: Principal): Promise<{
     configured: boolean;
+    tenantId: string;
+    ownerId: string;
     keyId?: string;
     algorithm?: "ECDSA-P256-SHA256";
     createdAt?: string;
