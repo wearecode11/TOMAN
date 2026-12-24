@@ -527,7 +527,7 @@ export class RemoteA2AService {
       outputText: collectText(result, mandate.maxOutputCharacters),
       trust: "untrusted_external_agent_content",
       sharingConsent: "explicitly_confirmed",
-      pushNotifications: canPush ? "failed" : callbackBaseUrl ? "unsupported" : "not_configured",
+      pushNotifications: canPush ? "failed" : taskCallbackBaseUrl ? "unsupported" : "not_configured",
       ...(callbackId ? { callbackId, callbackConfigured: false } : {}),
       createdAt: now,
       updatedAt: now,
