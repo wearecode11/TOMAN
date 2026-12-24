@@ -781,6 +781,21 @@ export class RemoteA2AService {
     }
     const mandate = normalizeMandate(input.mandate);
     const now = new Date();
+    const nowIso = now.toISOString();
+    const previousHandoffs = await this.store.list<{
+      id: string; tenantId: string; ownerId: string; integrationId: string;
+      task?: string; taskDigest?: string; expiresAt: string; createdAt: string;
+    }>(actor.tenantId, actor.subject, "a2a-delegation-handoff");
+    for (const previous of previousHandoffs) {
+      if (previous.task && Date.parse(previous.expiresAt) <= now.getTime()) {
+        await this.store.put(actor.tenantId, actor.subject, "a2a-delegation-handoff", previous.id, {
+          id: previous.id, tenantId: previous.tenantId, ownerId: previous.ownerId,
+          integrationId: previous.integrationId, taskDigest: previous.taskDigest ??
+            taskDigest({ integrationId: previous.integrationId, task: previous.task }),
+          createdAt: previous.createdAt, expiresAt: previous.expiresAt, scrubbedAt: nowIso
+        });
+      }
+    }
     const expiresAt = new Date(now.getTime() + 3 * 60_000).toISOString();
     const handoffToken = randomBytes(32).toString("base64url");
     const tokenDigest = createHash("sha256").update(handoffToken).digest("hex");
@@ -790,6 +805,7 @@ export class RemoteA2AService {
       ownerId: actor.subject,
       integrationId: agent.id,
       task: input.task,
+      taskDigest: taskDigest({ integrationId: agent.id, task: input.task }),
       mandate: {
         purpose: mandate.purpose,
         dataClasses: mandate.dataClasses,
@@ -852,7 +868,15 @@ export class RemoteA2AService {
         record.tenantId !== actor.tenantId || record.ownerId !== actor.subject) {
       throw new Error("A2A_HANDOFF_NOT_FOUND");
     }
-    if (Date.parse(record.expiresAt) <= Date.now()) throw new Error("A2A_HANDOFF_EXPIRED");
+    if (Date.parse(record.expiresAt) <= Date.now()) {
+      await this.store.put(actor.tenantId, actor.subject, "a2a-delegation-handoff", tokenDigest, {
+        id: tokenDigest, tenantId: record.tenantId, ownerId: record.ownerId,
+        integrationId: record.integrationId,
+        taskDigest: record.taskDigest ?? taskDigest({ integrationId: record.integrationId, task: record.task }),
+        createdAt: record.createdAt, expiresAt: record.expiresAt, scrubbedAt: new Date().toISOString()
+      });
+      throw new Error("A2A_HANDOFF_EXPIRED");
+    }
     this.findAgent(actor, record.integrationId);
     const consumedAt = new Date().toISOString();
     const consumed = await this.store.putIfAbsent(
@@ -860,6 +884,12 @@ export class RemoteA2AService {
       { id: tokenDigest, tenantId: actor.tenantId, ownerId: actor.subject, consumedAt }
     );
     if (!consumed) throw new Error("A2A_HANDOFF_ALREADY_CONSUMED");
+    await this.store.put(actor.tenantId, actor.subject, "a2a-delegation-handoff", tokenDigest, {
+      id: tokenDigest, tenantId: record.tenantId, ownerId: record.ownerId,
+      integrationId: record.integrationId, taskDigest: record.taskDigest ??
+        taskDigest({ integrationId: record.integrationId, task: record.task }),
+      createdAt: record.createdAt, expiresAt: record.expiresAt, consumedAt
+    });
     await this.store.appendAudit({
       id: randomUUID(),
       tenantId: actor.tenantId,
@@ -887,7 +917,7 @@ export class RemoteA2AService {
     if (!actor.scopes.includes("a2a:delegate")) throw new Error("INSUFFICIENT_SCOPE:a2a:delegate");
     if (!/^[0-9a-f]{64}$/.test(handoffId)) throw new Error("A2A_HANDOFF_INVALID");
     const handoff = await this.store.get<{
-      id: string; tenantId: string; ownerId: string; integrationId: string; task: string;
+      id: string; tenantId: string; ownerId: string; integrationId: string; taskDigest: string;
       expiresAt: string;
     }>(actor.tenantId, actor.subject, "a2a-delegation-handoff", handoffId);
     if (!handoff || handoff.id !== handoffId ||
@@ -899,12 +929,7 @@ export class RemoteA2AService {
     );
     if (!consumed) throw new Error("A2A_HANDOFF_NOT_CONSUMED");
     const delegation = await this.getTask(actor, delegationId);
-    const expectedTaskDigest = createHash("sha256").update(JSON.stringify({
-      integrationId: handoff.integrationId,
-      skillId: null,
-      task: handoff.task
-    })).digest("hex");
-    if (delegation.integrationId !== handoff.integrationId || delegation.taskDigest !== expectedTaskDigest) {
+    if (delegation.integrationId !== handoff.integrationId || delegation.taskDigest !== handoff.taskDigest) {
       throw new Error("A2A_HANDOFF_DELEGATION_MISMATCH");
     }
     const recordedAt = new Date().toISOString();
