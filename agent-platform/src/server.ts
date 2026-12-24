@@ -666,7 +666,7 @@ export async function createAgentPlatform(
     res.json({ registration: await tenantA2ARegistry.get(req.principal!, routeParam(req, "id")) });
   }));
 
-  app.get("/v1/admin/a2a/agents/:id/preflight", authenticated, asyncRoute(async (req, res) => {
+  app.post("/v1/admin/a2a/agents/:id/preflight", authenticated, asyncRoute(async (req, res) => {
     const actor = req.principal!;
     const id = routeParam(req, "id");
     const result = await remoteA2A.preflightRegistered(actor, id);
