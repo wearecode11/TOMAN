@@ -583,6 +583,83 @@ export class RemoteA2AService {
     return { ...record, delegationId: record.id };
   }
 
+  async receiveCallback(
+    callbackId: string,
+    authorization: string | undefined,
+    body: unknown
+  ): Promise<RemoteA2ACallbackResult> {
+    const route = await this.store.get<RemoteA2ACallbackRoute>(
+      "__system__", "__system__", "remote-a2a-callback-route", callbackId
+    );
+    if (!route || route.id !== callbackId) throw new Error("REMOTE_A2A_CALLBACK_NOT_FOUND");
+    const presented = authorization?.match(/^Bearer[ ]+(.+)$/i)?.[1]?.trim() ?? "";
+    if (!presented || !/^[0-9a-f]{64}$/.test(route.tokenHash)) {
+      throw new Error("REMOTE_A2A_CALLBACK_UNAUTHORIZED");
+    }
+    const candidateHash = createHash("sha256").update(presented).digest();
+    const expectedHash = Buffer.from(route.tokenHash, "hex");
+    if (candidateHash.length !== expectedHash.length || !timingSafeEqual(candidateHash, expectedHash)) {
+      throw new Error("REMOTE_A2A_CALLBACK_UNAUTHORIZED");
+    }
+    if (Date.parse(route.expiresAt) <= Date.now()) throw new Error("REMOTE_A2A_CALLBACK_EXPIRED");
+
+    const record = await this.store.get<RemoteA2ADelegationRecord>(
+      route.tenantId, route.ownerId, "remote-a2a-delegation", route.delegationId
+    );
+    if (!record || record.id !== route.delegationId || record.callbackId !== callbackId ||
+        record.integrationId !== route.integrationId || record.remoteTaskId !== route.remoteTaskId ||
+        record.tenantId !== route.tenantId || record.ownerId !== route.ownerId ||
+        record.resourceType !== "task") {
+      throw new Error("REMOTE_A2A_CALLBACK_BINDING_NOT_FOUND");
+    }
+
+    const parsed = parseA2APushEvent(body, record.mandate.maxOutputCharacters);
+    if (parsed.taskId !== record.remoteTaskId) throw new Error("REMOTE_A2A_CALLBACK_TASK_ID_MISMATCH");
+    if (parsed.timestamp) {
+      const timestamp = Date.parse(parsed.timestamp);
+      if (!Number.isFinite(timestamp) || timestamp > Date.now() + 60_000) {
+        throw new Error("REMOTE_A2A_CALLBACK_INVALID_TIMESTAMP");
+      }
+    }
+
+    const receivedAt = new Date().toISOString();
+    const expired = Date.parse(record.mandate.expiresAt) <= Date.now();
+    const eventDigest = createHash("sha256").update(stableJson(body)).digest("hex");
+    const eventId = createHash("sha256").update(`${record.id}:${eventDigest}`).digest("hex");
+    const patch: RemoteA2ACallbackCommitInput["patch"] = {
+      ...(parsed.state ? { state: parsed.state, stateCategory: stateCategory(parsed.state) } : {}),
+      ...(parsed.outputText && !expired ? {
+        outputText: parsed.outputText,
+        ...(parsed.appendOutputText ? { appendOutputText: true } : {})
+      } : {}),
+      ...(expired ? { mandateStatus: "expired" as const } : {})
+    };
+    const result = await this.store.commitRemoteA2ACallback({
+      tenantId: record.tenantId,
+      ownerId: record.ownerId,
+      delegationId: record.id,
+      expectedRemoteTaskId: record.remoteTaskId,
+      eventId,
+      eventDigest,
+      eventType: parsed.eventType,
+      ...(parsed.timestamp ? { eventTimestamp: new Date(parsed.timestamp).toISOString() } : {}),
+      receivedAt,
+      patch,
+      audit: {
+        id: randomUUID(),
+        tenantId: record.tenantId,
+        actorId: record.ownerId,
+        agentId: "remote-a2a",
+        eventType: "a2a.remote_task.callback_received",
+        targetId: record.id,
+        inputDigest: eventDigest,
+        outcome: "success",
+        createdAt: receivedAt
+      }
+    });
+    return { status: result, delegationId: record.id, eventType: parsed.eventType };
+  }
+
   async refreshTask(actor: Principal, id: string): Promise<RemoteA2ADelegationRecord> {
     if (!actor.scopes.includes("a2a:read")) throw new Error("INSUFFICIENT_SCOPE:a2a:read");
     const record = await this.ownedRecord(actor, id);
