@@ -870,6 +870,179 @@ const remoteA2AStateLabels: Record<RemoteA2ATask["stateCategory"], string> = {
   message: "پاسخ یک‌باره"
 };
 
+async function openRemoteA2ACreationForm(): Promise<void> {
+  remoteTaskCreateForm.replaceChildren();
+  remoteTaskCreateForm.hidden = false;
+  const form = element("form", "remote-a2a-form");
+  form.append(element("strong", "", "واگذاری یک کار به ایجنت همکار"));
+  form.append(element("p", "remote-a2a-meta",
+    "اطلاعاتی را که اجازهٔ اشتراک دارد، نوع خروجی و مهلت را دقیق مشخص کنید. این mandate اختیار پرداخت، امضا یا اجرای تراکنش ایجاد نمی‌کند."));
+
+  const agentsResult = await request<{ agents: RemoteA2AAgent[] }>("/v1/integrations/a2a");
+  const availableAgents = agentsResult.agents.filter((agent) => agent.enabled);
+  if (!availableAgents.length) {
+    remoteTaskCreateForm.append(element("p", "notification-empty", "هیچ ایجنت همکار فعالی برای این مستأجر تنظیم نشده است."));
+    return;
+  }
+
+  const agentLabel = element("label", "remote-a2a-label", "ایجنت مقصد");
+  const agentSelect = element("select", "remote-a2a-field");
+  for (const agent of availableAgents) {
+    const option = element("option");
+    option.value = agent.id;
+    option.textContent = agent.name;
+    agentSelect.append(option);
+  }
+  agentLabel.append(agentSelect);
+  form.append(agentLabel);
+
+  const taskLabel = element("label", "remote-a2a-label", "شرح دقیق وظیفه");
+  const taskInput = element("textarea", "remote-a2a-field");
+  taskInput.rows = 4;
+  taskInput.maxLength = 12_000;
+  taskInput.required = true;
+  taskInput.placeholder = "مثلاً: پیش‌نویس قرارداد را از نظر بندهای فسخ و مسئولیت بررسی کن.";
+  taskLabel.append(taskInput);
+  form.append(taskLabel);
+
+  const purposeLabel = element("label", "remote-a2a-label", "هدف این واگذاری");
+  const purposeInput = element("input", "remote-a2a-field");
+  purposeInput.type = "text";
+  purposeInput.maxLength = 500;
+  purposeInput.required = true;
+  purposeInput.placeholder = "مثلاً: تهیه گزارش اولیه برای بررسی انسانی";
+  purposeLabel.append(purposeInput);
+  form.append(purposeLabel);
+
+  const makeChecks = <T extends string>(
+    heading: string,
+    options: ReadonlyArray<readonly [T, string]>,
+    defaults: readonly T[] = []
+  ): { wrapper: HTMLElement; inputs: Array<{ value: T; input: HTMLInputElement }> } => {
+    const wrapper = element("fieldset", "remote-a2a-check-group");
+    wrapper.append(element("legend", "", heading));
+    const inputs = options.map(([value, labelText]) => {
+      const label = element("label", "remote-a2a-check");
+      const input = element("input");
+      input.type = "checkbox";
+      input.value = value;
+      input.checked = defaults.includes(value);
+      label.append(input, element("span", "", labelText));
+      wrapper.append(label);
+      return { value, input };
+    });
+    return { wrapper, inputs };
+  };
+
+  const dataGroup = makeChecks("طبقه‌بندی داده‌ای که اجازهٔ اشتراک دارد", [
+    ["public", "عمومی"],
+    ["business_confidential", "محرمانهٔ تجاری"],
+    ["personal_data", "اطلاعات شخصی"]
+  ] as const);
+  const outputGroup = makeChecks("خروجی‌های مجاز ایجنت", [
+    ["analysis", "تحلیل"],
+    ["draft", "پیش‌نویس"],
+    ["structured_data", "دادهٔ ساخت‌یافته"],
+    ["status_updates", "گزارش وضعیت"]
+  ] as const, ["analysis", "draft"]);
+  form.append(dataGroup.wrapper, outputGroup.wrapper);
+
+  const expiryLabel = element("label", "remote-a2a-label", "اعتبار mandate");
+  const expirySelect = element("select", "remote-a2a-field");
+  for (const [hours, label] of [[24, "۲۴ ساعت"], [72, "۳ روز"], [168, "۷ روز"]] as const) {
+    const option = element("option");
+    option.value = String(hours);
+    option.textContent = label;
+    expirySelect.append(option);
+  }
+  expiryLabel.append(expirySelect);
+  form.append(expiryLabel);
+
+  const outputLimitLabel = element("label", "remote-a2a-label", "سقف متن خروجی (کاراکتر)");
+  const outputLimitInput = element("input", "remote-a2a-field");
+  outputLimitInput.type = "number";
+  outputLimitInput.min = "500";
+  outputLimitInput.max = "32000";
+  outputLimitInput.step = "500";
+  outputLimitInput.value = "12000";
+  outputLimitInput.required = true;
+  outputLimitLabel.append(outputLimitInput);
+  form.append(outputLimitLabel);
+
+  const sharingConfirm = element("label", "remote-a2a-consent");
+  const sharingCheckbox = element("input");
+  sharingCheckbox.type = "checkbox";
+  sharingCheckbox.required = true;
+  sharingConfirm.append(sharingCheckbox, element("span", "", "می‌دانم متن وظیفه برای ایجنت بیرونی ارسال می‌شود و این اشتراک‌گذاری را تأیید می‌کنم."));
+  form.append(sharingConfirm);
+
+  const mandateConfirm = element("label", "remote-a2a-consent");
+  const mandateCheckbox = element("input");
+  mandateCheckbox.type = "checkbox";
+  mandateCheckbox.required = true;
+  mandateConfirm.append(mandateCheckbox, element("span", "", "حدود اختیار، طبقه‌بندی داده و مهلت بالا را تأیید می‌کنم."));
+  form.append(mandateConfirm);
+
+  const policyNotice = element("p", "remote-a2a-policy-note",
+    "محدودیت ثابت: ایجنت راه دور اجازهٔ پرداخت، انتقال دارایی، امضای قرارداد، ثبت دولتی، تراکنش بلاکچینی یا صدور رأی الزام‌آور ندارد. این محدودیت در TOMAN ثبت می‌شود، اما رفتار داخلی ایجنت خارجی را به‌تنهایی تضمین نمی‌کند.");
+  form.append(policyNotice);
+
+  const actions = element("div", "notification-actions");
+  const submit = element("button", "notification-action", "تأیید و واگذاری");
+  submit.type = "submit";
+  const close = element("button", "notification-action", "بستن");
+  close.type = "button";
+  close.addEventListener("click", () => { remoteTaskCreateForm.hidden = true; });
+  actions.append(submit, close);
+  form.append(actions);
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const dataClasses = dataGroup.inputs.filter((item) => item.input.checked).map((item) => item.value);
+    const allowedOutputs = outputGroup.inputs.filter((item) => item.input.checked).map((item) => item.value);
+    const maxOutputCharacters = Number(outputLimitInput.value);
+    if (!dataClasses.length || !allowedOutputs.length) {
+      form.append(element("p", "approval-error", "حداقل یک طبقه‌بندی داده و یک نوع خروجی مجاز انتخاب کنید."));
+      return;
+    }
+    if (!Number.isInteger(maxOutputCharacters) || maxOutputCharacters < 500 || maxOutputCharacters > 32_000) {
+      form.append(element("p", "approval-error", "سقف خروجی باید بین ۵۰۰ و ۳۲۰۰۰ کاراکتر باشد."));
+      return;
+    }
+    submit.disabled = true;
+    try {
+      const result = await request<{ delegationId: string; remoteTaskId: string; pushNotifications: string }>(
+        `/v1/integrations/a2a/${encodeURIComponent(agentSelect.value)}/tasks`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            task: taskInput.value,
+            confirmExternalDataSharing: true,
+            confirmMandate: true,
+            mandate: {
+              purpose: purposeInput.value,
+              dataClasses,
+              allowedOutputs,
+              expiresAt: new Date(Date.now() + Number(expirySelect.value) * 60 * 60_000).toISOString(),
+              maxOutputCharacters
+            }
+          })
+        }
+      );
+      remoteTaskCreateForm.hidden = true;
+      remoteTasksList.prepend(element("p", "approval-result",
+        `واگذاری ثبت شد · شناسهٔ راه دور: ${result.remoteTaskId} · Push: ${result.pushNotifications}`));
+      await refreshRemoteA2ATasks();
+    } catch (error) {
+      form.append(element("p", "approval-error", error instanceof Error ? error.message : "واگذاری به ایجنت بیرونی ناموفق بود."));
+    } finally {
+      submit.disabled = false;
+    }
+  });
+
+  remoteTaskCreateForm.append(form);
+}
+
 async function refreshRemoteA2ATasks(): Promise<void> {
   const result = await request<RemoteA2ATaskList>("/v1/integrations/a2a/tasks?limit=50");
   remoteTasksButton.textContent = `ایجنت‌های همکار (${result.tasks.length.toLocaleString("fa-IR")})`;
