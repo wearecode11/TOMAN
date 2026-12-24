@@ -215,7 +215,10 @@ test("MCP HTTP endpoint publishes OAuth resource metadata, ChatGPT tool scopes a
     assert.equal(purchase.response.status, 200);
     const callResult = purchase.json.result as {
       isError?: boolean;
-      structuredContent?: { result: { status: string; execution: string }; approval: { status: string } };
+      structuredContent?: {
+        result: { status: string; execution: string };
+        approval: { id: string; status: string; pendingApprovalDigest: string };
+      };
     };
     assert.notEqual(callResult.isError, true);
     assert.equal(callResult.structuredContent?.result.status, "approval_required");
