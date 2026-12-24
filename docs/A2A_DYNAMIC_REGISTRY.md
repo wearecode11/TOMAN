@@ -31,11 +31,15 @@ and nonstandard ports are rejected.
 A registration is marked `registered_not_activated`. It is deliberately not
 inserted into the live outbound A2A client registry yet. Domain validation at
 registration time alone does not defeat DNS rebinding or guarantee that every
-resolved address is globally routable at connection time. Live activation
-requires a pinned, revalidated outbound transport (including DNS resolution,
-IPv4/IPv6 reserved-range checks, redirect denial and connection-time address
-pinning). This fail-closed boundary prevents the new admin API from creating
-an SSRF-capable outbound integration before that transport is implemented.
+resolved address is globally routable at connection time. A pinned-IP HTTPS transport has now been added in `agent-platform/src/a2a-safe-transport.ts`.
+It resolves DNS for each request, rejects mixed/private/reserved IPv4 and IPv6
+answers, pins the selected address at the HTTPS connection layer while retaining
+TLS hostname verification, blocks redirects, and bounds request/response sizes.
+The transport is being validated by CI. Dynamic records are still not wired into
+`RemoteA2AService`, and the activation gate remains closed until the same
+transport is used for both preflight and every outbound operation, with tenant
+isolation and DNS-rebinding tests passing. This avoids exposing an SSRF-capable
+integration during the transition.
 
 ## API
 
