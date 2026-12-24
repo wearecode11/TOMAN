@@ -33,6 +33,81 @@ function testMandate(maxOutputCharacters = 5_000) {
   };
 }
 
+const TEST_NON_DELEGABLE_ACTIONS = [
+  "payments", "asset_transfers", "contract_signatures",
+  "government_filings", "blockchain_transactions", "binding_legal_decisions"
+] as const;
+
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return "[" + value.map(stableJson).join(",") + "]";
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    return "{" + Object.keys(record).sort().map((key) =>
+      JSON.stringify(key) + ":" + stableJson(record[key])
+    ).join(",") + "}";
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+async function signMandateForTest(
+  service: RemoteA2AService,
+  principal: Principal,
+  input: {
+    integrationId: string;
+    task: string;
+    skillId?: string;
+    mandate: ReturnType<typeof testMandate>;
+  }
+): Promise<{ mandateNonce: string; ownerSignature: { keyId: string; signature: string } }> {
+  const pair = await webcrypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]
+  ) as CryptoKeyPair;
+  const exported = await webcrypto.subtle.exportKey("jwk", pair.publicKey);
+  const publicKeyJwk = {
+    kty: "EC" as const, crv: "P-256" as const, x: exported.x!, y: exported.y!
+  };
+  const challenge = await service.createOwnerSigningKeyChallenge(principal);
+  const proofSignature = Buffer.from(await webcrypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" },
+    pair.privateKey,
+    new TextEncoder().encode(challenge.message)
+  )).toString("base64url");
+  const registered = await service.registerOwnerSigningKey(principal, {
+    challengeId: challenge.challengeId,
+    publicKeyJwk,
+    proofSignature
+  });
+  const mandateNonce = randomUUID();
+  const normalizedMandate = {
+    ...input.mandate,
+    purpose: input.mandate.purpose.trim(),
+    expiresAt: new Date(Date.parse(input.mandate.expiresAt)).toISOString(),
+    nonDelegableActions: TEST_NON_DELEGABLE_ACTIONS
+  };
+  const taskDigest = createHash("sha256").update(JSON.stringify({
+    integrationId: input.integrationId,
+    skillId: input.skillId ?? null,
+    task: input.task
+  })).digest("hex");
+  const mandateDigest = createHash("sha256").update(stableJson(normalizedMandate)).digest("hex");
+  const message = stableJson({
+    domain: "TOMAN-A2A-MANDATE-V1",
+    tenantId: principal.tenantId,
+    ownerId: principal.subject,
+    integrationId: input.integrationId,
+    taskDigest,
+    mandateDigest,
+    mandateNonce,
+    mandate: normalizedMandate
+  });
+  const signature = Buffer.from(await webcrypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" },
+    pair.privateKey,
+    new TextEncoder().encode(message)
+  )).toString("base64url");
+  return { mandateNonce, ownerSignature: { keyId: registered.keyId, signature } };
+}
+
 function remoteTask(state: number, output: string) {
   return {
     id: "remote-task-1",
