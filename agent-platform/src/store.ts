@@ -453,6 +453,7 @@ export class MemoryAgentStore implements AgentStore {
         input.audit.actorId !== input.ownerId || input.audit.targetId !== next.keyId) {
       throw new Error("INVALID_A2A_OWNER_KEY_ROTATION");
     }
+    this.records.set(recordKey(input.tenantId, input.ownerId, "a2a-owner-signing-key-history", input.expectedKeyId), structuredClone(current));
     this.records.set(key, structuredClone(input.nextKey));
     this.audit.push(structuredClone(input.audit));
     return "rotated";
@@ -1182,6 +1183,11 @@ export class PostgresAgentStore implements AgentStore {
         await client.query("ROLLBACK");
         return "conflict";
       }
+      const historical = this.seal(current);
+      await client.query(
+        "INSERT INTO toman_agent_records (tenant_id,owner_id,record_kind,record_id,payload_ciphertext,payload_iv,payload_tag) VALUES ($1,$2,'a2a-owner-signing-key-history',$3,$4,$5,$6) ON CONFLICT (tenant_id,owner_id,record_kind,record_id) DO NOTHING",
+        [input.tenantId, input.ownerId, input.expectedKeyId, historical.ciphertext, historical.iv, historical.tag]
+      );
       const sealed = this.seal(input.nextKey);
       await client.query(
         "UPDATE toman_agent_records SET payload_ciphertext=$3, payload_iv=$4, payload_tag=$5, updated_at=now() WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='a2a-owner-signing-key' AND record_id='active'",
