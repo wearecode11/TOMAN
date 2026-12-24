@@ -766,6 +766,83 @@ export class RemoteA2AService {
     };
   }
 
+  async preflight(actor: Principal, integrationId: string): Promise<{
+    integrationId: string;
+    checkedAt: string;
+    ready: boolean;
+    remoteCardRetrieved: boolean;
+    agentCardSignature: "verified" | "not_configured" | "invalid" | "unreachable";
+    mandateAcceptance: "required_and_pinned" | "not_required" | "missing_key";
+    pushNotifications: "supported" | "unsupported" | "unknown";
+    callbackIngress: "https_configured" | "not_configured" | "invalid";
+    publishedSkills: string[];
+    blockers: string[];
+    warnings: string[];
+  }> {
+    if (!actor.scopes.includes("a2a:read")) throw new Error("INSUFFICIENT_SCOPE:a2a:read");
+    const agent = this.findAgent(actor, integrationId);
+    const checkedAt = new Date().toISOString();
+    const blockers: string[] = [];
+    const warnings: string[] = [];
+    const tokenConfigured = Boolean(this.env[agent.tokenEnv]?.trim());
+    const acceptanceConfigured = Boolean(agent.mandateAcceptanceRequired && agent.mandateAcceptancePublicKeyJwk);
+    const cardPinConfigured = Boolean(agent.agentCardSignatureRequired && agent.agentCardVerificationPublicKeyJwk);
+    let callbackIngress: "https_configured" | "not_configured" | "invalid" = "not_configured";
+    try {
+      callbackIngress = this.callbackBaseUrl() ? "https_configured" : "not_configured";
+    } catch {
+      callbackIngress = "invalid";
+    }
+    if (!tokenConfigured) blockers.push("REMOTE_AGENT_CREDENTIAL_MISSING");
+    if (!acceptanceConfigured) blockers.push("SIGNED_MANDATE_ACCEPTANCE_NOT_ENFORCED");
+    if (!cardPinConfigured) blockers.push("SIGNED_AGENT_CARD_NOT_ENFORCED");
+    if (callbackIngress === "not_configured") warnings.push("CALLBACK_INGRESS_NOT_CONFIGURED_POLLING_ONLY");
+    if (callbackIngress === "invalid") blockers.push("CALLBACK_INGRESS_CONFIGURATION_INVALID");
+
+    if (!tokenConfigured) {
+      return {
+        integrationId, checkedAt, ready: false, remoteCardRetrieved: false,
+        agentCardSignature: "unreachable",
+        mandateAcceptance: agent.mandateAcceptanceRequired ? "missing_key" : "not_required",
+        pushNotifications: "unknown", callbackIngress, publishedSkills: [], blockers, warnings
+      };
+    }
+
+    let remoteCardRetrieved = false;
+    let agentCardSignature: "verified" | "not_configured" | "invalid" | "unreachable" = "unreachable";
+    let pushNotifications: "supported" | "unsupported" | "unknown" = "unknown";
+    let publishedSkills: string[] = [];
+    try {
+      const client = await this.createClient(agent);
+      const card = await client.getAgentCard();
+      remoteCardRetrieved = true;
+      publishedSkills = (card.skills ?? []).map((skill) => skill.id).filter((id) => typeof id === "string");
+      pushNotifications = card.capabilities?.pushNotifications === true ? "supported" : "unsupported";
+      if (agent.agentCardVerificationPublicKeyJwk) {
+        await verifyPinnedAgentCard(agent, card);
+        agentCardSignature = "verified";
+      } else {
+        agentCardSignature = "not_configured";
+      }
+    } catch {
+      agentCardSignature = remoteCardRetrieved ? "invalid" : "unreachable";
+      blockers.push(remoteCardRetrieved ? "REMOTE_AGENT_CARD_SIGNATURE_INVALID" : "REMOTE_AGENT_CARD_UNREACHABLE");
+    }
+    if (agentCardSignature !== "verified") {
+      const code = "SIGNED_AGENT_CARD_VERIFICATION_REQUIRED";
+      if (!blockers.includes(code)) blockers.push(code);
+    }
+    if (pushNotifications === "unsupported") warnings.push("REMOTE_AGENT_PUSH_UNSUPPORTED_POLLING_ONLY");
+    return {
+      integrationId, checkedAt, ready: blockers.length === 0, remoteCardRetrieved,
+      agentCardSignature,
+      mandateAcceptance: acceptanceConfigured ? "required_and_pinned" :
+        agent.mandateAcceptanceRequired ? "missing_key" : "not_required",
+      pushNotifications, callbackIngress, publishedSkills: [...new Set(publishedSkills)].slice(0, 50),
+      blockers: [...new Set(blockers)], warnings: [...new Set(warnings)]
+    };
+  }
+
   async createOwnerSigningHandoff(
     actor: Principal,
     input: {
