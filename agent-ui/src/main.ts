@@ -690,6 +690,16 @@ function appendCompensationForm(
     submit,
     cancel
   );
+  let reviewedMandate: {
+    purpose: string;
+    dataClasses: Array<"public" | "business_confidential" | "personal_data">;
+    allowedOutputs: Array<"analysis" | "draft" | "structured_data" | "status_updates">;
+    expiresAt: string;
+    maxOutputCharacters: number;
+  } | undefined;
+  let reviewedAgentId = "";
+  let reviewedTask = "";
+
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (submit.disabled) return;
@@ -1309,6 +1319,9 @@ async function openRemoteA2ACreationForm(): Promise<void> {
         expiresAt: new Date(Date.now() + Number(expirySelect.value) * 60 * 60_000).toISOString(),
         maxOutputCharacters
       };
+      reviewedMandate = mandate;
+      reviewedAgentId = agentSelect.value;
+      reviewedTask = taskInput.value;
       const review = element("section", "remote-a2a-review");
       review.setAttribute("aria-live", "polite");
       review.append(element("strong", "", "بازبینی نهایی پیش از امضا"));
@@ -1332,9 +1345,22 @@ async function openRemoteA2ACreationForm(): Promise<void> {
       submit.textContent = "تأیید نهایی، امضا و ارسال";
       const edit = element("button", "notification-action", "بازگشت و ویرایش");
       edit.type = "button";
+      const reviewableFields: HTMLInputElement[] = [
+        agentSelect, purposeInput, expirySelect, outputLimitInput,
+        sharingCheckbox, mandateCheckbox,
+        ...dataGroup.inputs.map((item) => item.input),
+        ...outputGroup.inputs.map((item) => item.input)
+      ];
+      taskInput.disabled = true;
+      reviewableFields.forEach((field) => { field.disabled = true; });
       edit.addEventListener("click", () => {
         review.remove();
         edit.remove();
+        taskInput.disabled = false;
+        reviewableFields.forEach((field) => { field.disabled = false; });
+        reviewedMandate = undefined;
+        reviewedAgentId = "";
+        reviewedTask = "";
         delete submit.dataset.reviewReady;
         submit.textContent = "بازبینی اختیار";
       });
@@ -1356,20 +1382,17 @@ async function openRemoteA2ACreationForm(): Promise<void> {
       const selectedAgent = availableAgents.find((candidate) => candidate.id === agentSelect.value);
       if (!selectedAgent) throw new Error("ایجنت مقصد دیگر در فهرست مجاز وجود ندارد.");
       const mandateNonce = crypto.randomUUID();
-      const mandate = {
-        purpose: purposeInput.value.trim(),
-        dataClasses,
-        allowedOutputs,
-        expiresAt: new Date(Date.now() + Number(expirySelect.value) * 60 * 60_000).toISOString(),
-        maxOutputCharacters
-      };
+      const mandate = reviewedMandate;
+      if (!mandate || reviewedAgentId !== agentSelect.value || reviewedTask !== taskInput.value) {
+        throw new Error("جزئیات mandate پس از بازبینی تغییر کرده است؛ دوباره بازبینی کنید.");
+      }
       const signed = await signA2ADelegation({
         privateKey,
         tenantId: signingStatus.tenantId,
         ownerId: signingStatus.ownerId,
-        integrationId: agentSelect.value,
+        integrationId: reviewedAgentId,
         remoteAgentBaseUrl: selectedAgent.baseUrl,
-        task: taskInput.value,
+        task: reviewedTask,
         mandateNonce,
         mandate
       });
@@ -1378,7 +1401,7 @@ async function openRemoteA2ACreationForm(): Promise<void> {
         {
           method: "POST",
           body: JSON.stringify({
-            task: taskInput.value,
+            task: reviewedTask,
             confirmExternalDataSharing: true,
             confirmMandate: true,
             mandate,
