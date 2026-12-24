@@ -426,7 +426,7 @@ export async function createAgentPlatform(
     requireScopes(req, ["actions:execute"]);
     if (!workerEnabled) throw new Error("EXECUTION_WORKER_DISABLED");
     const job = await execution.dispatch(req.principal!, routeParam(req, "id"));
-    res.status(202).json({
+    res.status(job.status === "queued" || job.status === "running" ? 202 : 200).json({
       job: {
         id: job.id,
         status: job.status,
@@ -434,7 +434,7 @@ export async function createAgentPlatform(
         maxAttempts: job.maxAttempts,
         createdAt: job.createdAt
       },
-      execution: "queued_for_registered_server_executor"
+      execution: "recorded_in_server_job_queue"
     });
   }));
 
