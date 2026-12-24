@@ -698,7 +698,7 @@ export async function createAgentPlatform(
       message === "REMOTE_A2A_CALLBACK_NOT_FOUND" || message === "REMOTE_A2A_CALLBACK_BINDING_NOT_FOUND" ||
       message === "CONVERSATION_NOT_FOUND" || message === "WORKFLOW_NOT_FOUND" || message === "APPROVAL_NOT_FOUND" ||
       message === "EXECUTION_JOB_NOT_FOUND" || message === "NOTIFICATION_NOT_FOUND" ? 404 :
-      message === "REMOTE_A2A_CALLBACK_EXPIRED" ? 410 :
+      message === "REMOTE_A2A_CALLBACK_EXPIRED" || message === "REMOTE_A2A_MANDATE_REVOKED" ? 410 :
       message === "REMOTE_A2A_CALLBACK_TASK_ID_MISMATCH" || message === "WORKFLOW_REVISION_CONFLICT" ? 409 :
       message === "MODEL_PROVIDER_NOT_CONFIGURED" || message === "EXECUTOR_NOT_CONFIGURED" || message === "EXECUTION_WORKER_DISABLED" ? 503 :
       422;
