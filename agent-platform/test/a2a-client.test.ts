@@ -256,6 +256,10 @@ test("A2A browser handoff is tenant-bound, short-lived and consumable exactly on
   assert.match(handoff.handoffToken, /^[A-Za-z0-9_-]{43}$/);
   assert.match(handoff.handoffId, /^[0-9a-f]{64}$/);
   assert.ok(Date.parse(handoff.expiresAt) > Date.now());
+  const storedBeforeConsume = await store.get<Record<string, unknown>>(
+    actor.tenantId, actor.subject, "a2a-delegation-handoff", handoff.handoffId
+  );
+  assert.equal(JSON.stringify(storedBeforeConsume).includes(handoff.handoffToken), false);
   assert.equal((await service.getOwnerSigningHandoffStatus(actor, handoff.handoffId)).status, "awaiting_owner_review");
   const otherOwner = { ...actor, subject: "different-user" };
   await assert.rejects(
@@ -267,6 +271,12 @@ test("A2A browser handoff is tenant-bound, short-lived and consumable exactly on
   assert.equal(consumed.integrationId, "partner-agent");
   assert.equal(consumed.task, "Review the draft agreement and identify termination risks.");
   assert.equal(consumed.mandate.purpose, testMandate().purpose);
+  const scrubbedHandoff = await store.get<Record<string, unknown>>(
+    actor.tenantId, actor.subject, "a2a-delegation-handoff", handoff.handoffId
+  );
+  assert.equal(scrubbedHandoff?.task, undefined);
+  assert.equal(scrubbedHandoff?.mandate, undefined);
+  assert.match(String(scrubbedHandoff?.taskDigest), /^[0-9a-f]{64}$/);
   assert.equal((await service.getOwnerSigningHandoffStatus(actor, handoff.handoffId)).status, "awaiting_delegation");
   await assert.rejects(
     () => service.consumeOwnerSigningHandoff(actor, handoff.handoffToken),
