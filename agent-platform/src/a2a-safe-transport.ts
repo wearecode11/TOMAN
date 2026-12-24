@@ -192,7 +192,7 @@ export async function safeRemoteA2AFetch(
         const status = incoming.statusCode ?? 502;
         resolve(new Response([204, 205, 304].includes(status) ? null : new Uint8Array(responseBody), {
           status,
-          statusText: incoming.statusMessage,
+          ...(incoming.statusMessage ? { statusText: incoming.statusMessage } : {}),
           headers: incoming.headers as HeadersInit
         }));
       } catch (error) {
