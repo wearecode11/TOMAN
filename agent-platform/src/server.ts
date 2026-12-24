@@ -560,6 +560,23 @@ export async function createAgentPlatform(
     res.json({ result, trust: "untrusted_external_mcp_content" });
   }));
 
+  // A2A push callbacks use a per-task opaque URL and one-time-issued Bearer credential.
+  // They deliberately do not use user JWT middleware; RemoteA2AService validates the task-scoped secret.
+  app.post("/v1/integrations/a2a/callbacks/:callbackId", asyncRoute(async (req, res) => {
+    const result = await remoteA2A.receiveCallback(
+      routeParam(req, "callbackId"),
+      req.headers.authorization,
+      req.body
+    );
+    res.status(result.status === "duplicate" ? 200 : 202).json({
+      accepted: true,
+      status: result.status,
+      eventType: result.eventType,
+      delegationId: result.delegationId,
+      trust: "untrusted_external_agent_content"
+    });
+  }));
+
   app.get("/v1/integrations/a2a", authenticated, asyncRoute(async (req, res) => {
     requireScopes(req, ["a2a:read"]);
     res.json({ agents: remoteA2A.list(req.principal!) });
