@@ -1928,14 +1928,13 @@ newChat.addEventListener("click", () => {
   input.focus();
 });
 
-if (window.location.hash === "#a2a") {
-  void openRemoteA2APanel().catch((error) => {
-    remoteTasksList.replaceChildren(element("p", "approval-error",
-      error instanceof Error ? error.message : "بازکردن محیط امن A2A ناموفق بود."));
-  });
-}
-
 if (apiBaseUrl && auth?.getAccessToken) {
+  if (window.location.hash === "#a2a") {
+    void openRemoteA2APanel().catch((error) => {
+      remoteTasksList.replaceChildren(element("p", "approval-error",
+        error instanceof Error ? error.message : "بازکردن محیط امن A2A ناموفق بود."));
+    });
+  }
   void refreshNotifications().catch(() => undefined);
   void refreshRemoteA2ATasks().catch((error) => {
     if (error instanceof Error && error.message.startsWith("INSUFFICIENT_SCOPE")) {
