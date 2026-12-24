@@ -165,16 +165,20 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object";
 }
 
-function collectText(result: unknown): string[] {
+function collectText(result: unknown, maximumCharacters = 32_000): string[] {
   if (!isRecord(result)) return [];
   const collections: Array<{ parts?: Array<{ content?: { $case?: string; value?: string } }> }> = [];
   if ("messageId" in result && "parts" in result) {
     collections.push(result as { parts?: Array<{ content?: { $case?: string; value?: string } }> });
   }
+  if ("parts" in result) collections.push(result as { parts?: Array<{ content?: { $case?: string; value?: string } }> });
+  if (isRecord(result.artifact) && Array.isArray(result.artifact.parts)) {
+    collections.push(result.artifact as { parts?: Array<{ content?: { $case?: string; value?: string } }> });
+  }
   if (Array.isArray(result.artifacts)) collections.push(...result.artifacts as Array<{ parts?: Array<{ content?: { $case?: string; value?: string } }> }>);
   if (Array.isArray(result.history)) collections.push(...result.history as Array<{ parts?: Array<{ content?: { $case?: string; value?: string } }> }>);
   const output: string[] = [];
-  let remaining = 32_000;
+  let remaining = Math.max(0, Math.min(32_000, maximumCharacters));
   for (const item of collections) {
     for (const part of item.parts ?? []) {
       if (part.content?.$case !== "text" || typeof part.content.value !== "string" || remaining <= 0) continue;
