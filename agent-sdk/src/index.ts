@@ -162,7 +162,7 @@ export interface A2ADelegatedTask {
   outputText: string[];
   trust: "untrusted_external_agent_content";
   sharingConsent: "explicitly_confirmed";
-  pushNotifications?: "configured" | "unsupported" | "not_configured" | "failed";
+  pushNotifications?: "configured" | "unsupported" | "not_configured" | "failed" | "revoked";
   callbackId?: string;
   callbackConfigured?: boolean;
   remoteEventTimestamp?: string;
