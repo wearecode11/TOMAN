@@ -391,12 +391,19 @@ test("A2A push callbacks use task-scoped Bearer auth, atomic replay protection a
     AGENT_PUBLIC_BASE_URL: "https://agent-api.example.com"
   }, store, async () => client);
 
+  const signed = await signMandateForTest(service, actor, {
+    integrationId: "partner-agent",
+    task: "Review this draft contract.",
+    mandate: testMandate(500)
+  });
   const delegated = await service.delegate(actor, {
     integrationId: "partner-agent",
     task: "Review this draft contract.",
     confirmExternalDataSharing: true,
     confirmMandate: true,
-    mandate: testMandate(500)
+    mandate: testMandate(500),
+    mandateNonce: signed.mandateNonce,
+    ownerSignature: signed.ownerSignature
   });
   assert.equal(delegated.pushNotifications, "configured");
   assert.equal(delegated.callbackConfigured, true);
