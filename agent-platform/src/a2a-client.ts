@@ -1047,11 +1047,12 @@ export class RemoteA2AService {
     const mandateExpired = record.mandate
       ? Date.parse(record.mandate.expiresAt) <= Date.now()
       : false;
+    const mandateRevoked = record.mandateStatus === "revoked";
     const updated: RemoteA2ADelegationRecord = {
       ...record,
       state,
       stateCategory: stateCategory(state),
-      ...(mandateExpired ? { mandateStatus: "expired" as const } : {
+      ...(mandateRevoked ? {} : mandateExpired ? { mandateStatus: "expired" as const } : {
         outputText: collectText(result, record.mandate?.maxOutputCharacters ?? 32_000)
       }),
       updatedAt: now,
