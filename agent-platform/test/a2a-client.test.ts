@@ -58,7 +58,12 @@ async function signMandateForTest(
     skillId?: string;
     mandate: ReturnType<typeof testMandate>;
   }
-): Promise<{ mandateNonce: string; ownerSignature: { keyId: string; signature: string } }> {
+): Promise<{
+  mandateNonce: string;
+  ownerSignature: { keyId: string; signature: string };
+  privateKey: CryptoKey;
+  keyId: string;
+}> {
   const pair = await webcrypto.subtle.generateKey(
     { name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]
   ) as CryptoKeyPair;
