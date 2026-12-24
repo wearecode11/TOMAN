@@ -930,7 +930,8 @@ export class RemoteA2AService {
     );
     if (!consumed) throw new Error("A2A_HANDOFF_NOT_CONSUMED");
     const delegation = await this.getTask(actor, delegationId);
-    if (delegation.integrationId !== handoff.integrationId || delegation.taskDigest !== handoff.taskDigest) {
+    if (delegation.integrationId !== handoff.integrationId ||
+        delegation.mandateStatus !== "owner_signed" || !delegation.mandateSignature) {
       throw new Error("A2A_HANDOFF_DELEGATION_MISMATCH");
     }
     const recordedAt = new Date().toISOString();
