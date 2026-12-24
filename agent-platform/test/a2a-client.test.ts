@@ -553,7 +553,7 @@ test("A2A push callbacks use task-scoped Bearer auth, atomic replay protection a
     createHash("sha256").update(revocationMessage).digest("hex"));
   assert.equal(store.auditEvents().filter((event) => event.eventType === "a2a.mandate.revoked").length, 1);
   assert.equal(revoked.callbackConfigured, false);
-  assert.equal(revoked.pushNotifications, "failed");
+  assert.equal(revoked.pushNotifications, "revoked");
   assert.equal(await store.get(
     "__system__", "__system__", "remote-a2a-callback-route", delegated.callbackId!
   ), undefined, "revocation must delete the task-scoped callback credential route");
