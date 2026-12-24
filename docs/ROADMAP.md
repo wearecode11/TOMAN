@@ -160,7 +160,7 @@ Workflow execution safety invariant: a queued action may start only after the Wo
 - [x] Add remote cancellation behind a distinct `a2a:cancel` permission, explicit per-request confirmation, owner check and a non-terminal-state guard.
 - [x] Add corresponding SDK methods and lifecycle tests for persistence, polling, ownership isolation, permission denial, consent and terminal cancellation.
 - [ ] Add authenticated A2A push callback registration/verification, durable callback inbox and replay protection; callbacks must be tenant/owner-bound and treated as untrusted until their remote identity is verified.
-- [ ] Add UI history for remote delegation records and live refresh/cancel controls.
+- [x] Add UI history for remote delegation records and manual refresh/cancel controls; live automatic polling remains disabled.
 - [ ] Add policy/mandate exchange for agent-to-agent delegation, including permitted data classes, maximum task scope, expiry and principal-controlled acceptance.
 
 The new task API is an explicit polling implementation only. It does not claim delivery guarantees for remote side effects. An initial submission whose HTTP outcome is ambiguous must be reconciled with the remote provider before the user attempts another delegation.
