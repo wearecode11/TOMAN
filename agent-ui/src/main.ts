@@ -511,8 +511,7 @@ async function sendMessage(): Promise<void> {
   transcript.hidden = false;
   welcome.hidden = true;
 
-  let liveRow: HTMLElement | null = null;
-  let liveBubble: HTMLElement | null = null;
+  const liveMessage: { row: HTMLElement | null; bubble: HTMLElement | null } = { row: null, bubble: null };
   try {
     const result = await streamAgentChat({
       message,
@@ -520,19 +519,19 @@ async function sendMessage(): Promise<void> {
       ...(attachmentIds.length ? { attachmentIds } : {})
     }, (delta) => {
       if (loading.isConnected) loading.remove();
-      if (!liveRow) {
+      if (!liveMessage.row) {
         appendMessage("assistant", "");
-        liveRow = transcript.lastElementChild as HTMLElement | null;
-        liveBubble = liveRow?.querySelector(".message-text") as HTMLElement | null;
+        liveMessage.row = transcript.lastElementChild as HTMLElement | null;
+        liveMessage.bubble = liveMessage.row?.querySelector(".message-text") as HTMLElement | null;
       }
-      liveBubble?.append(document.createTextNode(delta));
+      liveMessage.bubble?.append(document.createTextNode(delta));
       content.scrollTop = content.scrollHeight;
     });
 
     conversationId = result.conversationId;
     sessionStorage.setItem(storageKey, conversationId);
     loading.remove();
-    liveRow?.remove();
+    liveMessage.row?.remove();
     appendMessage("assistant", result.message, result.citations, result.specialistAgents);
     appendApprovals(result.pendingApprovals);
     appendSpecialistReports(result.specialistReports ?? []);
@@ -541,7 +540,7 @@ async function sendMessage(): Promise<void> {
     renderAttachmentPanel();
   } catch (error) {
     loading.remove();
-    liveRow?.remove();
+    liveMessage.row?.remove();
     const detail = error instanceof Error ? error.message : "خطای نامشخص";
     appendMessage("assistant", "انجام درخواست ناموفق بود: " + detail + "\nوضعیت یا اطلاعات شما در سامانه تغییر داده نشده است.");
   } finally {
