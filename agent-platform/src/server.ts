@@ -592,6 +592,14 @@ export async function createAgentPlatform(
     });
   }));
 
+  app.post("/v1/integrations/a2a/handoffs/consume", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["a2a:delegate"]);
+    const body = z.object({
+      handoffToken: z.string().regex(/^[A-Za-z0-9_-]{43}$/)
+    }).strict().parse(req.body);
+    res.json(await remoteA2A.consumeOwnerSigningHandoff(req.principal!, body.handoffToken));
+  }));
+
   app.get("/v1/integrations/a2a/mandate-keys/active", authenticated, asyncRoute(async (req, res) => {
     res.json(await remoteA2A.getOwnerSigningKey(req.principal!));
   }));
