@@ -1215,7 +1215,7 @@ async function rotateA2AOwnerSigningKeyInBrowser(): Promise<void> {
   }
   await refreshA2AOwnerKeyControls();
   remoteTasksList.prepend(element("p", "approval-result",
-    "کلید امضای مالک با موفقیت چرخید. کلید جدید در IndexedDB همین مرورگر ذخیره شده و کلید قبلی فقط برای تأیید mandateهای تاریخی نگهداری می‌شود."));
+    "کلید امضای مالک با موفقیت چرخید. کلید جدید در IndexedDB همین مرورگر ذخیره شده است. کلید قبلی فقط برای تأیید امضای لغو mandateهایی نگهداری می‌شود که قبلاً با آن امضا شده‌اند و دیگر مجاز به ایجاد واگذاری جدید نیست."));
 }
 
 type A2ADelegationHandoffPayload = {
