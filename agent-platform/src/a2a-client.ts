@@ -160,6 +160,9 @@ export interface RemoteA2ADelegationRecord {
     signedAt: string;
     signedPayloadDigest: string;
   };
+  counterpartyAcceptanceRequired?: boolean;
+  counterpartyAcceptanceStatus?: RemoteA2ACounterpartyAcceptanceStatus;
+  counterpartyAcceptance?: RemoteA2ACounterpartyAcceptance;
   mandateRevocation?: {
     algorithm: "ECDSA-P256-SHA256";
     keyId: string;
