@@ -465,6 +465,117 @@ export class RemoteA2AService {
       .map(({ id, name, baseUrl, enabled, allowedSkills }) => ({ id, name, baseUrl, enabled, allowedSkills }));
   }
 
+  async getOwnerSigningKey(actor: Principal): Promise<{
+    configured: boolean;
+    keyId?: string;
+    algorithm?: "ECDSA-P256-SHA256";
+    createdAt?: string;
+  }> {
+    if (!actor.scopes.includes("a2a:read")) throw new Error("INSUFFICIENT_SCOPE:a2a:read");
+    const key = await this.store.get<A2AOwnerSigningKeyRecord>(
+      actor.tenantId, actor.subject, "a2a-owner-signing-key", "active"
+    );
+    if (!key || key.tenantId !== actor.tenantId || key.ownerId !== actor.subject) {
+      return { configured: false };
+    }
+    return {
+      configured: true,
+      keyId: key.keyId,
+      algorithm: key.algorithm,
+      createdAt: key.createdAt
+    };
+  }
+
+  async createOwnerSigningKeyChallenge(actor: Principal): Promise<{
+    challengeId: string;
+    message: string;
+    expiresAt: string;
+  }> {
+    if (!actor.scopes.includes("a2a:delegate")) throw new Error("INSUFFICIENT_SCOPE:a2a:delegate");
+    const now = new Date();
+    const id = randomUUID();
+    const expiresAt = new Date(now.getTime() + 5 * 60_000).toISOString();
+    const nonce = randomBytes(32).toString("base64url");
+    const message = ownerKeyChallengeMessage({
+      tenantId: actor.tenantId,
+      ownerId: actor.subject,
+      challengeId: id,
+      nonce,
+      expiresAt
+    });
+    const challenge: A2AOwnerKeyChallengeRecord = {
+      id,
+      tenantId: actor.tenantId,
+      ownerId: actor.subject,
+      nonce,
+      message,
+      createdAt: now.toISOString(),
+      expiresAt
+    };
+    await this.store.put(actor.tenantId, actor.subject, "a2a-owner-key-challenge", id, challenge);
+    await this.store.appendAudit({
+      id: randomUUID(),
+      tenantId: actor.tenantId,
+      actorId: actor.subject,
+      agentId: "remote-a2a",
+      eventType: "a2a.owner_key.challenge_created",
+      targetId: id,
+      outcome: "success",
+      createdAt: now.toISOString()
+    });
+    return { challengeId: id, message, expiresAt };
+  }
+
+  async registerOwnerSigningKey(
+    actor: Principal,
+    input: { challengeId: string; publicKeyJwk: unknown; proofSignature: string }
+  ): Promise<{ configured: true; keyId: string; algorithm: "ECDSA-P256-SHA256"; createdAt: string }> {
+    if (!actor.scopes.includes("a2a:delegate")) throw new Error("INSUFFICIENT_SCOPE:a2a:delegate");
+    const challenge = await this.store.get<A2AOwnerKeyChallengeRecord>(
+      actor.tenantId, actor.subject, "a2a-owner-key-challenge", input.challengeId
+    );
+    if (!challenge || challenge.id !== input.challengeId ||
+        challenge.tenantId !== actor.tenantId || challenge.ownerId !== actor.subject) {
+      throw new Error("A2A_OWNER_KEY_CHALLENGE_NOT_FOUND");
+    }
+    if (challenge.usedAt) throw new Error("A2A_OWNER_KEY_CHALLENGE_USED");
+    if (Date.parse(challenge.expiresAt) <= Date.now()) throw new Error("A2A_OWNER_KEY_CHALLENGE_EXPIRED");
+    const publicKeyJwk = ownerPublicJwkSchema.parse(input.publicKeyJwk);
+    if (!verifyOwnerSignature(publicKeyJwk, challenge.message, input.proofSignature)) {
+      throw new Error("A2A_OWNER_KEY_PROOF_INVALID");
+    }
+    const now = new Date().toISOString();
+    const record: A2AOwnerSigningKeyRecord = {
+      id: "active",
+      tenantId: actor.tenantId,
+      ownerId: actor.subject,
+      keyId: ownerKeyId(publicKeyJwk),
+      algorithm: "ECDSA-P256-SHA256",
+      publicKeyJwk,
+      createdAt: now
+    };
+    const created = await this.store.putIfAbsent(
+      actor.tenantId, actor.subject, "a2a-owner-signing-key", "active", record
+    );
+    if (!created) throw new Error("A2A_OWNER_SIGNING_KEY_ALREADY_CONFIGURED");
+    await this.store.put(actor.tenantId, actor.subject, "a2a-owner-key-challenge", challenge.id, {
+      ...challenge,
+      usedAt: now
+    });
+    await this.store.appendAudit({
+      id: randomUUID(),
+      tenantId: actor.tenantId,
+      actorId: actor.subject,
+      agentId: "remote-a2a",
+      eventType: "a2a.owner_key.registered",
+      targetId: record.keyId,
+      inputDigest: createHash("sha256").update(stableJson(publicKeyJwk)).digest("hex"),
+      outcome: "success",
+      createdAt: now
+    });
+    return { configured: true, keyId: record.keyId, algorithm: record.algorithm, createdAt: now };
+  }
+
   private findAgent(actor: Principal, integrationId: string): RemoteAgent {
     const agent = this.agents.find((candidate) =>
       candidate.id === integrationId && candidate.tenantId === actor.tenantId && candidate.enabled
