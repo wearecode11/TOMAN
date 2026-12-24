@@ -224,3 +224,141 @@ test("delegated A2A tasks persist, refresh and cancel with owner and consent con
     /REMOTE_A2A_TASK_NOT_CANCELLABLE/
   );
 });
+
+
+test("A2A delegation requires an owner-confirmed limited mandate and rejects unsafe scopes", async () => {
+  const service = new RemoteA2AService(JSON.stringify([entry]), {
+    AGENT_REMOTE_A2A_TOKEN_PARTNER: "secret"
+  }, new MemoryAgentStore(), async () => {
+    throw new Error("NETWORK_SHOULD_NOT_RUN");
+  });
+  await assert.rejects(() => service.delegate(actor, {
+    integrationId: "partner-agent",
+    task: "Review this agreement.",
+    confirmExternalDataSharing: true,
+    confirmMandate: false,
+    mandate: testMandate()
+  }), /A2A_MANDATE_CONFIRMATION_REQUIRED/);
+  await assert.rejects(() => service.delegate(actor, {
+    integrationId: "partner-agent",
+    task: "Review this agreement.",
+    confirmExternalDataSharing: true,
+    confirmMandate: true,
+    mandate: { ...testMandate(), expiresAt: new Date(Date.now() + 10_000).toISOString() }
+  }), /A2A_MANDATE_EXPIRY_OUT_OF_RANGE/);
+  await assert.rejects(() => service.delegate(actor, {
+    integrationId: "partner-agent",
+    task: "Review this agreement.",
+    confirmExternalDataSharing: true,
+    confirmMandate: true,
+    mandate: { ...testMandate(), allowedOutputs: ["analysis", "payments"] }
+  }), /Invalid input/);
+});
+
+test("A2A push callbacks use task-scoped Bearer auth, atomic replay protection and monotonic status", async () => {
+  const store = new MemoryAgentStore();
+  let pushConfig: {
+    url?: string;
+    token?: string;
+    authentication?: { scheme?: string; credentials?: string };
+  } | undefined;
+  const client = {
+    getAgentCard: async () => ({
+      skills: [{ id: "contract-review", name: "Contract review" }],
+      capabilities: { pushNotifications: true }
+    }),
+    sendMessage: async () => remoteTask(TaskState.TASK_STATE_SUBMITTED, "Accepted."),
+    createTaskPushNotificationConfig: async (config: {
+      url?: string;
+      token?: string;
+      authentication?: { scheme?: string; credentials?: string };
+    }) => {
+      pushConfig = config;
+      return config;
+    },
+    getTask: async () => remoteTask(TaskState.TASK_STATE_WORKING, "Polling output."),
+    cancelTask: async () => remoteTask(TaskState.TASK_STATE_CANCELED, "Canceled.")
+  };
+  const service = new RemoteA2AService(JSON.stringify([entry]), {
+    AGENT_REMOTE_A2A_TOKEN_PARTNER: "secret",
+    AGENT_PUBLIC_BASE_URL: "https://agent-api.example.com"
+  }, store, async () => client);
+
+  const delegated = await service.delegate(actor, {
+    integrationId: "partner-agent",
+    task: "Review this draft contract.",
+    confirmExternalDataSharing: true,
+    confirmMandate: true,
+    mandate: testMandate(500)
+  });
+  assert.equal(delegated.pushNotifications, "configured");
+  assert.equal(delegated.callbackConfigured, true);
+  assert.match(pushConfig?.url ?? "", /^https:\/\/agent-api\.example\.com\/v1\/integrations\/a2a\/callbacks\//);
+  assert.equal(pushConfig?.authentication?.scheme, "Bearer");
+  const callbackToken = pushConfig?.authentication?.credentials ?? "";
+  assert.ok(callbackToken.length >= 40);
+  assert.equal(pushConfig?.token, delegated.callbackId);
+
+  const route = await store.get<Record<string, unknown>>(
+    "__system__", "__system__", "remote-a2a-callback-route", delegated.callbackId!
+  );
+  assert.ok(route);
+  assert.equal(typeof route.tokenHash, "string");
+  assert.equal(JSON.stringify(route).includes(callbackToken), false);
+  assert.equal(JSON.stringify(await store.get(
+    actor.tenantId, actor.subject, "remote-a2a-delegation", delegated.id
+  )).includes(callbackToken), false);
+
+  const firstTimestamp = new Date(Date.now()).toISOString();
+  const statusEvent = {
+    payload: {
+      $case: "statusUpdate",
+      value: {
+        taskId: delegated.remoteTaskId,
+        status: { state: TaskState.TASK_STATE_WORKING, timestamp: firstTimestamp }
+      }
+    }
+  };
+  await assert.rejects(
+    () => service.receiveCallback(delegated.callbackId!, "Bearer wrong-token", statusEvent),
+    /REMOTE_A2A_CALLBACK_UNAUTHORIZED/
+  );
+  const applied = await service.receiveCallback(delegated.callbackId!, `Bearer ${callbackToken}`, statusEvent);
+  assert.equal(applied.status, "applied");
+  const duplicate = await service.receiveCallback(delegated.callbackId!, `Bearer ${callbackToken}`, statusEvent);
+  assert.equal(duplicate.status, "duplicate");
+  assert.equal((await service.getTask(actor, delegated.id)).stateCategory, "working");
+
+  const staleEvent = {
+    payload: {
+      $case: "statusUpdate",
+      value: {
+        taskId: delegated.remoteTaskId,
+        status: { state: TaskState.TASK_STATE_SUBMITTED, timestamp: new Date(Date.now() - 10_000).toISOString() }
+      }
+    }
+  };
+  const stale = await service.receiveCallback(delegated.callbackId!, `Bearer ${callbackToken}`, staleEvent);
+  assert.equal(stale.status, "stale");
+  assert.equal((await service.getTask(actor, delegated.id)).stateCategory, "working");
+
+  const artifactEvent = {
+    payload: {
+      $case: "artifactUpdate",
+      value: {
+        taskId: delegated.remoteTaskId,
+        artifact: {
+          artifactId: "draft-1",
+          parts: [{ content: { $case: "text" as const, value: "A".repeat(900) } }]
+        }
+      }
+    }
+  };
+  const artifactResult = await service.receiveCallback(delegated.callbackId!, `Bearer ${callbackToken}`, artifactEvent);
+  assert.equal(artifactResult.status, "applied");
+  const current = await service.getTask(actor, delegated.id);
+  assert.equal(current.outputText.join("").length, 500);
+  assert.equal(current.trust, "untrusted_external_agent_content");
+  assert.equal(store.auditEvents().filter((event) => event.eventType.startsWith("a2a.remote_task.callback")).length, 3);
+});
+
