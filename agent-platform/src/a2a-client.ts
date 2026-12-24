@@ -607,7 +607,7 @@ export class RemoteA2AService {
     const record = await this.store.get<RemoteA2ADelegationRecord>(
       route.tenantId, route.ownerId, "remote-a2a-delegation", route.delegationId
     );
-    if (!record || record.id !== route.delegationId || record.callbackId !== callbackId ||
+    if (!record || !record.mandate || record.id !== route.delegationId || record.callbackId !== callbackId ||
         record.integrationId !== route.integrationId || record.remoteTaskId !== route.remoteTaskId ||
         record.tenantId !== route.tenantId || record.ownerId !== route.ownerId ||
         record.resourceType !== "task") {
