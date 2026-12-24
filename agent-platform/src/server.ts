@@ -666,6 +666,10 @@ export async function createAgentPlatform(
     res.json({ registration: await tenantA2ARegistry.get(req.principal!, routeParam(req, "id")) });
   }));
 
+  app.get("/v1/admin/a2a/agents/:id/preflight", authenticated, asyncRoute(async (req, res) => {
+    res.json(await remoteA2A.preflightRegistered(req.principal!, routeParam(req, "id")));
+  }));
+
   app.patch("/v1/admin/a2a/agents/:id", authenticated, asyncRoute(async (req, res) => {
     res.json({ registration: await tenantA2ARegistry.update(
       req.principal!, routeParam(req, "id"), req.body
