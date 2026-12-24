@@ -185,6 +185,7 @@ export class WorkflowService {
     type: string,
     options: { stepId?: string; note?: string | undefined; outcome?: AgentAuditEvent["outcome"] } = {}
   ): Promise<WorkflowRecord> {
+    if (actor.tenantId !== workflow.tenantId) throw new Error("WORKFLOW_NOT_FOUND");
     const expectedRevision = workflow.revision;
     const now = new Date().toISOString();
     workflow.revision = expectedRevision + 1;
@@ -210,9 +211,11 @@ export class WorkflowService {
       outcome: options.outcome ?? "success",
       createdAt: now
     };
+    // The audit actor may be a system worker; record ownership always remains
+    // bound to the workflow's persisted owner, not to the actor writing the event.
     const committed = await this.store.compareAndSwapWithAudit(
-      actor.tenantId,
-      actor.subject,
+      workflow.tenantId,
+      workflow.ownerId,
       "workflow",
       workflow.id,
       expectedRevision,
