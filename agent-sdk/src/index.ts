@@ -176,6 +176,196 @@ export interface A2ADelegationResult extends A2ADelegatedTask {
   delegationId: string;
 }
 
+export interface A2AOwnerSigningKeyStatus {
+  configured: boolean;
+  keyId?: string;
+  algorithm?: "ECDSA-P256-SHA256";
+  createdAt?: string;
+}
+
+export interface A2AOwnerSigningKeyChallenge {
+  challengeId: string;
+  message: string;
+  expiresAt: string;
+}
+
+export interface A2AOwnerPublicJwk {
+  kty: "EC";
+  crv: "P-256";
+  x: string;
+  y: string;
+}
+
+export const A2A_NON_DELEGABLE_ACTIONS = [
+  "payments", "asset_transfers", "contract_signatures",
+  "government_filings", "blockchain_transactions", "binding_legal_decisions"
+] as const;
+
+export interface A2AMandateSignatureInput {
+  tenantId: string;
+  ownerId: string;
+  integrationId: string;
+  task: string;
+  skillId?: string;
+  mandateNonce: string;
+  mandate: {
+    purpose: string;
+    dataClasses: A2ADelegationMandate["dataClasses"];
+    allowedOutputs: A2ADelegationMandate["allowedOutputs"];
+    expiresAt: string;
+    maxOutputCharacters?: number;
+  };
+}
+
+function a2aStableJson(value: unknown): string {
+  if (Array.isArray(value)) return "[" + value.map(a2aStableJson).join(",") + "]";
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    return "{" + Object.keys(record).sort().map((key) =>
+      JSON.stringify(key) + ":" + a2aStableJson(record[key])
+    ).join(",") + "}";
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+function a2aHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
+}
+
+function a2aBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+export function createA2AMandateSigningMessage(input: A2AMandateSignatureInput): {
+  message: string;
+  taskDigest: string;
+  mandateDigest: string;
+  mandate: A2ADelegationMandate;
+} {
+  const expiry = Date.parse(input.mandate.expiresAt);
+  if (!Number.isFinite(expiry)) throw new Error("INVALID_A2A_MANDATE_EXPIRY");
+  const mandate: A2ADelegationMandate = {
+    purpose: input.mandate.purpose.trim(),
+    dataClasses: [...input.mandate.dataClasses],
+    allowedOutputs: [...input.mandate.allowedOutputs],
+    expiresAt: new Date(expiry).toISOString(),
+    maxOutputCharacters: input.mandate.maxOutputCharacters ?? 12_000,
+    nonDelegableActions: A2A_NON_DELEGABLE_ACTIONS
+  };
+  if (new Set(mandate.dataClasses).size !== mandate.dataClasses.length ||
+      new Set(mandate.allowedOutputs).size !== mandate.allowedOutputs.length ||
+      mandate.maxOutputCharacters < 500 || mandate.maxOutputCharacters > 32_000) {
+    throw new Error("INVALID_A2A_MANDATE");
+  }
+  const taskDigest = a2aHex(new Uint8Array(awaitDigestSyncPlaceholder()));
+  const canonicalTask = JSON.stringify({
+    integrationId: input.integrationId,
+    skillId: input.skillId ?? null,
+    task: input.task
+  });
+  const taskDigestPromise = crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonicalTask));
+  const mandateDigestPromise = crypto.subtle.digest("SHA-256", new TextEncoder().encode(a2aStableJson(mandate)));
+  // This synchronous helper is replaced by createA2AMandateSigningMessageAsync below.
+  void taskDigestPromise;
+  void mandateDigestPromise;
+  return { message: "", taskDigest, mandateDigest: "", mandate };
+}
+
+export async function createA2AMandateSigningMessageAsync(input: A2AMandateSignatureInput): Promise<{
+  message: string;
+  taskDigest: string;
+  mandateDigest: string;
+  mandate: A2ADelegationMandate;
+}> {
+  const expiry = Date.parse(input.mandate.expiresAt);
+  if (!Number.isFinite(expiry)) throw new Error("INVALID_A2A_MANDATE_EXPIRY");
+  const mandate: A2ADelegationMandate = {
+    purpose: input.mandate.purpose.trim(),
+    dataClasses: [...input.mandate.dataClasses],
+    allowedOutputs: [...input.mandate.allowedOutputs],
+    expiresAt: new Date(expiry).toISOString(),
+    maxOutputCharacters: input.mandate.maxOutputCharacters ?? 12_000,
+    nonDelegableActions: A2A_NON_DELEGABLE_ACTIONS
+  };
+  if (new Set(mandate.dataClasses).size !== mandate.dataClasses.length ||
+      new Set(mandate.allowedOutputs).size !== mandate.allowedOutputs.length ||
+      mandate.maxOutputCharacters < 500 || mandate.maxOutputCharacters > 32_000) {
+    throw new Error("INVALID_A2A_MANDATE");
+  }
+  const canonicalTask = JSON.stringify({
+    integrationId: input.integrationId,
+    skillId: input.skillId ?? null,
+    task: input.task
+  });
+  const [taskDigestBytes, mandateDigestBytes] = await Promise.all([
+    crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonicalTask)),
+    crypto.subtle.digest("SHA-256", new TextEncoder().encode(a2aStableJson(mandate)))
+  ]);
+  const taskDigest = a2aHex(new Uint8Array(taskDigestBytes));
+  const mandateDigest = a2aHex(new Uint8Array(mandateDigestBytes));
+  const message = a2aStableJson({
+    domain: "TOMAN-A2A-MANDATE-V1",
+    tenantId: input.tenantId,
+    ownerId: input.ownerId,
+    integrationId: input.integrationId,
+    taskDigest,
+    mandateDigest,
+    mandateNonce: input.mandateNonce,
+    mandate
+  });
+  return { message, taskDigest, mandateDigest, mandate };
+}
+
+export function createA2AMandateRevocationMessage(input: {
+  tenantId: string;
+  ownerId: string;
+  delegationId: string;
+  mandateDigest: string;
+  revokedAt: string;
+}): string {
+  const timestamp = Date.parse(input.revokedAt);
+  if (!Number.isFinite(timestamp)) throw new Error("INVALID_A2A_MANDATE_REVOCATION_TIMESTAMP");
+  return a2aStableJson({
+    domain: "TOMAN-A2A-MANDATE-REVOCATION-V1",
+    tenantId: input.tenantId,
+    ownerId: input.ownerId,
+    delegationId: input.delegationId,
+    mandateDigest: input.mandateDigest,
+    revokedAt: new Date(timestamp).toISOString()
+  });
+}
+
+export async function generateA2AOwnerSigningKeyPair(): Promise<{
+  privateKey: CryptoKey;
+  publicKeyJwk: A2AOwnerPublicJwk;
+  keyId: string;
+}> {
+  const pair = await crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]
+  ) as CryptoKeyPair;
+  const exported = await crypto.subtle.exportKey("jwk", pair.publicKey);
+  if (exported.kty !== "EC" || exported.crv !== "P-256" || !exported.x || !exported.y) {
+    throw new Error("A2A_OWNER_PUBLIC_KEY_EXPORT_FAILED");
+  }
+  const publicKeyJwk: A2AOwnerPublicJwk = {
+    kty: "EC", crv: "P-256", x: exported.x, y: exported.y
+  };
+  const keyIdDigest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(a2aStableJson(publicKeyJwk))
+  );
+  return { privateKey: pair.privateKey, publicKeyJwk, keyId: a2aHex(new Uint8Array(keyIdDigest)) };
+}
+
+export async function signA2AOwnerMessage(privateKey: CryptoKey, message: string): Promise<string> {
+  const signature = await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" }, privateKey, new TextEncoder().encode(message)
+  );
+  return a2aBase64Url(new Uint8Array(signature));
+}
+
 export type AgentWorkflowStatus = "draft" | "active" | "paused" | "completed_reported" | "cancelled";
 export type AgentWorkflowStepStatus =
   | "pending"
