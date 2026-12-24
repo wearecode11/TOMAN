@@ -65,6 +65,8 @@ type RemoteA2AAgent = {
   allowedSkills: string[];
   mandateAcceptanceConfigured: boolean;
   mandateAcceptanceRequired: boolean;
+  agentCardVerificationConfigured: boolean;
+  agentCardSignatureRequired: boolean;
 };
 type RemoteA2AMandate = {
   purpose: string;
@@ -107,6 +109,13 @@ type RemoteA2ATask = {
     signedPayloadDigest: string;
   };
   counterpartyAcceptanceChallenge?: { nonce: string; issuedAt: string; expiresAt: string };
+  agentCardVerification?: {
+    algorithm: "A2A-JWS";
+    keyId: string;
+    endpoint: string;
+    signedPayloadDigest: string;
+    verifiedAt: string;
+  };
   mandateRevocation?: {
     algorithm: "ECDSA-P256-SHA256";
     keyId: string;
@@ -1364,6 +1373,10 @@ async function refreshRemoteA2ATasks(): Promise<void> {
     if (task.counterpartyAcceptance) {
       card.append(element("p", "remote-a2a-meta",
         `تصمیم امضاشده مقصد: ${task.counterpartyAcceptance.decision} · کلید ${task.counterpartyAcceptance.keyId.slice(0, 12)}… · ${new Date(task.counterpartyAcceptance.decidedAt).toLocaleString("fa-IR")}`));
+    }
+    if (task.agentCardVerification) {
+      card.append(element("p", "remote-a2a-meta",
+        `هویت Agent Card تأیید شد · ${task.agentCardVerification.algorithm} · کلید ${task.agentCardVerification.keyId.slice(0, 12)}…`));
     }
     const dataLabels: Record<string, string> = {
       public: "عمومی", business_confidential: "محرمانه تجاری", personal_data: "اطلاعات شخصی"

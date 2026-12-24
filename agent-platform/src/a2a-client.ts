@@ -6,8 +6,8 @@ import {
   JsonRpcTransportFactory
 } from "@a2a-js/sdk/client";
 import {
-  Role, TaskState,
-  type SendMessageRequest, type GetTaskRequest, type CancelTaskRequest,
+  Role, TaskState, verifyAgentCardSignature, canonicalizeAgentCard,
+  type AgentCard, type SendMessageRequest, type GetTaskRequest, type CancelTaskRequest,
   type TaskPushNotificationConfig
 } from "@a2a-js/sdk";
 import type {
@@ -42,10 +42,19 @@ const remoteAgentSchema = z.object({
   enabled: z.boolean().default(true),
   allowedSkills: z.array(z.string().min(1).max(128)).max(50).default([]),
   mandateAcceptancePublicKeyJwk: remoteAcceptancePublicKeySchema.optional(),
-  mandateAcceptanceRequired: z.boolean().default(false)
+  mandateAcceptanceRequired: z.boolean().default(false),
+  agentCardVerificationPublicKeyJwk: remoteAcceptancePublicKeySchema.optional(),
+  agentCardVerificationKeyId: z.string().min(1).max(128).optional(),
+  agentCardSignatureRequired: z.boolean().default(false)
 }).superRefine((entry, context) => {
   if (entry.mandateAcceptanceRequired && !entry.mandateAcceptancePublicKeyJwk) {
     context.addIssue({ code: "custom", message: "Required A2A mandate acceptance needs a pinned counterparty public key" });
+  }
+  if (entry.agentCardSignatureRequired && !entry.agentCardVerificationPublicKeyJwk) {
+    context.addIssue({ code: "custom", message: "Required A2A Agent Card signature needs a pinned verification public key" });
+  }
+  if (entry.agentCardVerificationKeyId && !entry.agentCardVerificationPublicKeyJwk) {
+    context.addIssue({ code: "custom", message: "A2A Agent Card key ID requires a pinned verification public key" });
   }
   const url = new URL(entry.baseUrl);
   if (url.username || url.password || url.hash) {
@@ -113,11 +122,15 @@ type DelegationState =
   | "submitted" | "working" | "input_required" | "completed"
   | "canceled" | "failed" | "rejected" | "unknown" | "message";
 
+interface RemoteA2AAgentCard {
+  skills: Array<{ id: string; name: string }>;
+  capabilities?: { pushNotifications?: boolean | undefined } | undefined;
+  supportedInterfaces?: Array<{ url: string; protocolBinding?: string; protocolVersion?: string; tenant?: string }>;
+  signatures?: Array<{ protected: string; signature: string; header?: unknown }>;
+}
+
 interface RemoteA2AClientLike {
-  getAgentCard(): Promise<{
-    skills: Array<{ id: string; name: string }>;
-    capabilities?: { pushNotifications?: boolean | undefined } | undefined;
-  }>;
+  getAgentCard(): Promise<RemoteA2AAgentCard>;
   sendMessage(request: SendMessageRequest): Promise<unknown>;
   getTask(request: GetTaskRequest): Promise<unknown>;
   cancelTask(request: CancelTaskRequest): Promise<unknown>;
@@ -132,6 +145,16 @@ export interface RemoteAgentSummary {
   allowedSkills: string[];
   mandateAcceptanceConfigured: boolean;
   mandateAcceptanceRequired: boolean;
+  agentCardVerificationConfigured: boolean;
+  agentCardSignatureRequired: boolean;
+}
+
+export interface RemoteA2AAgentCardVerification {
+  algorithm: "A2A-JWS";
+  keyId: string;
+  endpoint: string;
+  signedPayloadDigest: string;
+  verifiedAt: string;
 }
 
 export interface RemoteA2ACounterpartyAcceptance {
@@ -179,6 +202,7 @@ export interface RemoteA2ADelegationRecord {
   counterpartyAcceptanceStatus?: RemoteA2ACounterpartyAcceptanceStatus;
   counterpartyAcceptance?: RemoteA2ACounterpartyAcceptance;
   counterpartyAcceptanceChallenge?: RemoteA2ACounterpartyChallenge;
+  agentCardVerification?: RemoteA2AAgentCardVerification;
   mandateRevocation?: {
     algorithm: "ECDSA-P256-SHA256";
     keyId: string;
@@ -314,6 +338,65 @@ type RemoteA2AClientBuilder = (
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object";
+}
+
+function normalizedA2AEndpoint(value: string): string {
+  const url = new URL(value);
+  if (url.username || url.password || url.search || url.hash) {
+    throw new Error("REMOTE_A2A_AGENT_CARD_ENDPOINT_INVALID");
+  }
+  if (url.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(url.hostname)) {
+    throw new Error("REMOTE_A2A_AGENT_CARD_ENDPOINT_INVALID");
+  }
+  const pathname = url.pathname.replace(/\\/+$/, "") || "/";
+  return url.origin + pathname;
+}
+
+async function verifyPinnedAgentCard(
+  agent: RemoteAgent,
+  card: RemoteA2AAgentCard
+): Promise<RemoteA2AAgentCardVerification | undefined> {
+  const pinnedJwk = agent.agentCardVerificationPublicKeyJwk;
+  if (!pinnedJwk) {
+    if (agent.agentCardSignatureRequired) throw new Error("REMOTE_A2A_AGENT_CARD_PIN_REQUIRED");
+    return undefined;
+  }
+
+  const configuredEndpoint = normalizedA2AEndpoint(agent.baseUrl);
+  const declaredEndpoints = (card.supportedInterfaces ?? [])
+    .map((item) => item.url)
+    .filter((value): value is string => typeof value === "string")
+    .map((value) => normalizedA2AEndpoint(value));
+  if (!declaredEndpoints.includes(configuredEndpoint)) {
+    throw new Error("REMOTE_A2A_AGENT_CARD_ENDPOINT_MISMATCH");
+  }
+  if (!card.signatures?.length) throw new Error("REMOTE_A2A_AGENT_CARD_SIGNATURE_MISSING");
+
+  const pinnedKeyId = agent.agentCardVerificationKeyId ??
+    ownerKeyId(pinnedJwk as A2AOwnerSigningKeyRecord["publicKeyJwk"]);
+  const publicKey = createPublicKey({
+    key: pinnedJwk as unknown as import("node:crypto").JsonWebKey,
+    format: "jwk"
+  });
+  if (publicKey.asymmetricKeyType !== "ec" ||
+      publicKey.asymmetricKeyDetails?.namedCurve !== "prime256v1") {
+    throw new Error("REMOTE_A2A_AGENT_CARD_PINNED_KEY_INVALID");
+  }
+
+  // Verify with the locally pinned key only. The remote JKU hint is never fetched.
+  const verifier = verifyAgentCardSignature(async (kid: string, _jku?: string) => {
+    if (kid !== pinnedKeyId) throw new Error("REMOTE_A2A_AGENT_CARD_KEY_ID_MISMATCH");
+    return publicKey;
+  });
+  await verifier(card as unknown as AgentCard);
+  const canonicalPayload = canonicalizeAgentCard(card as unknown as AgentCard);
+  return {
+    algorithm: "A2A-JWS",
+    keyId: pinnedKeyId,
+    endpoint: configuredEndpoint,
+    signedPayloadDigest: createHash("sha256").update(canonicalPayload).digest("hex"),
+    verifiedAt: new Date().toISOString()
+  };
 }
 
 function findCounterpartyAcceptance(response: unknown): { found: boolean; value?: unknown } {
@@ -636,10 +719,16 @@ export class RemoteA2AService {
     if (!actor.scopes.includes("a2a:read")) throw new Error("INSUFFICIENT_SCOPE:a2a:read");
     return this.agents
       .filter((agent) => agent.tenantId === actor.tenantId)
-      .map(({ id, name, baseUrl, enabled, allowedSkills, mandateAcceptancePublicKeyJwk, mandateAcceptanceRequired }) => ({
+      .map(({
+        id, name, baseUrl, enabled, allowedSkills,
+        mandateAcceptancePublicKeyJwk, mandateAcceptanceRequired,
+        agentCardVerificationPublicKeyJwk, agentCardSignatureRequired
+      }) => ({
         id, name, baseUrl, enabled, allowedSkills,
         mandateAcceptanceConfigured: Boolean(mandateAcceptancePublicKeyJwk),
-        mandateAcceptanceRequired
+        mandateAcceptanceRequired,
+        agentCardVerificationConfigured: Boolean(agentCardVerificationPublicKeyJwk),
+        agentCardSignatureRequired
       }));
   }
 
@@ -896,6 +985,7 @@ export class RemoteA2AService {
 
     const client = await this.createClient(agent);
     const remoteCard = await client.getAgentCard();
+    const agentCardVerification = await verifyPinnedAgentCard(agent, remoteCard);
     const callbackBaseUrl = this.callbackBaseUrl();
     const recordTaskDigest = taskDigest(input);
     const acceptanceChallenge: RemoteA2ACounterpartyChallenge | undefined =
@@ -1024,6 +1114,7 @@ export class RemoteA2AService {
       counterpartyAcceptanceStatus: counterpartyAcceptance.status,
       ...(counterpartyAcceptance.proof ? { counterpartyAcceptance: counterpartyAcceptance.proof } : {}),
       ...(acceptanceChallenge ? { counterpartyAcceptanceChallenge: acceptanceChallenge } : {}),
+      ...(agentCardVerification ? { agentCardVerification } : {}),
       outputText: acceptanceBlocksTask ? [] : collectText(result, mandate.maxOutputCharacters),
       trust: "untrusted_external_agent_content",
       sharingConsent: "explicitly_confirmed",

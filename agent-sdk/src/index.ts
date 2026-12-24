@@ -164,6 +164,13 @@ export interface A2ADelegatedTask {
     signedPayloadDigest: string;
   };
   counterpartyAcceptanceChallenge?: { nonce: string; issuedAt: string; expiresAt: string };
+  agentCardVerification?: {
+    algorithm: "A2A-JWS";
+    keyId: string;
+    endpoint: string;
+    signedPayloadDigest: string;
+    verifiedAt: string;
+  };
   mandateRevocation?: {
     algorithm: "ECDSA-P256-SHA256";
     keyId: string;

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID, webcrypto } from "node:crypto";
-import { TaskState, type SendMessageRequest, type TaskPushNotificationConfig } from "@a2a-js/sdk";
+import { TaskState, generateAgentCardSignature, type SendMessageRequest, type TaskPushNotificationConfig } from "@a2a-js/sdk";
 import { RemoteA2AService } from "../src/a2a-client.ts";
 import { MemoryAgentStore } from "../src/store.ts";
 import type { Principal } from "../src/types.ts";
@@ -191,6 +191,107 @@ async function signCounterpartyDecision(
     decidedAt
   };
 }
+
+test("required A2A Agent Card is verified by an administrator-pinned JWS key before delegation", async () => {
+  const pair = await webcrypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]
+  ) as CryptoKeyPair;
+  const privateJwk = await webcrypto.subtle.exportKey("jwk", pair.privateKey);
+  const exported = await webcrypto.subtle.exportKey("jwk", pair.publicKey);
+  const publicKeyJwk = {
+    kty: "EC" as const, crv: "P-256" as const, x: exported.x!, y: exported.y!
+  };
+  const keyId = createHash("sha256").update(stableJson(publicKeyJwk)).digest("hex");
+  const unsignedCard = {
+    name: "Partner Agent",
+    description: "Test counterparty",
+    version: "1.0.0",
+    supportedInterfaces: [{ url: entry.baseUrl, protocolBinding: "JSONRPC", protocolVersion: "1.0" }],
+    capabilities: { streaming: false, pushNotifications: false, stateTransitionHistory: false },
+    defaultInputModes: ["text/plain"],
+    defaultOutputModes: ["text/plain"],
+    skills: [{ id: "contract-review", name: "Contract review", description: "Reviews draft contracts", tags: [], examples: [] }]
+  };
+  const signedCard = await generateAgentCardSignature(
+    privateJwk as never, { alg: "ES256", typ: "JOSE", kid: keyId }
+  )(unsignedCard as never);
+  let sendCalls = 0;
+  const client = {
+    getAgentCard: async () => signedCard,
+    sendMessage: async () => {
+      sendCalls += 1;
+      return remoteTask(TaskState.TASK_STATE_SUBMITTED, "task sent to trusted card");
+    },
+    getTask: async () => remoteTask(TaskState.TASK_STATE_WORKING, "progress"),
+    cancelTask: async () => remoteTask(TaskState.TASK_STATE_CANCELED, "cancelled")
+  };
+  const service = new RemoteA2AService(JSON.stringify([{
+    ...entry, agentCardVerificationPublicKeyJwk: publicKeyJwk, agentCardSignatureRequired: true
+  }]), { AGENT_REMOTE_A2A_TOKEN_PARTNER: "secret" }, new MemoryAgentStore(),
+  async () => client);
+  const mandate = testMandate();
+  const signed = await signMandateForTest(service, actor, {
+    integrationId: "partner-agent", task: "Review this draft contract.", mandate
+  });
+  const delegated = await service.delegate(actor, {
+    integrationId: "partner-agent", task: "Review this draft contract.",
+    confirmExternalDataSharing: true, confirmMandate: true, mandate,
+    mandateNonce: signed.mandateNonce, ownerSignature: signed.ownerSignature
+  });
+  assert.equal(sendCalls, 1);
+  assert.equal(delegated.agentCardVerification?.algorithm, "A2A-JWS");
+  assert.equal(delegated.agentCardVerification?.keyId, keyId);
+  assert.equal(delegated.agentCardVerification?.endpoint, entry.baseUrl);
+  assert.match(delegated.agentCardVerification?.signedPayloadDigest ?? "", /^[0-9a-f]{64}$/);
+});
+
+test("required A2A Agent Card rejects a signature from a key that is not pinned before sending task data", async () => {
+  const signer = await webcrypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]
+  ) as CryptoKeyPair;
+  const wrongPinned = await webcrypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]
+  ) as CryptoKeyPair;
+  const signerPrivateJwk = await webcrypto.subtle.exportKey("jwk", signer.privateKey);
+  const signerPublic = await webcrypto.subtle.exportKey("jwk", signer.publicKey);
+  const wrongPublic = await webcrypto.subtle.exportKey("jwk", wrongPinned.publicKey);
+  const signerJwk = { kty: "EC" as const, crv: "P-256" as const, x: signerPublic.x!, y: signerPublic.y! };
+  const pinnedJwk = { kty: "EC" as const, crv: "P-256" as const, x: wrongPublic.x!, y: wrongPublic.y! };
+  const signerKeyId = createHash("sha256").update(stableJson(signerJwk)).digest("hex");
+  const card = await generateAgentCardSignature(
+    signerPrivateJwk as never, { alg: "ES256", typ: "JOSE", kid: signerKeyId }
+  )({
+    name: "Partner Agent", description: "Test counterparty", version: "1.0.0",
+    supportedInterfaces: [{ url: entry.baseUrl, protocolBinding: "JSONRPC", protocolVersion: "1.0" }],
+    capabilities: { streaming: false, pushNotifications: false, stateTransitionHistory: false },
+    defaultInputModes: ["text/plain"], defaultOutputModes: ["text/plain"],
+    skills: [{ id: "contract-review", name: "Contract review", description: "Reviews contracts", tags: [], examples: [] }]
+  } as never);
+  let sendCalls = 0;
+  const client = {
+    getAgentCard: async () => card,
+    sendMessage: async () => {
+      sendCalls += 1;
+      return remoteTask(TaskState.TASK_STATE_SUBMITTED, "must never be sent");
+    },
+    getTask: async () => remoteTask(TaskState.TASK_STATE_WORKING, "progress"),
+    cancelTask: async () => remoteTask(TaskState.TASK_STATE_CANCELED, "cancelled")
+  };
+  const service = new RemoteA2AService(JSON.stringify([{
+    ...entry, agentCardVerificationPublicKeyJwk: pinnedJwk, agentCardSignatureRequired: true
+  }]), { AGENT_REMOTE_A2A_TOKEN_PARTNER: "secret" }, new MemoryAgentStore(),
+  async () => client);
+  const mandate = testMandate();
+  const signed = await signMandateForTest(service, actor, {
+    integrationId: "partner-agent", task: "Review this draft contract.", mandate
+  });
+  await assert.rejects(() => service.delegate(actor, {
+    integrationId: "partner-agent", task: "Review this draft contract.",
+    confirmExternalDataSharing: true, confirmMandate: true, mandate,
+    mandateNonce: signed.mandateNonce, ownerSignature: signed.ownerSignature
+  }));
+  assert.equal(sendCalls, 0);
+});
 
 test("required A2A mandate is accepted only with a fresh task-bound counterparty signature", async () => {
   const store = new MemoryAgentStore();
