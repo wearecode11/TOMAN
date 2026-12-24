@@ -91,12 +91,12 @@ type DelegationState =
 interface RemoteA2AClientLike {
   getAgentCard(): Promise<{
     skills: Array<{ id: string; name: string }>;
-    capabilities?: { pushNotifications?: boolean };
+    capabilities?: { pushNotifications?: boolean } | undefined;
   }>;
   sendMessage(request: SendMessageRequest): Promise<unknown>;
   getTask(request: GetTaskRequest): Promise<unknown>;
   cancelTask(request: CancelTaskRequest): Promise<unknown>;
-  createTaskPushNotificationConfig?(request: TaskPushNotificationConfig): Promise<TaskPushNotificationConfig>;
+  createTaskPushNotificationConfig?: ((request: TaskPushNotificationConfig) => Promise<unknown>) | undefined;
 }
 
 export interface RemoteAgentSummary {
