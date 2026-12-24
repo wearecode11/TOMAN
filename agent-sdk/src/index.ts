@@ -116,6 +116,18 @@ export type A2ADelegationState =
   | "submitted" | "working" | "input_required" | "completed"
   | "canceled" | "failed" | "rejected" | "unknown" | "message";
 
+export interface A2ADelegationMandate {
+  purpose: string;
+  dataClasses: Array<"public" | "business_confidential" | "personal_data">;
+  allowedOutputs: Array<"analysis" | "draft" | "structured_data" | "status_updates">;
+  expiresAt: string;
+  maxOutputCharacters: number;
+  nonDelegableActions: readonly [
+    "payments", "asset_transfers", "contract_signatures",
+    "government_filings", "blockchain_transactions", "binding_legal_decisions"
+  ];
+}
+
 export interface A2ADelegatedTask {
   id: string;
   tenantId: string;
@@ -128,9 +140,17 @@ export interface A2ADelegatedTask {
   state: string;
   stateCategory: A2ADelegationState;
   taskDigest: string;
+  mandate: A2ADelegationMandate;
+  mandateDigest: string;
+  mandateStatus: "owner_confirmed_local_policy" | "expired";
   outputText: string[];
   trust: "untrusted_external_agent_content";
   sharingConsent: "explicitly_confirmed";
+  pushNotifications: "configured" | "unsupported" | "not_configured" | "failed";
+  callbackId?: string;
+  callbackConfigured?: boolean;
+  remoteEventTimestamp?: string;
+  lastCallbackAt?: string;
   createdAt: string;
   updatedAt: string;
   lastSyncedAt?: string;
