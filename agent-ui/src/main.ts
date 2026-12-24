@@ -1727,6 +1727,12 @@ if (apiBaseUrl && auth?.getAccessToken) {
   void request<{ agents: RemoteA2AAgent[] }>("/v1/integrations/a2a")
     .then(({ agents }) => { remoteTaskCreateButton.hidden = !agents.some((agent) => agent.enabled); })
     .catch(() => { remoteTaskCreateButton.hidden = true; });
+  void refreshA2AOwnerKeyControls().catch((error) => {
+    remoteOwnerKeyButton.hidden = true;
+    remoteTaskCreateButton.disabled = true;
+    remoteTasksList.prepend(element("p", "approval-error",
+      error instanceof Error ? error.message : "بررسی کلید امضای مالک ناموفق بود."));
+  });
 }
 
 if (!apiBaseUrl || !auth?.getAccessToken) {
