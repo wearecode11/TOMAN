@@ -25,6 +25,7 @@ Set the public host consistently:
 ```dotenv
 NODE_ENV=production
 AGENT_PUBLIC_BASE_URL=https://toman.uptobox.online
+AGENT_OWNER_PORTAL_URL=https://toman.uptobox.online
 AGENT_MCP_RESOURCE_URL=https://toman.uptobox.online/mcp
 AGENT_TOKEN_AUDIENCE=https://toman.uptobox.online/mcp
 AGENT_TOKEN_ISSUER=https://<REAL-IDP-ISSUER>/
@@ -34,6 +35,8 @@ AGENT_DATABASE_URL=<POSTGRESQL-CONNECTION-STRING>
 AGENT_DATA_ENCRYPTION_KEY=<32-BYTE-HEX-SECRET-FROM-SECRET-MANAGER>
 AGENT_WORKER_ENABLED=false
 ```
+
+`AGENT_OWNER_PORTAL_URL` is the first-party browser workspace base URL. The MCP owner-key challenge tool adds the non-sensitive `#a2a` handoff fragment and returns it as `ownerPortalUrl`; the fragment contains no task text, mandate, bearer token or challenge secret. The deployed Agent UI must serve the `#a2a` route on this origin. Keep this value on the same verified HTTPS origin as the authenticated TOMAN workspace.
 
 The issuer, JWKS URL and OAuth metadata must come from the selected real Identity Provider. The metadata must advertise PKCE `S256`, supported token-endpoint client authentication and CIMD, DCR, or an explicitly pre-registered ChatGPT client. The authorization server must preserve the MCP `resource` parameter and issue tokens whose `aud` is exactly `https://toman.uptobox.online/mcp`. Do not use the placeholder values above.
 
