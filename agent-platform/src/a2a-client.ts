@@ -665,6 +665,45 @@ export class RemoteA2AService {
     if (input.task.trim().length < 2 || input.task.length > 12_000) throw new Error("INVALID_A2A_TASK_LENGTH");
     const mandate = normalizeMandate(input.mandate);
     const mandateDigest = createHash("sha256").update(stableJson(mandate)).digest("hex");
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.mandateNonce)) {
+      throw new Error("INVALID_A2A_MANDATE_NONCE");
+    }
+    const ownerKey = await this.store.get<A2AOwnerSigningKeyRecord>(
+      actor.tenantId, actor.subject, "a2a-owner-signing-key", "active"
+    );
+    if (!ownerKey || ownerKey.tenantId !== actor.tenantId || ownerKey.ownerId !== actor.subject) {
+      throw new Error("A2A_OWNER_SIGNING_KEY_REQUIRED");
+    }
+    if (input.ownerSignature.keyId !== ownerKey.keyId) throw new Error("A2A_OWNER_SIGNING_KEY_MISMATCH");
+    const submittedAt = new Date().toISOString();
+    const signingMessage = stableJson({
+      domain: "TOMAN-A2A-MANDATE-V1",
+      tenantId: actor.tenantId,
+      ownerId: actor.subject,
+      integrationId: input.integrationId,
+      taskDigest: taskDigest(input),
+      mandateDigest,
+      mandateNonce: input.mandateNonce,
+      mandate
+    });
+    if (!verifyOwnerSignature(ownerKey.publicKeyJwk, signingMessage, input.ownerSignature.signature)) {
+      throw new Error("A2A_MANDATE_OWNER_SIGNATURE_INVALID");
+    }
+    const signedPayloadDigest = createHash("sha256").update(signingMessage).digest("hex");
+    const nonceReserved = await this.store.putIfAbsent(
+      actor.tenantId, actor.subject, "a2a-mandate-nonce", input.mandateNonce,
+      { id: input.mandateNonce, tenantId: actor.tenantId, ownerId: actor.subject, keyId: ownerKey.keyId,
+        mandateDigest, createdAt: submittedAt }
+    );
+    if (!nonceReserved) throw new Error("A2A_MANDATE_SIGNATURE_REPLAYED");
+    const mandateSignature = {
+      algorithm: "ECDSA-P256-SHA256" as const,
+      keyId: ownerKey.keyId,
+      nonce: input.mandateNonce,
+      signature: input.ownerSignature.signature,
+      signedAt: submittedAt,
+      signedPayloadDigest
+    };
 
     const agent = this.findAgent(actor, input.integrationId);
     if (input.skillId && !agent.allowedSkills.includes(input.skillId)) {
