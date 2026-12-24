@@ -75,6 +75,7 @@ export function isPublicRemoteAddress(address: string): boolean {
   // 2001::/23 is the IETF protocol-assignment block; conservatively reject
   // the entire block rather than trying to maintain its many special cases.
   if ((words[0] === 0x2001 && words[1]! <= 0x01ff) ||
+      inV6(words, [0x2001, 0x0db8]) ||
       inV6(words, [0x2002]) ||
       inV6(words, [0x3fff])) return false;
   return true;
