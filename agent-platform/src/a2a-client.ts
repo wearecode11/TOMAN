@@ -119,13 +119,13 @@ export interface RemoteA2ADelegationRecord {
   state: string;
   stateCategory: DelegationState;
   taskDigest: string;
-  mandate: A2ADelegationMandate;
-  mandateDigest: string;
-  mandateStatus: "owner_confirmed_local_policy" | "expired";
+  mandate?: A2ADelegationMandate;
+  mandateDigest?: string;
+  mandateStatus?: "owner_confirmed_local_policy" | "expired";
   outputText: string[];
   trust: "untrusted_external_agent_content";
   sharingConsent: "explicitly_confirmed";
-  pushNotifications: "configured" | "unsupported" | "not_configured" | "failed";
+  pushNotifications?: "configured" | "unsupported" | "not_configured" | "failed";
   callbackId?: string;
   callbackConfigured?: boolean;
   remoteEventTimestamp?: string;
