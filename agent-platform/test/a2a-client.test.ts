@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID, webcrypto } from "node:crypto";
-import { TaskState, type TaskPushNotificationConfig } from "@a2a-js/sdk";
+import { TaskState, type SendMessageRequest, type TaskPushNotificationConfig } from "@a2a-js/sdk";
 import { RemoteA2AService } from "../src/a2a-client.ts";
 import { MemoryAgentStore } from "../src/store.ts";
 import type { Principal } from "../src/types.ts";
@@ -139,6 +139,222 @@ function remoteTask(state: number, output: string) {
     history: []
   };
 }
+
+async function signCounterpartyDecision(
+  privateKey: CryptoKey,
+  publicKeyJwk: { kty: "EC"; crv: "P-256"; x: string; y: string },
+  request: SendMessageRequest,
+  decision: "accept" | "reject",
+  remoteTaskId = "remote-task-1"
+): Promise<{
+  algorithm: "ECDSA-P256-SHA256";
+  keyId: string;
+  signature: string;
+  decision: "accept" | "reject";
+  decidedAt: string;
+}> {
+  const requestMessage = request.message as unknown as { metadata: Record<string, unknown> };
+  const metadata = requestMessage.metadata;
+  const challenge = metadata.tomanMandateAcceptanceChallenge as {
+    remoteAgentId: string; remoteAgentBaseUrl: string; tenantId: string; ownerId: string;
+    taskDigest: string; mandateDigest: string; challengeNonce: string;
+  };
+  const ownerMandateSignature = metadata.tomanMandateSignature as Record<string, unknown>;
+  const decidedAt = new Date().toISOString();
+  const ownerMandateSignatureDigest = createHash("sha256")
+    .update(stableJson(ownerMandateSignature)).digest("hex");
+  const message = stableJson({
+    domain: "TOMAN-A2A-MANDATE-DECISION-V1",
+    protocolVersion: 1,
+    decision,
+    remoteAgentId: challenge.remoteAgentId,
+    remoteAgentBaseUrl: challenge.remoteAgentBaseUrl,
+    tenantId: challenge.tenantId,
+    ownerId: challenge.ownerId,
+    remoteTaskId,
+    taskDigest: challenge.taskDigest,
+    mandateDigest: challenge.mandateDigest,
+    challengeNonce: challenge.challengeNonce,
+    ownerMandateSignatureDigest,
+    decidedAt
+  });
+  const signature = Buffer.from(await webcrypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" },
+    privateKey,
+    new TextEncoder().encode(message)
+  )).toString("base64url");
+  return {
+    algorithm: "ECDSA-P256-SHA256",
+    keyId: createHash("sha256").update(stableJson(publicKeyJwk)).digest("hex"),
+    signature,
+    decision,
+    decidedAt
+  };
+}
+
+test("required A2A mandate is accepted only with a fresh task-bound counterparty signature", async () => {
+  const store = new MemoryAgentStore();
+  const counterparty = await webcrypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]
+  ) as CryptoKeyPair;
+  const exported = await webcrypto.subtle.exportKey("jwk", counterparty.publicKey);
+  const publicKeyJwk = {
+    kty: "EC" as const, crv: "P-256" as const, x: exported.x!, y: exported.y!
+  };
+  let refreshed: Record<string, unknown> = remoteTask(TaskState.TASK_STATE_WORKING, "verified progress");
+  const client = {
+    getAgentCard: async () => ({ skills: [{ id: "contract-review", name: "Contract review" }] }),
+    sendMessage: async (request: SendMessageRequest) => {
+      const proof = await signCounterpartyDecision(counterparty.privateKey, publicKeyJwk, request, "accept");
+      refreshed = {
+        ...remoteTask(TaskState.TASK_STATE_WORKING, "verified progress"),
+        metadata: { tomanMandateAcceptance: proof }
+      };
+      return {
+        ...remoteTask(TaskState.TASK_STATE_SUBMITTED, "accepted after proof"),
+        metadata: { tomanMandateAcceptance: proof }
+      };
+    },
+    getTask: async () => refreshed,
+    cancelTask: async () => remoteTask(TaskState.TASK_STATE_CANCELED, "cancelled")
+  };
+  const service = new RemoteA2AService(JSON.stringify([{
+    ...entry,
+    mandateAcceptancePublicKeyJwk: publicKeyJwk,
+    mandateAcceptanceRequired: true
+  }]), { AGENT_REMOTE_A2A_TOKEN_PARTNER: "secret" }, store,
+  async () => client);
+  const mandate = testMandate();
+  const signed = await signMandateForTest(service, actor, {
+    integrationId: "partner-agent", task: "Review this draft contract.", mandate
+  });
+  const delegated = await service.delegate(actor, {
+    integrationId: "partner-agent",
+    task: "Review this draft contract.",
+    confirmExternalDataSharing: true,
+    confirmMandate: true,
+    mandate,
+    mandateNonce: signed.mandateNonce,
+    ownerSignature: signed.ownerSignature
+  });
+  assert.equal(delegated.counterpartyAcceptanceRequired, true);
+  assert.equal(delegated.counterpartyAcceptanceStatus, "accepted");
+  assert.equal(delegated.counterpartyAcceptance?.decision, "accept");
+  assert.equal(delegated.outputText.join(""), "accepted after proof");
+
+  const refreshedTask = await service.refreshTask(actor, delegated.id);
+  assert.equal(refreshedTask.counterpartyAcceptanceStatus, "accepted");
+  assert.equal(refreshedTask.counterpartyAcceptance?.decision, "accept");
+  assert.equal(refreshedTask.outputText.join(""), "verified progress");
+  const persisted = await store.get<Record<string, unknown>>(
+    actor.tenantId, actor.subject, "remote-a2a-delegation", delegated.id
+  );
+  assert.equal(persisted?.counterpartyAcceptanceStatus, "accepted");
+  assert.equal((persisted?.counterpartyAcceptance as { decision?: string })?.decision, "accept");
+});
+
+test("required A2A mandate fails closed and requests remote cancellation when acceptance is missing", async () => {
+  const store = new MemoryAgentStore();
+  const counterparty = await webcrypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]
+  ) as CryptoKeyPair;
+  const exported = await webcrypto.subtle.exportKey("jwk", counterparty.publicKey);
+  const publicKeyJwk = {
+    kty: "EC" as const, crv: "P-256" as const, x: exported.x!, y: exported.y!
+  };
+  let cancelCalls = 0, pushCalls = 0;
+  const client = {
+    getAgentCard: async () => ({
+      skills: [{ id: "contract-review", name: "Contract review" }],
+      capabilities: { pushNotifications: true }
+    }),
+    sendMessage: async () => remoteTask(TaskState.TASK_STATE_SUBMITTED, "must not be ingested"),
+    getTask: async () => remoteTask(TaskState.TASK_STATE_WORKING, "must not be ingested"),
+    cancelTask: async () => {
+      cancelCalls += 1;
+      return remoteTask(TaskState.TASK_STATE_CANCELED, "cancelled remotely");
+    },
+    createTaskPushNotificationConfig: async () => { pushCalls += 1; return {}; }
+  };
+  const service = new RemoteA2AService(JSON.stringify([{
+    ...entry,
+    mandateAcceptancePublicKeyJwk: publicKeyJwk,
+    mandateAcceptanceRequired: true
+  }]), {
+    AGENT_REMOTE_A2A_TOKEN_PARTNER: "secret",
+    AGENT_PUBLIC_BASE_URL: "https://toman.example.com"
+  }, store, async () => client);
+  const mandate = testMandate();
+  const signed = await signMandateForTest(service, actor, {
+    integrationId: "partner-agent", task: "Review this draft contract.", mandate
+  });
+  const delegated = await service.delegate(actor, {
+    integrationId: "partner-agent",
+    task: "Review this draft contract.",
+    confirmExternalDataSharing: true,
+    confirmMandate: true,
+    mandate,
+    mandateNonce: signed.mandateNonce,
+    ownerSignature: signed.ownerSignature
+  });
+  assert.equal(delegated.counterpartyAcceptanceStatus, "missing");
+  assert.equal(delegated.stateCategory, "canceled");
+  assert.deepEqual(delegated.outputText, []);
+  assert.equal(delegated.callbackConfigured, undefined);
+  assert.equal(delegated.pushNotifications, "not_configured");
+  assert.equal(cancelCalls, 1);
+  assert.equal(pushCalls, 0);
+});
+
+test("required A2A mandate records a signed rejection and never ingests output", async () => {
+  const counterparty = await webcrypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]
+  ) as CryptoKeyPair;
+  const exported = await webcrypto.subtle.exportKey("jwk", counterparty.publicKey);
+  const publicKeyJwk = {
+    kty: "EC" as const, crv: "P-256" as const, x: exported.x!, y: exported.y!
+  };
+  let cancelCalls = 0;
+  const client = {
+    getAgentCard: async () => ({ skills: [{ id: "contract-review", name: "Contract review" }] }),
+    sendMessage: async (request: SendMessageRequest) => ({
+      ...remoteTask(TaskState.TASK_STATE_SUBMITTED, "rejected output"),
+      metadata: {
+        tomanMandateAcceptance: await signCounterpartyDecision(
+          counterparty.privateKey, publicKeyJwk, request, "reject"
+        )
+      }
+    }),
+    getTask: async () => remoteTask(TaskState.TASK_STATE_WORKING, "not authorized"),
+    cancelTask: async () => {
+      cancelCalls += 1;
+      return remoteTask(TaskState.TASK_STATE_CANCELED, "canceled");
+    }
+  };
+  const service = new RemoteA2AService(JSON.stringify([{
+    ...entry,
+    mandateAcceptancePublicKeyJwk: publicKeyJwk,
+    mandateAcceptanceRequired: true
+  }]), { AGENT_REMOTE_A2A_TOKEN_PARTNER: "secret" }, new MemoryAgentStore(),
+  async () => client);
+  const mandate = testMandate();
+  const signed = await signMandateForTest(service, actor, {
+    integrationId: "partner-agent", task: "Review this draft contract.", mandate
+  });
+  const delegated = await service.delegate(actor, {
+    integrationId: "partner-agent",
+    task: "Review this draft contract.",
+    confirmExternalDataSharing: true,
+    confirmMandate: true,
+    mandate,
+    mandateNonce: signed.mandateNonce,
+    ownerSignature: signed.ownerSignature
+  });
+  assert.equal(delegated.counterpartyAcceptanceStatus, "rejected");
+  assert.equal(delegated.counterpartyAcceptance?.decision, "reject");
+  assert.deepEqual(delegated.outputText, []);
+  assert.equal(cancelCalls, 1);
+});
 
 test("remote A2A agent registry is tenant-scoped and does not expose token references", () => {
   const service = new RemoteA2AService(JSON.stringify([

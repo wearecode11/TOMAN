@@ -1004,17 +1004,6 @@ export class RemoteA2AService {
     const callbackTokenHash = callbackToken
       ? createHash("sha256").update(callbackToken).digest("hex")
       : undefined;
-    const recordTaskDigest = taskDigest(input);
-    const counterpartyAcceptance = verifyCounterpartyAcceptance({
-      agent,
-      tenantId: actor.tenantId,
-      ownerId: actor.subject,
-      remoteTaskId: resource.id,
-      taskDigest: recordTaskDigest,
-      mandateDigest,
-      ownerMandateSignature: mandateSignature,
-      response: result
-    });
     const record: RemoteA2ADelegationRecord = {
       id: delegationId,
       tenantId: actor.tenantId,
