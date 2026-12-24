@@ -8,12 +8,12 @@
 
 ## 1. Canonical denomination and liability
 
-- 1 TOMAN = 10 IRR.
+- 1 TOMAN = 1,000 IRR.
 - TOMAN has 18 decimals.
 - `totalSupply()` is in TOMAN base units.
 - Reserve valuations are 18-decimal IRR WAD.
 - TOMAN liability in IRR WAD is `totalSupply * 10`.
-- Backing converted to TOMAN base units is `eligibleBackingIrrWad / 10`, rounded down.
+- Backing converted to TOMAN base units is `eligibleBackingIrrWad / 1,000`, rounded down.
 
 The contract exposes:
 

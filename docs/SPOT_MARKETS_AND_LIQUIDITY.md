@@ -84,7 +84,7 @@ Before initializing a pool:
 6. Present the oracle pair configuration, sources/quorums, latest observations, quote token, token order/decimals, fee tier, tick range, raw amounts and minimum amounts for approval through both governance chambers.
 7. Initialize the pool and mint the position only through the vault. The vault checks that the live pool `slot0` is within the approved price deviation (maximum policy cap: 1,000 BPS, or 10%; a tighter bound is preferable where the market supports it).
 
-The canonical liability denomination remains **1 TOMAN = 10 IRR**. An LP price is a market quote and does not create an unconditional peg guarantee. Pool price can diverge from redemption value and arbitrage can occur.
+The canonical liability denomination remains **1 TOMAN = 1,000 IRR**. An LP price is a market quote and does not create an unconditional peg guarantee. Pool price can diverge from redemption value and arbitrage can occur.
 
 No TOMAN/USDT starting ratio, liquidity quantity, fee tier, slippage limit or liquidity budget is pre-approved in this repository. Do not select arbitrary amounts or fund a pool just to make a deployment appear complete.
 

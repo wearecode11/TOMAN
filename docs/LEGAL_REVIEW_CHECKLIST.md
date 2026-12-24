@@ -9,7 +9,7 @@ Before any public Smart Commerce launch or real TOMAN funding, qualified counsel
 - Confirm whether TOMAN and the escrow service are regulated payment, e-money, stored-value, virtual-asset, custody, exchange, remittance or other financial services in each target jurisdiction.
 - Identify who legally issues TOMAN, who holds reserve assets, who operates the exchange/market, who provides redemption, who operates the commerce escrow and who is merchant of record.
 - Confirm whether the commerce service is a neutral technology provider, payment intermediary, escrow agent, marketplace or regulated custodian.
-- Review whether the 1 TOMAN = 10 IRR denomination and any reserve/redemption representations are accurate, approved and enforceable.
+- Review whether the 1 TOMAN = 1,000 IRR denomination and any reserve/redemption representations are accurate, approved and enforceable.
 - Review advertising, consumer disclosures, token terms, merchant terms, refund rights and risk disclosures. Do not promise guaranteed delivery, refund, redemption or legal finality beyond the deployed contract and external services.
 
 ## Merchant and consumer terms

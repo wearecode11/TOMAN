@@ -11,8 +11,8 @@ The first required reference is:
 - Pair ID: **IRR_PER_USDT**
 - Orientation: **IRR per one whole USDT**
 - Unit: 18-decimal fixed-point (1 USDT = P × 10^18 IRR base units)
-- Indicative price: **USDT per TOMAN = 10 / IRR-per-USDT**
-- Project denomination: **1 TOMAN = 10 IRR**.
+- Indicative price: **USDT per TOMAN = 1,000 / IRR-per-USDT**
+- Project denomination: **1 TOMAN = 1,000 IRR**.
 
 Additional pair IDs must be separately defined and configured. In particular, DotOne's DOTO/USDT quote is **USDT per DOTO**, not IRR per USDT. It must use a distinct pair such as **USDT_PER_DOTO** and must never be submitted under IRR_PER_USDT.
 
