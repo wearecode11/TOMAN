@@ -293,7 +293,9 @@ test("A2A browser handoff is tenant-bound, short-lived and consumable exactly on
     tenantId: actor.tenantId,
     ownerId: actor.subject,
     integrationId: "partner-agent",
-    taskDigest: expectedTaskDigest
+    taskDigest: expectedTaskDigest,
+    mandateStatus: "owner_signed",
+    mandateSignature: { algorithm: "ECDSA-P256-SHA256", keyId: "b".repeat(64), nonce: randomUUID(), signature: "test", signedAt: new Date().toISOString(), signedPayloadDigest: "c".repeat(64) }
   });
   await service.recordOwnerSigningHandoffResult(actor, handoff.handoffId, delegationId);
   const status = await service.getOwnerSigningHandoffStatus(actor, handoff.handoffId);
