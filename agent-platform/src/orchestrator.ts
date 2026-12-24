@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { AgentArtifactMetadata, AgentArtifactRecord, AgentChatResult, ConversationRecord, Principal, ProviderMessage } from "./types.ts";
 import type { AgentStore } from "./store.ts";
-import type { ModelProvider } from "./provider.ts";
+import type { ModelProvider, TextDeltaHandler } from "./provider.ts";
 import { ToolRegistry } from "./tools.ts";
 import { selectSpecialists } from "./agents.ts";
 
@@ -60,7 +60,26 @@ export class AgentOrchestrator {
     private readonly tools: ToolRegistry
   ) {}
 
-  async chat(actor: Principal, input: { message: string; conversationId?: string }): Promise<AgentChatResult> {
+  private async coordinatorCompletion(
+    messages: ProviderMessage[],
+    tools: Array<Record<string, unknown>>,
+    onTextDelta?: TextDeltaHandler,
+    signal?: AbortSignal
+  ) {
+    if (onTextDelta && this.provider?.streamComplete) {
+      return this.provider.streamComplete(messages, tools, onTextDelta, signal);
+    }
+    const response = await this.provider!.complete(messages, tools);
+    if (onTextDelta && response.content) onTextDelta(response.content);
+    return response;
+  }
+
+  async chat(
+    actor: Principal,
+    input: { message: string; conversationId?: string },
+    onTextDelta?: TextDeltaHandler,
+    signal?: AbortSignal
+  ): Promise<AgentChatResult> {
     if (!this.provider) throw new Error("MODEL_PROVIDER_NOT_CONFIGURED");
     const text = safeMessage(input.message);
     const conversationId = input.conversationId ?? randomUUID();
@@ -154,7 +173,7 @@ export class AgentOrchestrator {
 
     while (steps < 4) {
       steps += 1;
-      const response = await this.provider.complete(providerMessages, this.tools.modelTools(actor));
+      const response = await this.coordinatorCompletion(providerMessages, this.tools.modelTools(actor), onTextDelta, signal);
       if (response.toolCalls.length === 0) {
         finalMessage = response.content?.trim() ?? "";
         break;
@@ -244,7 +263,7 @@ export class AgentOrchestrator {
     }
 
     if (!finalMessage) {
-      const response = await this.provider.complete(providerMessages, []);
+      const response = await this.coordinatorCompletion(providerMessages, [], onTextDelta, signal);
       finalMessage = response.content?.trim() ?? "";
     }
     if (!finalMessage) finalMessage = "در حال حاضر پاسخ متنی معتبری از ارائه‌دهنده مدل دریافت نشد. لطفاً درخواست را دوباره ارسال کنید.";
