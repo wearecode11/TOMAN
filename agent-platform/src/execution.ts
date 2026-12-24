@@ -280,7 +280,7 @@ export class ExecutionGateway {
     if (Date.parse(approval.expiresAt) <= Date.now()) {
       throw new PermanentExecutionError("APPROVAL_EXPIRED_BEFORE_EXECUTION");
     }
-    if (approvalDigest(approval) !== payload.approvalDigest) {
+    if (approvalExecutionDigest(approval) !== payload.approvalDigest) {
       throw new PermanentExecutionError("APPROVAL_PARAMETERS_CHANGED");
     }
     const executor = this.executors.get(approval.toolName);

@@ -706,11 +706,15 @@ export async function createAgentPlatform(
 
   const publicBaseUrl = env.AGENT_PUBLIC_BASE_URL ?? "";
   if (publicBaseUrl) mountA2A(app, orchestrator, authenticator, publicBaseUrl.replace(/\/$/, ""), store);
-  if (env.AGENT_MCP_RESOURCE_URL && env.AGENT_OAUTH_METADATA_JSON) {
-    mountMcp(app, authenticator, legal, tools, {
-      resourceUrl: env.AGENT_MCP_RESOURCE_URL,
-      oauthMetadataJson: env.AGENT_OAUTH_METADATA_JSON
-    });
+  if (env.AGENT_MCP_RESOURCE_URL || env.AGENT_OAUTH_METADATA_JSON) {
+    mountMcp(app, authenticator, tools, {
+      resourceUrl: env.AGENT_MCP_RESOURCE_URL ?? "",
+      oauthMetadataJson: env.AGENT_OAUTH_METADATA_JSON ?? "",
+      expectedIssuer: authConfig.issuer,
+      expectedAudience: authConfig.audience,
+      nodeEnv: authConfig.nodeEnv,
+      allowPreconfiguredOAuthClient: env.AGENT_OAUTH_PRECONFIGURED_CLIENT === "true"
+    }, store, orchestrator, execution, workerEnabled);
   }
   if (env.NODE_ENV === "production" && !publicBaseUrl) {
     await store.close();
@@ -730,7 +734,8 @@ export async function createAgentPlatform(
       message === "A2A_OWNER_KEY_CHALLENGE_EXPIRED" ? 410 :
       message === "A2A_OWNER_KEY_CHALLENGE_USED" || message === "A2A_OWNER_SIGNING_KEY_ALREADY_CONFIGURED" ||
       message === "A2A_MANDATE_SIGNATURE_REPLAYED" || message === "WORKFLOW_REVISION_CONFLICT" ? 409 :
-      message === "REMOTE_A2A_CALLBACK_TASK_ID_MISMATCH" ? 409 :
+      message === "REMOTE_A2A_CALLBACK_TASK_ID_MISMATCH" || message === "APPROVAL_DIGEST_CONFLICT" ||
+      message === "APPROVAL_DECISION_CONFLICT" ? 409 :
       message === "MODEL_PROVIDER_NOT_CONFIGURED" || message === "EXECUTOR_NOT_CONFIGURED" || message === "EXECUTION_WORKER_DISABLED" ? 503 :
       422;
     if (status >= 500) {
