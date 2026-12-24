@@ -1254,6 +1254,33 @@ async function openRemoteA2ACreationForm(): Promise<void> {
     }
     submit.disabled = true;
     try {
+      const signingStatus = await request<LocalA2AOwnerSigningKeyStatus>(
+        "/v1/integrations/a2a/mandate-keys/active"
+      );
+      if (!signingStatus.configured || !signingStatus.keyId) {
+        throw new Error("ابتدا باید کلید امضای مالک را در همین حساب ثبت کنید.");
+      }
+      const privateKey = await loadA2APrivateKey(signingStatus.keyId);
+      if (!privateKey) {
+        throw new Error("کلید خصوصی این حساب در این مرورگر پیدا نشد؛ بدون آن امکان امضای واگذاری وجود ندارد.");
+      }
+      const mandateNonce = crypto.randomUUID();
+      const mandate = {
+        purpose: purposeInput.value,
+        dataClasses,
+        allowedOutputs,
+        expiresAt: new Date(Date.now() + Number(expirySelect.value) * 60 * 60_000).toISOString(),
+        maxOutputCharacters
+      };
+      const signed = await signA2ADelegation({
+        privateKey,
+        tenantId: signingStatus.tenantId,
+        ownerId: signingStatus.ownerId,
+        integrationId: agentSelect.value,
+        task: taskInput.value,
+        mandateNonce,
+        mandate
+      });
       const result = await request<{ delegationId: string; remoteTaskId: string; pushNotifications: string }>(
         `/v1/integrations/a2a/${encodeURIComponent(agentSelect.value)}/tasks`,
         {
@@ -1262,13 +1289,9 @@ async function openRemoteA2ACreationForm(): Promise<void> {
             task: taskInput.value,
             confirmExternalDataSharing: true,
             confirmMandate: true,
-            mandate: {
-              purpose: purposeInput.value,
-              dataClasses,
-              allowedOutputs,
-              expiresAt: new Date(Date.now() + Number(expirySelect.value) * 60 * 60_000).toISOString(),
-              maxOutputCharacters
-            }
+            mandate,
+            mandateNonce,
+            ownerSignature: { keyId: signingStatus.keyId, signature: signed.signature }
           })
         }
       );
