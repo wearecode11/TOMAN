@@ -167,22 +167,27 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function collectText(result: unknown, maximumCharacters = 32_000): string[] {
   if (!isRecord(result)) return [];
-  const collections: Array<{ parts?: Array<{ content?: { $case?: string; value?: string } }> }> = [];
-  if ("messageId" in result && "parts" in result) {
-    collections.push(result as { parts?: Array<{ content?: { $case?: string; value?: string } }> });
-  }
-  if ("parts" in result) collections.push(result as { parts?: Array<{ content?: { $case?: string; value?: string } }> });
+  type TextPart = { text?: string; content?: { $case?: string; value?: string } };
+  type PartsRecord = { parts?: TextPart[] };
+  const collections: PartsRecord[] = [];
+  if ("messageId" in result && "parts" in result) collections.push(result as PartsRecord);
+  if ("parts" in result) collections.push(result as PartsRecord);
   if (isRecord(result.artifact) && Array.isArray(result.artifact.parts)) {
-    collections.push(result.artifact as { parts?: Array<{ content?: { $case?: string; value?: string } }> });
+    collections.push(result.artifact as PartsRecord);
   }
-  if (Array.isArray(result.artifacts)) collections.push(...result.artifacts as Array<{ parts?: Array<{ content?: { $case?: string; value?: string } }> }>);
-  if (Array.isArray(result.history)) collections.push(...result.history as Array<{ parts?: Array<{ content?: { $case?: string; value?: string } }> }>);
+  if (Array.isArray(result.artifacts)) collections.push(...result.artifacts as PartsRecord[]);
+  if (Array.isArray(result.history)) collections.push(...result.history as PartsRecord[]);
   const output: string[] = [];
   let remaining = Math.max(0, Math.min(32_000, maximumCharacters));
   for (const item of collections) {
     for (const part of item.parts ?? []) {
-      if (part.content?.$case !== "text" || typeof part.content.value !== "string" || remaining <= 0) continue;
-      const value = part.content.value.slice(0, Math.min(8_000, remaining));
+      const rawText = typeof part.text === "string"
+        ? part.text
+        : part.content?.$case === "text" && typeof part.content.value === "string"
+          ? part.content.value
+          : undefined;
+      if (rawText === undefined || remaining <= 0) continue;
+      const value = rawText.slice(0, Math.min(8_000, remaining));
       if (value) output.push(value);
       remaining -= value.length;
     }
