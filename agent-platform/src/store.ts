@@ -56,7 +56,8 @@ export interface AgentStore {
     options?: AgentStoreCommitOptions
   ): Promise<boolean>;
   list<T>(tenantId: string, ownerId: string, kind: string): Promise<T[]>;
-  commitRemoteA2ACallback(input: RemoteA2ACallbackCommitInput): Promise<"applied" | "stale" | "duplicate">;
+  commitRemoteA2ACallback(input: RemoteA2ACallbackCommitInput): Promise<"applied" | "stale" | "duplicate" | "revoked">;
+  revokeRemoteA2AMandate(input: RemoteA2AMandateRevocationCommitInput): Promise<"revoked" | "already_revoked">;
   appendAudit(event: AgentAuditEvent): Promise<void>;
   close(): Promise<void>;
 }
