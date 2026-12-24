@@ -478,10 +478,12 @@ export class RemoteA2AService {
       actor.tenantId, actor.subject, "a2a-owner-signing-key", "active"
     );
     if (!key || key.tenantId !== actor.tenantId || key.ownerId !== actor.subject) {
-      return { configured: false };
+      return { configured: false, tenantId: actor.tenantId, ownerId: actor.subject };
     }
     return {
       configured: true,
+      tenantId: actor.tenantId,
+      ownerId: actor.subject,
       keyId: key.keyId,
       algorithm: key.algorithm,
       createdAt: key.createdAt
