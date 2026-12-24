@@ -173,8 +173,3 @@ Workflow execution safety invariant: a queued action may start only after the Wo
 - [ ] Validate that counterpart agents actually enforce mandate constraints; TOMAN's signature does not force an external service to obey.
 
 The outbound task API retains explicit polling when the remote agent does not support push notifications. An ambiguous initial SendMessage transport outcome must be reconciled with the remote provider before the user attempts another delegation.
-
-
-
-
-The new task API is an explicit polling implementation only. It does not claim delivery guarantees for remote side effects. An initial submission whose HTTP outcome is ambiguous must be reconciled with the remote provider before the user attempts another delegation.
