@@ -162,7 +162,7 @@ Workflow execution safety invariant: a queued action may start only after the Wo
 - [x] Add Persian UI history for remote delegation records and manual refresh/cancel controls; live automatic polling remains disabled.
 - [x] Add owner-confirmed mandate limits for purpose, declared data classes, allowed output classes, expiry, output cap and fixed non-delegable actions.
 - [x] Add P-256 ECDSA owner-key enrollment with a short-lived challenge, non-extractable browser private key, encrypted server-side public JWK, task/mandate-bound signatures and UUID nonce replay protection.
-- [x] Add separately signed owner mandate revocation, an atomic PostgreSQL record+Audit update and callback/revocation serialization. Local revocation is distinct from a remote CancelTask.
+- [x] Add separately signed owner mandate revocation, an atomic PostgreSQL record+Audit update, callback-route deletion, and serialized callback/polling/revocation state transitions. Local revocation is distinct from a remote CancelTask.
 - [x] Preserve legacy pre-mandate task records as readable/pollable without fabricated signature or mandate metadata.
 
 **Remaining production gates:**
