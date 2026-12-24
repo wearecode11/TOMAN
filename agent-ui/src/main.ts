@@ -1409,6 +1409,21 @@ async function refreshRemoteA2ATasks(): Promise<void> {
   }
 }
 
+remoteOwnerKeyButton.addEventListener("click", async () => {
+  remoteOwnerKeyButton.disabled = true;
+  remoteOwnerKeyButton.textContent = "در حال ایجاد کلید…";
+  try {
+    await setupA2AOwnerSigningKey();
+    await refreshA2AOwnerKeyControls();
+  } catch (error) {
+    remoteTasksList.prepend(element("p", "approval-error",
+      error instanceof Error ? error.message : "راه‌اندازی کلید امضای مالک ناموفق بود."));
+    await refreshA2AOwnerKeyControls().catch(() => undefined);
+  } finally {
+    if (!remoteOwnerKeyButton.disabled) remoteOwnerKeyButton.textContent = "راه‌اندازی کلید امضای مالک";
+  }
+});
+
 remoteTaskCreateButton.addEventListener("click", async () => {
   remoteTaskCreateButton.disabled = true;
   try {
