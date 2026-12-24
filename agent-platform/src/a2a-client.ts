@@ -69,6 +69,44 @@ const remoteAgentSchema = z.object({
 
 type RemoteAgent = z.infer<typeof remoteAgentSchema>;
 
+/**
+ * Adds a bounded, same-origin authenticated transport for outbound A2A calls.
+ * A timeout is surfaced distinctly; callers must not blindly retry SendMessage
+ * because the remote side may have accepted the message before the response was lost.
+ */
+export function createRemoteA2AAuthenticatedFetch(
+  expectedOrigin: string,
+  token: string,
+  timeoutMs = 30_000
+): typeof fetch {
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120_000) {
+    throw new Error("INVALID_REMOTE_A2A_TIMEOUT");
+  }
+  const origin = new URL(expectedOrigin).origin;
+  return async (request, init = {}) => {
+    const requestUrl = request instanceof Request ? request.url : String(request);
+    if (new URL(requestUrl).origin !== origin) {
+      throw new Error("REMOTE_A2A_CROSS_ORIGIN_REQUEST_BLOCKED");
+    }
+    const headers = new Headers(request instanceof Request ? request.headers : undefined);
+    new Headers(init.headers).forEach((value, key) => headers.set(key, value));
+    headers.set("authorization", `Bearer ${token}`);
+    const callerSignal = init.signal ?? (request instanceof Request ? request.signal : undefined);
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    const signal = callerSignal
+      ? AbortSignal.any([callerSignal, timeoutSignal])
+      : timeoutSignal;
+    try {
+      return await fetch(request, { ...init, headers, signal, redirect: "error" });
+    } catch (error) {
+      if (timeoutSignal.aborted && !callerSignal?.aborted) {
+        throw new Error("REMOTE_A2A_REQUEST_TIMEOUT", { cause: error });
+      }
+      throw error;
+    }
+  };
+}
+
 export interface A2ADelegationMandate {
   purpose: string;
   dataClasses: Array<"public" | "business_confidential" | "personal_data">;
@@ -1165,17 +1203,9 @@ export class RemoteA2AService {
     if (!token) throw new Error("REMOTE_A2A_TOKEN_NOT_CONFIGURED");
     if (this.clientBuilder) return this.clientBuilder(agent, token);
 
-    const expectedOrigin = new URL(agent.baseUrl).origin;
-    const authenticatedFetch: typeof fetch = async (request, init = {}) => {
-      const requestUrl = request instanceof Request ? request.url : String(request);
-      if (new URL(requestUrl).origin !== expectedOrigin) {
-        throw new Error("REMOTE_A2A_CROSS_ORIGIN_REQUEST_BLOCKED");
-      }
-      const headers = new Headers(request instanceof Request ? request.headers : undefined);
-      new Headers(init.headers).forEach((value, key) => headers.set(key, value));
-      headers.set("authorization", `Bearer ${token}`);
-      return fetch(request, { ...init, headers, redirect: "error" });
-    };
+    const authenticatedFetch = createRemoteA2AAuthenticatedFetch(
+      new URL(agent.baseUrl).origin, token
+    );
 
     const factory = new ClientFactory(ClientFactoryOptions.createFrom(ClientFactoryOptions.default, {
       transports: [new JsonRpcTransportFactory({ fetchImpl: authenticatedFetch })]
