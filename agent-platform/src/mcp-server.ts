@@ -620,6 +620,40 @@ export function mountMcp(
       }
     );
 
+    register(
+      "toman_a2a_owner_key_challenge",
+      "Start TOMAN A2A owner-key enrollment",
+      "Create a short-lived, single-use challenge for the authenticated owner to enroll a P-256 public signing key. This only creates a challenge; it does not generate or export a private key, sign anything, register a key, or delegate a task. The user must continue in the TOMAN first-party browser signing flow, where the private key is generated and used locally. Never ask the user to paste a private key or signature into ChatGPT.",
+      { type: "object", properties: {}, additionalProperties: false },
+      z.object({}).strict(),
+      ["a2a:delegate"],
+      { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      async () => {
+        const challenge = await remoteA2A.createOwnerSigningKeyChallenge(actor);
+        return {
+          ...challenge,
+          nextStep: "Continue in the authenticated TOMAN browser signing flow. Generate/use the P-256 private key locally, sign the exact challenge message, and submit only the public JWK plus proof signature to the key-registration endpoint. Never send the private key to ChatGPT or the TOMAN server.",
+          securityBoundary: "challenge_only_no_key_generation_no_signature_no_delegation"
+        };
+      },
+      {
+        "openai/toolInvocation/invoking": "Preparing owner-key enrollment challenge",
+        "openai/toolInvocation/invoked": "Owner-key challenge created"
+      },
+      {
+        type: "object",
+        properties: {
+          challengeId: { type: "string" },
+          message: { type: "string" },
+          expiresAt: { type: "string" },
+          nextStep: { type: "string" },
+          securityBoundary: { type: "string" }
+        },
+        required: ["challengeId", "message", "expiresAt", "nextStep", "securityBoundary"],
+        additionalProperties: false
+      }
+    );
+
     const taskLimitSchema = {
       type: "object",
       properties: { limit: { type: "integer", minimum: 1, maximum: 100 } },
