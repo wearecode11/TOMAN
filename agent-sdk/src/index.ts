@@ -197,19 +197,32 @@ export interface A2ACounterpartyMandateAcceptanceInput {
   acceptedAt: string;
 }
 
-export function createA2ACounterpartyMandateAcceptanceMessage(
+export async function createA2ACounterpartyMandateAcceptanceMessage(
   input: A2ACounterpartyMandateAcceptanceInput
-): string {
+): Promise<string> {
   const acceptedTime = Date.parse(input.acceptedAt);
   if (!Number.isFinite(acceptedTime) || !/^[0-9a-f]{64}$/.test(input.taskDigest) ||
       !/^[0-9a-f]{64}$/.test(input.mandateDigest) || !input.ownerMandateSignature) {
     throw new Error("INVALID_A2A_COUNTERPARTY_ACCEPTANCE_INPUT");
   }
-  const ownerMandateSignatureDigest = a2aHex(
-    new Uint8Array(new Uint8Array(0))
+  const ownerMandateSignatureDigestBytes = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(a2aStableJson(input.ownerMandateSignature))
   );
-  void ownerMandateSignatureDigest;
-  return "";
+  const ownerMandateSignatureDigest = a2aHex(new Uint8Array(ownerMandateSignatureDigestBytes));
+  return a2aStableJson({
+    domain: "TOMAN-A2A-MANDATE-ACCEPT-V1",
+    decision: "accept",
+    remoteAgentId: input.remoteAgentId,
+    remoteAgentBaseUrl: input.remoteAgentBaseUrl,
+    tenantId: input.tenantId,
+    ownerId: input.ownerId,
+    remoteTaskId: input.remoteTaskId,
+    taskDigest: input.taskDigest,
+    mandateDigest: input.mandateDigest,
+    ownerMandateSignatureDigest,
+    acceptedAt: new Date(acceptedTime).toISOString()
+  });
 }
 
 export interface A2AOwnerSigningKeyStatus {
