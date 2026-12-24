@@ -32,6 +32,58 @@ const remoteAgentSchema = z.object({
 });
 
 type RemoteAgent = z.infer<typeof remoteAgentSchema>;
+
+export interface A2ADelegationMandate {
+  purpose: string;
+  dataClasses: Array<"public" | "business_confidential" | "personal_data">;
+  allowedOutputs: Array<"analysis" | "draft" | "structured_data" | "status_updates">;
+  expiresAt: string;
+  maxOutputCharacters: number;
+  nonDelegableActions: readonly [
+    "payments", "asset_transfers", "contract_signatures",
+    "government_filings", "blockchain_transactions", "binding_legal_decisions"
+  ];
+}
+
+const mandateInputSchema = z.object({
+  purpose: z.string().trim().min(2).max(500),
+  dataClasses: z.array(z.enum(["public", "business_confidential", "personal_data"])).min(1).max(3),
+  allowedOutputs: z.array(z.enum(["analysis", "draft", "structured_data", "status_updates"])).min(1).max(4),
+  expiresAt: z.string().min(20).max(40),
+  maxOutputCharacters: z.number().int().min(500).max(32_000).default(12_000)
+}).strict();
+
+const NON_DELEGABLE_ACTIONS = [
+  "payments", "asset_transfers", "contract_signatures",
+  "government_filings", "blockchain_transactions", "binding_legal_decisions"
+] as const;
+
+function normalizeMandate(input: unknown, now = Date.now()): A2ADelegationMandate {
+  const parsed = mandateInputSchema.parse(input);
+  const expiry = Date.parse(parsed.expiresAt);
+  if (!Number.isFinite(expiry) || expiry < now + 60_000 || expiry > now + 7 * 24 * 60 * 60_000) {
+    throw new Error("A2A_MANDATE_EXPIRY_OUT_OF_RANGE");
+  }
+  if (new Set(parsed.dataClasses).size !== parsed.dataClasses.length ||
+      new Set(parsed.allowedOutputs).size !== parsed.allowedOutputs.length) {
+    throw new Error("A2A_MANDATE_DUPLICATE_SCOPE");
+  }
+  return {
+    ...parsed,
+    expiresAt: new Date(expiry).toISOString(),
+    nonDelegableActions: NON_DELEGABLE_ACTIONS
+  };
+}
+
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return "[" + value.map(stableJson).join(",") + "]";
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    return "{" + Object.keys(record).sort().map((key) => JSON.stringify(key) + ":" + stableJson(record[key])).join(",") + "}";
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
 type DelegationState =
   | "submitted" | "working" | "input_required" | "completed"
   | "canceled" | "failed" | "rejected" | "unknown" | "message";
