@@ -713,11 +713,6 @@ export class RemoteA2AService {
       signedPayloadDigest
     };
 
-    const agent = this.findAgent(actor, input.integrationId);
-    if (input.skillId && !agent.allowedSkills.includes(input.skillId)) {
-      throw new Error("REMOTE_A2A_SKILL_NOT_ALLOWLISTED");
-    }
-
     const client = await this.createClient(agent);
     const remoteCard = await client.getAgentCard();
     const callbackBaseUrl = this.callbackBaseUrl();
