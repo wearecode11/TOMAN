@@ -172,7 +172,9 @@ export class MemoryAgentStore implements AgentStore {
     event: AgentAuditEvent,
     options: AgentStoreCommitOptions = {}
   ): Promise<boolean> {
-    if (kind !== "workflow" || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1) {
+    if (!["workflow", "tenant-a2a-registration"].includes(kind) ||
+        !Number.isSafeInteger(expectedRevision) || expectedRevision < 1 ||
+        (kind === "tenant-a2a-registration" && ownerId !== "__tenant_a2a_registry__")) {
       throw new Error("INVALID_REVISIONED_RECORD");
     }
     const candidate = value as { id?: unknown; tenantId?: unknown; ownerId?: unknown; revision?: unknown };
@@ -183,7 +185,7 @@ export class MemoryAgentStore implements AgentStore {
     const key = recordKey(tenantId, ownerId, kind, id);
     const current = this.records.get(key) as { revision?: unknown } | undefined;
     if (!current || current.revision !== expectedRevision) return false;
-    if (candidate.revision !== expectedRevision + 1) throw new Error("INVALID_NEXT_WORKFLOW_REVISION");
+    if (candidate.revision !== expectedRevision + 1) throw new Error("INVALID_NEXT_RECORD_REVISION");
     for (const linked of options.linkedRecords ?? []) {
       const row = linked.value as {
         id?: unknown; tenantId?: unknown; ownerId?: unknown;
@@ -559,9 +561,11 @@ export class PostgresAgentStore implements AgentStore {
 
   async put<T>(tenantId: string, ownerId: string, kind: string, id: string, value: T): Promise<void> {
     const sealed = this.seal(value);
-    const revision = kind === "workflow" ? (value as { revision?: unknown }).revision : null;
-    if (kind === "workflow" && (!Number.isSafeInteger(revision) || (revision as number) < 1)) {
-      throw new Error("WORKFLOW_REVISION_METADATA_INVALID");
+    const revision = ["workflow", "tenant-a2a-registration"].includes(kind)
+      ? (value as { revision?: unknown }).revision : null;
+    if (["workflow", "tenant-a2a-registration"].includes(kind) &&
+        (!Number.isSafeInteger(revision) || (revision as number) < 1)) {
+      throw new Error("REVISION_METADATA_INVALID");
     }
     await this.pool.query(
       `INSERT INTO toman_agent_records
@@ -579,9 +583,10 @@ export class PostgresAgentStore implements AgentStore {
     const result = await this.pool.query(
       `INSERT INTO toman_agent_records
         (tenant_id, owner_id, record_kind, record_id, payload_ciphertext, payload_iv, payload_tag, record_revision)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,NULL)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
        ON CONFLICT (tenant_id, owner_id, record_kind, record_id) DO NOTHING`,
-      [tenantId, ownerId, kind, id, sealed.ciphertext, sealed.iv, sealed.tag]
+      [tenantId, ownerId, kind, id, sealed.ciphertext, sealed.iv, sealed.tag,
+        kind === "tenant-a2a-registration" ? (value as { revision: number }).revision : null]
     );
     return result.rowCount === 1;
   }
@@ -596,7 +601,9 @@ export class PostgresAgentStore implements AgentStore {
     event: AgentAuditEvent,
     options: AgentStoreCommitOptions = {}
   ): Promise<boolean> {
-    if (kind !== "workflow" || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1) {
+    if (!["workflow", "tenant-a2a-registration"].includes(kind) ||
+        !Number.isSafeInteger(expectedRevision) || expectedRevision < 1 ||
+        (kind === "tenant-a2a-registration" && ownerId !== "__tenant_a2a_registry__")) {
       throw new Error("INVALID_REVISIONED_RECORD");
     }
     const candidate = value as { id?: unknown; tenantId?: unknown; ownerId?: unknown; revision?: unknown };
