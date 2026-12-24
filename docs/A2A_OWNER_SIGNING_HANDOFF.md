@@ -87,3 +87,11 @@ The outbound A2A JSON-RPC transport is same-origin pinned to the configured part
 This journal provides durable local visibility, not exactly-once delivery. A crash after the remote agent accepts a message but before TOMAN records its response remains ambiguous unless the partner supports lookup/deduplication by the stable message ID. The current protocol deliberately does not retry that request automatically. A production partner contract must define message-ID idempotency or a remote reconciliation lookup before automatic recovery can be enabled.
 
 The transport and journal tests cover same-origin enforcement, bearer injection, redirect rejection, timeout classification, persisted ambiguous outcomes and replay denial. They use a controlled test transport and do not claim a live partner connection or production network test.
+
+## Owner signing-key rotation
+
+The browser must generate a new non-extractable P-256 keypair locally before requesting rotation. It sends only the proposed public JWK to `POST /v1/integrations/a2a/mandate-keys/rotate/challenge`. The returned canonical message is bound to the authenticated tenant and owner, the currently enrolled key ID, a fresh challenge nonce, a five-minute expiry and the exact proposed public JWK. The browser signs this exact message twice: once with the currently enrolled private key and once with the proposed private key. It submits the two base64url ECDSA signatures and challenge ID to `POST /v1/integrations/a2a/mandate-keys/rotate`.
+
+The server verifies both proofs, re-reads the active key and invokes an atomic store operation that locks/compares the old key ID, replaces the encrypted public JWK and writes the audit event in one transaction. Only one concurrent rotation can win. Replayed or expired challenges fail closed. The old key is no longer accepted for new mandates after rotation; existing delegations remain bound to their historical mandate signatures. The private key never leaves the browser.
+
+This procedure requires possession of the old private key and is therefore not account recovery. If the old key is lost, there is intentionally no server-side bypass. Recovery, cross-device synchronization and a separately governed identity-proofing process remain future production gates.
