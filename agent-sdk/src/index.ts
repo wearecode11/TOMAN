@@ -238,41 +238,6 @@ function a2aBase64Url(bytes: Uint8Array): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
 
-export function createA2AMandateSigningMessage(input: A2AMandateSignatureInput): {
-  message: string;
-  taskDigest: string;
-  mandateDigest: string;
-  mandate: A2ADelegationMandate;
-} {
-  const expiry = Date.parse(input.mandate.expiresAt);
-  if (!Number.isFinite(expiry)) throw new Error("INVALID_A2A_MANDATE_EXPIRY");
-  const mandate: A2ADelegationMandate = {
-    purpose: input.mandate.purpose.trim(),
-    dataClasses: [...input.mandate.dataClasses],
-    allowedOutputs: [...input.mandate.allowedOutputs],
-    expiresAt: new Date(expiry).toISOString(),
-    maxOutputCharacters: input.mandate.maxOutputCharacters ?? 12_000,
-    nonDelegableActions: A2A_NON_DELEGABLE_ACTIONS
-  };
-  if (new Set(mandate.dataClasses).size !== mandate.dataClasses.length ||
-      new Set(mandate.allowedOutputs).size !== mandate.allowedOutputs.length ||
-      mandate.maxOutputCharacters < 500 || mandate.maxOutputCharacters > 32_000) {
-    throw new Error("INVALID_A2A_MANDATE");
-  }
-  const taskDigest = a2aHex(new Uint8Array(awaitDigestSyncPlaceholder()));
-  const canonicalTask = JSON.stringify({
-    integrationId: input.integrationId,
-    skillId: input.skillId ?? null,
-    task: input.task
-  });
-  const taskDigestPromise = crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonicalTask));
-  const mandateDigestPromise = crypto.subtle.digest("SHA-256", new TextEncoder().encode(a2aStableJson(mandate)));
-  // This synchronous helper is replaced by createA2AMandateSigningMessageAsync below.
-  void taskDigestPromise;
-  void mandateDigestPromise;
-  return { message: "", taskDigest, mandateDigest: "", mandate };
-}
-
 export async function createA2AMandateSigningMessageAsync(input: A2AMandateSignatureInput): Promise<{
   message: string;
   taskDigest: string;
