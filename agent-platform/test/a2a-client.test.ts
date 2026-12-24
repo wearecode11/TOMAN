@@ -703,7 +703,7 @@ test("remote A2A agent registry is tenant-scoped and does not expose token refer
     entry,
     { ...entry, id: "other-agent", tenantId: "tenant-b", name: "Other Tenant Agent" }
   ]), {}, new MemoryAgentStore());
-  const listed = service.list(actor);
+  const listed = await service.list(actor);
   assert.equal(listed.length, 1);
   assert.equal(listed[0]?.id, "partner-agent");
   assert.equal(JSON.stringify(listed).includes("tokenEnv"), false);
@@ -781,7 +781,7 @@ test("remote A2A registry accepts localhost endpoints for local testing", () => 
   const service = new RemoteA2AService(JSON.stringify([
     { ...entry, baseUrl: "http://127.0.0.1:41241" }
   ]), {}, new MemoryAgentStore());
-  assert.equal(service.list(actor).length, 1);
+  assert.equal((await service.list(actor)).length, 1);
 });
 
 test("remote A2A status responses cannot overwrite a delegation with a different task ID", async () => {
