@@ -19,6 +19,7 @@ import type {
   RemoteA2ATaskSyncCommitInput
 } from "./store.ts";
 import type { Principal } from "./types.ts";
+import { safeRemoteA2AFetch } from "./a2a-safe-transport.ts";
 
 const remoteAcceptancePublicKeySchema = z.object({
   kty: z.literal("EC"),
@@ -74,32 +75,35 @@ type RemoteAgent = z.infer<typeof remoteAgentSchema>;
  * A timeout is surfaced distinctly; callers must not blindly retry SendMessage
  * because the remote side may have accepted the message before the response was lost.
  */
+export type RemoteA2ATransport = (
+  input: RequestInfo | URL,
+  init: RequestInit,
+  token: string,
+  timeoutMs: number
+) => Promise<Response>;
+
 export function createRemoteA2AAuthenticatedFetch(
   expectedOrigin: string,
   token: string,
-  timeoutMs = 30_000
+  timeoutMs = 30_000,
+  transport: RemoteA2ATransport = safeRemoteA2AFetch
 ): typeof fetch {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120_000) {
     throw new Error("INVALID_REMOTE_A2A_TIMEOUT");
   }
   const origin = new URL(expectedOrigin).origin;
-  return async (request, init = {}) => {
-    const requestUrl = request instanceof Request ? request.url : String(request);
-    if (new URL(requestUrl).origin !== origin) {
+  return async (input, init = {}) => {
+    const request = new Request(input, init);
+    if (new URL(request.url).origin !== origin) {
       throw new Error("REMOTE_A2A_CROSS_ORIGIN_REQUEST_BLOCKED");
     }
-    const headers = new Headers(request instanceof Request ? request.headers : undefined);
-    new Headers(init.headers).forEach((value, key) => headers.set(key, value));
-    headers.set("authorization", `Bearer ${token}`);
-    const callerSignal = init.signal ?? (request instanceof Request ? request.signal : undefined);
+    const callerSignal = request.signal;
     const timeoutSignal = AbortSignal.timeout(timeoutMs);
-    const signal = callerSignal
-      ? AbortSignal.any([callerSignal, timeoutSignal])
-      : timeoutSignal;
+    const signal = AbortSignal.any([callerSignal, timeoutSignal]);
     try {
-      return await fetch(request, { ...init, headers, signal, redirect: "error" });
+      return await transport(request, { signal, redirect: "error" }, token, timeoutMs);
     } catch (error) {
-      if (timeoutSignal.aborted && !callerSignal?.aborted) {
+      if (timeoutSignal.aborted && !callerSignal.aborted) {
         throw new Error("REMOTE_A2A_REQUEST_TIMEOUT", { cause: error });
       }
       throw error;
