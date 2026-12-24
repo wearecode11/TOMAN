@@ -288,12 +288,17 @@ test("PostgreSQL A2A callback inbox is encrypted, atomic, replay-safe and monoto
   const artifactBId = createHash("sha256").update("callback-artifact-b").digest("hex");
   const postRevocationEventId = createHash("sha256").update("callback-after-revocation").digest("hex");
   const mandateDigest = "ab".repeat(32);
+  const callbackId = randomUUID();
   t.after(async () => {
     await Promise.allSettled([firstStore.close(), secondStore.close()]);
     await admin.query("DELETE FROM toman_agent_audit WHERE target_id=$1", [delegationId]);
     await admin.query(
       "DELETE FROM toman_agent_records WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='remote-a2a-delegation' AND record_id=$3",
       [tenantId, ownerId, delegationId]
+    );
+    await admin.query(
+      "DELETE FROM toman_agent_records WHERE tenant_id='__system__' AND owner_id='__system__' AND record_kind='remote-a2a-callback-route' AND record_id=$1",
+      [callbackId]
     );
     await admin.query(
       "DELETE FROM toman_agent_records WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='remote-a2a-callback' AND record_id=ANY($3::text[])",
@@ -313,10 +318,23 @@ test("PostgreSQL A2A callback inbox is encrypted, atomic, replay-safe and monoto
     state: "TASK_STATE_SUBMITTED",
     stateCategory: "submitted",
     outputText: [],
+    callbackId,
+    callbackConfigured: true,
+    pushNotifications: "configured",
     mandateDigest,
     mandateStatus: "owner_signed",
     remoteEventTimestamp: undefined,
     updatedAt: new Date().toISOString()
+  });
+  await firstStore.put("__system__", "__system__", "remote-a2a-callback-route", callbackId, {
+    id: callbackId,
+    tenantId,
+    ownerId,
+    integrationId: "partner-agent",
+    delegationId,
+    remoteTaskId: "remote-task-callback-1",
+    tokenHash: "cd".repeat(32),
+    expiresAt: new Date(Date.now() + 60 * 60_000).toISOString()
   });
 
   const makeInput = (id: string, timestamp: string, state: string, bodyText: string) => ({
@@ -449,6 +467,11 @@ test("PostgreSQL A2A callback inbox is encrypted, atomic, replay-safe and monoto
   );
   assert.equal(revokedRecord?.mandateStatus, "revoked");
   assert.equal(revokedRecord?.revokedAt, revokedAt);
+  assert.equal(revokedRecord?.callbackConfigured, false);
+  assert.equal(revokedRecord?.pushNotifications, "failed");
+  assert.equal(await secondStore.get(
+    "__system__", "__system__", "remote-a2a-callback-route", callbackId
+  ), undefined, "mandate revocation must atomically delete the callback credential route");
   const postRevocation = await secondStore.commitRemoteA2ACallback({
     ...makeInput(
       postRevocationEventId,
