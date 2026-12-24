@@ -7,7 +7,8 @@ import {
 } from "@a2a-js/sdk/client";
 import {
   Role, TaskState,
-  type SendMessageRequest, type GetTaskRequest, type CancelTaskRequest
+  type SendMessageRequest, type GetTaskRequest, type CancelTaskRequest,
+  type TaskPushNotificationConfig
 } from "@a2a-js/sdk";
 import type { AgentStore } from "./store.ts";
 import type { Principal } from "./types.ts";
