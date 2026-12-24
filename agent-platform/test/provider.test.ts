@@ -17,7 +17,7 @@ test("OpenAI-compatible streaming provider emits text and reassembles fragmented
     assert.equal(request.stream, true);
     assert.equal(request.model, "test-model");
     const encoder = new TextEncoder();
-    const frames = events.map((event) => `data: ${JSON.stringify(event)}\\n\\n`).concat("data: [DONE]\\n\\n");
+    const frames = events.map((event) => `data: ${JSON.stringify(event)}\n\n`).concat("data: [DONE]\n\n");
     return new Response(new ReadableStream<Uint8Array>({
       start(controller) {
         for (const frame of frames) {
@@ -57,7 +57,7 @@ test("OpenAI-compatible streaming provider rejects malformed event payloads", as
   globalThis.fetch = async () => new Response(
     new ReadableStream<Uint8Array>({
       start(controller) {
-        controller.enqueue(new TextEncoder().encode("data: {not-json}\\n\\n"));
+        controller.enqueue(new TextEncoder().encode("data: {not-json}\n\n"));
         controller.close();
       }
     }),
