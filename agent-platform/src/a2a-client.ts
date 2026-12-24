@@ -1058,33 +1058,37 @@ export class RemoteA2AService {
     const mandateExpired = record.mandate
       ? Date.parse(record.mandate.expiresAt) <= Date.now()
       : false;
-    const mandateRevoked = record.mandateStatus === "revoked";
-    const updated: RemoteA2ADelegationRecord = {
-      ...record,
-      state,
-      stateCategory: stateCategory(state),
-      ...(mandateRevoked ? {} : mandateExpired ? { mandateStatus: "expired" as const } : {
-        outputText: collectText(result, record.mandate?.maxOutputCharacters ?? 32_000)
-      }),
-      updatedAt: now,
-      lastSyncedAt: now
-    };
-    await this.store.put(actor.tenantId, actor.subject, "remote-a2a-delegation", id, updated);
-    await this.store.appendAudit({
-      id: randomUUID(),
+    const sync: RemoteA2ATaskSyncCommitInput = {
       tenantId: actor.tenantId,
-      actorId: actor.subject,
-      agentId: "remote-a2a",
-      eventType: "a2a.remote_task.cancel_requested",
-      targetId: id,
-      inputDigest: createHash("sha256").update(JSON.stringify({
-        integrationId: record.integrationId,
-        remoteTaskId: record.remoteTaskId
-      })).digest("hex"),
-      outcome: "success",
-      createdAt: now
-    });
-    return updated;
+      ownerId: actor.subject,
+      delegationId: id,
+      expectedRemoteTaskId: record.remoteTaskId,
+      patch: {
+        state,
+        stateCategory: stateCategory(state),
+        ...(mandateExpired ? { mandateStatus: "expired" as const } : {
+          outputText: collectText(result, record.mandate?.maxOutputCharacters ?? 32_000)
+        }),
+        updatedAt: now,
+        lastSyncedAt: now
+      },
+      audit: {
+        id: randomUUID(),
+        tenantId: actor.tenantId,
+        actorId: actor.subject,
+        agentId: "remote-a2a",
+        eventType: "a2a.remote_task.cancel_requested",
+        targetId: id,
+        inputDigest: createHash("sha256").update(JSON.stringify({
+          integrationId: record.integrationId,
+          remoteTaskId: record.remoteTaskId
+        })).digest("hex"),
+        outcome: "success",
+        createdAt: now
+      }
+    };
+    await this.store.commitRemoteA2ATaskSync(sync);
+    return this.ownedRecord(actor, id);
   }
 }
 
