@@ -198,6 +198,7 @@ export interface AgentExecutionJob {
   tenantId: string;
   ownerId: string;
   jobType: string;
+  payload: { approvalId: string; approvalDigest: string };
   status: AgentExecutionJobStatus;
   attempts: number;
   maxAttempts: number;
