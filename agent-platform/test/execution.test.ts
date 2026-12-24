@@ -68,6 +68,8 @@ test("execution dispatch binds a durable job to an approved record and is idempo
   assert.equal(saved.status, "succeeded");
   assert.deepEqual(saved.result, { accepted: true, bookingReference: "TEST-REF-1" });
   assert.deepEqual(calls, [approval.id]);
+  assert.ok(store.auditEvents().some((event) => event.eventType === "execution.job_dispatched"));
+  assert.ok(store.auditEvents().some((event) => event.eventType === "execution.job_succeeded"));
   await worker.close();
 });
 
@@ -156,4 +158,35 @@ test("execution dispatch requires the explicit actions:execute scope", async () 
     () => gateway.dispatch({ ...actor, scopes: ["approval:decide"] }, approval.id),
     /INSUFFICIENT_SCOPE:actions:execute/
   );
+});
+
+test("worker refuses an approval that expires after it was queued", async () => {
+  const store = new MemoryAgentStore();
+  const queue = new MemoryAgentJobQueue();
+  let called = false;
+  const executor: ActionExecutor = {
+    toolName: "carrier_booking",
+    async execute() {
+      called = true;
+      return { accepted: true };
+    }
+  };
+  const gateway = new ExecutionGateway(store, queue, [executor]);
+  const approval = await addApprovedAction(store);
+  const job = await gateway.dispatch(actor, approval.id);
+  await store.put(actor.tenantId, actor.subject, "approval", approval.id, {
+    ...approval,
+    expiresAt: new Date(Date.now() - 1_000).toISOString()
+  });
+  const worker = new AgentJobWorker(queue, gateway, {
+    workerId: "expiry-test-worker",
+    leaseMs: 10_000,
+    pollIntervalMs: 100
+  });
+  await worker.processOnce();
+  const saved = await gateway.getJob(actor, job.id);
+  assert.equal(saved.status, "failed");
+  assert.equal(saved.errorCode, "APPROVAL_EXPIRED_BEFORE_EXECUTION");
+  assert.equal(called, false);
+  await worker.close();
 });
