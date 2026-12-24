@@ -511,7 +511,7 @@ contract RedemptionSettlementTest is Test {
         reserves.recordAssetDecrease(
             keccak256("attempt-to-withdraw-reserved-amount"),
             IRR_ID,
-            901,
+            90_001,
             keccak256("unauthorized-reserve-reduction")
         );
     }
