@@ -296,6 +296,66 @@ function appendArtifacts(artifacts: AgentArtifactMetadata[]): void {
   });
 }
 
+function appendWorkflowPlans(toolResults: Array<{ name: string; result: unknown }>): void {
+  for (const item of toolResults) {
+    if (item.name !== "workflow_plan_create" || !item.result || typeof item.result !== "object") continue;
+    const workflow = item.result as {
+      id?: string;
+      title?: string;
+      goal?: string;
+      status?: string;
+      steps?: Array<{ id: string; title: string; status: string; actionClass: string; dependsOn?: string[] }>;
+    };
+    if (typeof workflow.id !== "string" || typeof workflow.title !== "string" || !Array.isArray(workflow.steps)) continue;
+
+    const card = element("section", "workflow-card");
+    card.append(element("div", "workflow-kicker", "برنامه کاری ذخیره شد"));
+    card.append(element("strong", "workflow-title", workflow.title));
+    if (workflow.goal) card.append(element("p", "workflow-goal", workflow.goal));
+    const list = element("ol", "workflow-steps");
+    for (const step of workflow.steps) {
+      const row = element("li", "workflow-step");
+      const title = element("span", "workflow-step-title", step.title);
+      const statusText: Record<string, string> = {
+        pending: "در انتظار شروع",
+        in_progress: "در حال انجام",
+        waiting_for_user: "منتظر اطلاعات شما",
+        waiting_for_approval: "منتظر تأیید انسانی",
+        blocked: "متوقف",
+        completed_reported: "تکمیل به اعلام کاربر"
+      };
+      const meta = element("span", "workflow-step-status", statusText[step.status] ?? step.status);
+      row.append(title, meta);
+      list.append(row);
+    }
+    card.append(list);
+    const note = element("p", "workflow-note", "این برنامه فقط مراحل و وضعیت‌ها را ثبت و پیگیری می‌کند؛ ثبت برنامه یا فعال‌سازی آن به‌تنهایی هیچ پرداخت، رزرو حمل، ارسال دولتی یا تراکنش بلاکچینی را اجرا نمی‌کند.");
+    card.append(note);
+    if (workflow.status === "draft") {
+      const activate = element("button", "workflow-activate", "شروع پیگیری مراحل");
+      activate.type = "button";
+      activate.addEventListener("click", async () => {
+        activate.disabled = true;
+        try {
+          await request(`/v1/workflows/${encodeURIComponent(workflow.id!)}/activate`, {
+            method: "POST",
+            body: JSON.stringify({})
+          });
+          activate.textContent = "پیگیری فعال شد";
+          activate.disabled = true;
+          card.append(element("p", "workflow-note", "گردش‌کار فعال شد. اجرای اقدامات بیرونی همچنان به اتصال مجاز و تأییدهای جداگانه نیاز دارد."));
+        } catch (error) {
+          activate.disabled = false;
+          activate.textContent = "تلاش دوباره";
+          card.append(element("p", "approval-error", error instanceof Error ? error.message : "فعال‌سازی ناموفق بود."));
+        }
+      });
+      card.append(activate);
+    }
+    transcript.append(card);
+  }
+}
+
 function appendApprovals(approvals: AgentApproval[]): void {
   if (!approvals.length) return;
   approvals.forEach((approval) => {
@@ -536,6 +596,7 @@ async function sendMessage(): Promise<void> {
     appendApprovals(result.pendingApprovals);
     appendSpecialistReports(result.specialistReports ?? []);
     appendArtifacts(result.artifacts ?? []);
+    appendWorkflowPlans(result.toolResults ?? []);
     selectedAttachments = [];
     renderAttachmentPanel();
   } catch (error) {
