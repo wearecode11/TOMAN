@@ -286,6 +286,8 @@ test("PostgreSQL A2A callback inbox is encrypted, atomic, replay-safe and monoto
   const staleEventId = createHash("sha256").update("callback-event-stale").digest("hex");
   const artifactAId = createHash("sha256").update("callback-artifact-a").digest("hex");
   const artifactBId = createHash("sha256").update("callback-artifact-b").digest("hex");
+  const postRevocationEventId = createHash("sha256").update("callback-after-revocation").digest("hex");
+  const mandateDigest = "ab".repeat(32);
   t.after(async () => {
     await Promise.allSettled([firstStore.close(), secondStore.close()]);
     await admin.query("DELETE FROM toman_agent_audit WHERE target_id=$1", [delegationId]);
@@ -295,7 +297,7 @@ test("PostgreSQL A2A callback inbox is encrypted, atomic, replay-safe and monoto
     );
     await admin.query(
       "DELETE FROM toman_agent_records WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='remote-a2a-callback' AND record_id=ANY($3::text[])",
-      [tenantId, ownerId, [eventId, staleEventId, artifactAId, artifactBId]]
+      [tenantId, ownerId, [eventId, staleEventId, artifactAId, artifactBId, postRevocationEventId]]
     );
     await admin.end();
   });
@@ -311,6 +313,8 @@ test("PostgreSQL A2A callback inbox is encrypted, atomic, replay-safe and monoto
     state: "TASK_STATE_SUBMITTED",
     stateCategory: "submitted",
     outputText: [],
+    mandateDigest,
+    mandateStatus: "owner_signed",
     remoteEventTimestamp: undefined,
     updatedAt: new Date().toISOString()
   });
@@ -413,4 +417,69 @@ test("PostgreSQL A2A callback inbox is encrypted, atomic, replay-safe and monoto
   );
   assert.equal(audit.rowCount, 4);
   assert.ok(audit.rows.some((row) => row.event_type === "a2a.remote_task.callback_stale"));
+
+  const revokedAt = new Date().toISOString();
+  const revocationDigest = createHash("sha256").update("owner-signed-revocation-proof").digest("hex");
+  const revoked = await firstStore.revokeRemoteA2AMandate({
+    tenantId,
+    ownerId,
+    delegationId,
+    expectedMandateDigest: mandateDigest,
+    revokedAt,
+    revocation: {
+      keyId: "owner-key-test",
+      signature: "test-signature-proof",
+      signedPayloadDigest: revocationDigest
+    },
+    audit: {
+      id: randomUUID(),
+      tenantId,
+      actorId: ownerId,
+      agentId: "remote-a2a",
+      eventType: "a2a.mandate.revoked",
+      targetId: delegationId,
+      inputDigest: revocationDigest,
+      outcome: "success",
+      createdAt: revokedAt
+    }
+  });
+  assert.equal(revoked, "revoked");
+  const revokedRecord = await secondStore.get<Record<string, unknown>>(
+    tenantId, ownerId, "remote-a2a-delegation", delegationId
+  );
+  assert.equal(revokedRecord?.mandateStatus, "revoked");
+  assert.equal(revokedRecord?.revokedAt, revokedAt);
+  const postRevocation = await secondStore.commitRemoteA2ACallback({
+    ...makeInput(
+      postRevocationEventId,
+      new Date(Date.parse(revokedAt) + 1_000).toISOString(),
+      "TASK_STATE_COMPLETED",
+      "late callback after mandate revocation"
+    ),
+    audit: {
+      id: randomUUID(),
+      tenantId,
+      actorId: ownerId,
+      agentId: "remote-a2a",
+      eventType: "a2a.remote_task.callback_received",
+      targetId: delegationId,
+      inputDigest: createHash("sha256").update("late callback after mandate revocation").digest("hex"),
+      outcome: "success",
+      createdAt: new Date().toISOString()
+    }
+  });
+  assert.equal(postRevocation, "revoked");
+  const afterLateEvent = await firstStore.get<Record<string, unknown>>(
+    tenantId, ownerId, "remote-a2a-delegation", delegationId
+  );
+  assert.equal(afterLateEvent?.stateCategory, "working", "a callback after revocation must not change task state");
+  const receiptsAfterRevoke = await firstStore.list<Record<string, unknown>>(
+    tenantId, ownerId, "remote-a2a-callback"
+  );
+  assert.equal(receiptsAfterRevoke.length, 4, "a callback after revocation must not create a receipt");
+  const revocationAudit = await admin.query(
+    "SELECT event_type FROM toman_agent_audit WHERE target_id=$1 AND event_type='a2a.mandate.revoked'",
+    [delegationId]
+  );
+  assert.equal(revocationAudit.rowCount, 1);
 });
