@@ -1212,10 +1212,11 @@ test("outbound A2A transport bounds requests and exposes a distinct timeout erro
     const outbound = createRemoteA2AAuthenticatedFetch(
       "https://agent.example.com/rpc", "test-secret", 10
     );
-    await assert.rejects(
-      () => outbound("https://agent.example.com/rpc", { method: "POST" }),
-      /REMOTE_A2A_REQUEST_TIMEOUT/
-    );
+    const pending = outbound("https://agent.example.com/rpc", { method: "POST" });
+    // AbortSignal.timeout() uses an unreferenced timer in Node. Keep the test
+    // process alive until the timeout fires, then assert the classified error.
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    await assert.rejects(() => pending, /REMOTE_A2A_REQUEST_TIMEOUT/);
   } finally {
     globalThis.fetch = originalFetch;
   }
