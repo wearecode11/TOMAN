@@ -79,7 +79,7 @@ connection or waive per-task mandate acceptance.
 - `GET /v1/admin/a2a/agents`
 - `POST /v1/admin/a2a/agents`
 - `GET /v1/admin/a2a/agents/:id`
-- `GET /v1/admin/a2a/agents/:id/preflight` (records a short-lived proof)
+- `POST /v1/admin/a2a/agents/:id/preflight` (records a short-lived proof)
 - `POST /v1/admin/a2a/agents/:id/activate` (requires explicit confirmation)
 - `PATCH /v1/admin/a2a/agents/:id`
 - `DELETE /v1/admin/a2a/agents/:id`
