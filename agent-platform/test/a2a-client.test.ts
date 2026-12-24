@@ -1270,3 +1270,64 @@ test("ambiguous A2A submission is durably journaled and the signed mandate canno
   );
   assert.equal(sendCalls, 1, "ambiguous sends must not be automatically duplicated");
 });
+
+test("A2A owner signing key rotation requires proofs from both old and proposed keys and is single-use", async () => {
+  const store = new MemoryAgentStore();
+  const service = new RemoteA2AService("[]", {}, store);
+  const enrolled = await signMandateForTest(service, actor, {
+    integrationId: "partner-agent", task: "Enroll owner key", mandate: testMandate()
+  });
+  const proposedPair = await webcrypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]
+  ) as CryptoKeyPair;
+  const exported = await webcrypto.subtle.exportKey("jwk", proposedPair.publicKey);
+  const proposedPublicKeyJwk = {
+    kty: "EC" as const, crv: "P-256" as const, x: exported.x!, y: exported.y!
+  };
+  const challenge = await service.createOwnerSigningKeyRotationChallenge(actor, proposedPublicKeyJwk);
+  const sign = async (key: CryptoKey) => Buffer.from(await webcrypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" }, key, new TextEncoder().encode(challenge.message)
+  )).toString("base64url");
+  const rotated = await service.rotateOwnerSigningKey(actor, {
+    challengeId: challenge.challengeId,
+    currentKeySignature: await sign(enrolled.privateKey),
+    proposedKeySignature: await sign(proposedPair.privateKey)
+  });
+  assert.equal(rotated.previousKeyId, enrolled.keyId);
+  assert.equal(rotated.keyId, challenge.proposedKeyId);
+  const active = await service.getOwnerSigningKey(actor);
+  assert.equal(active.configured, true);
+  assert.equal(active.keyId, challenge.proposedKeyId);
+  await assert.rejects(
+    () => service.rotateOwnerSigningKey(actor, {
+      challengeId: challenge.challengeId,
+      currentKeySignature: await sign(enrolled.privateKey),
+      proposedKeySignature: await sign(proposedPair.privateKey)
+    }),
+    /A2A_OWNER_KEY_CHALLENGE_USED/
+  );
+});
+
+test("A2A owner key rotation fails closed when either proof is invalid", async () => {
+  const service = new RemoteA2AService("[]", {}, new MemoryAgentStore());
+  const enrolled = await signMandateForTest(service, actor, {
+    integrationId: "partner-agent", task: "Enroll owner key", mandate: testMandate()
+  });
+  const proposedPair = await webcrypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]
+  ) as CryptoKeyPair;
+  const exported = await webcrypto.subtle.exportKey("jwk", proposedPair.publicKey);
+  const challenge = await service.createOwnerSigningKeyRotationChallenge(actor, {
+    kty: "EC", crv: "P-256", x: exported.x!, y: exported.y!
+  });
+  await assert.rejects(
+    () => service.rotateOwnerSigningKey(actor, {
+      challengeId: challenge.challengeId,
+      currentKeySignature: enrolled.proofSignature,
+      proposedKeySignature: enrolled.proofSignature
+    }),
+    /A2A_OWNER_KEY_CURRENT_PROOF_INVALID/
+  );
+  const active = await service.getOwnerSigningKey(actor);
+  assert.equal(active.keyId, enrolled.keyId);
+});
