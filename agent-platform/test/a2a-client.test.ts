@@ -334,6 +334,23 @@ test("A2A browser handoff is tenant-bound, short-lived and consumable exactly on
   assert.equal((await service.getOwnerSigningHandoffStatus(actor, expiredHandoff.handoffId)).status, "expired");
 });
 
+test("A2A live preflight fails closed when the remote bearer credential is absent", async () => {
+  const service = new RemoteA2AService(JSON.stringify([{
+    ...entry,
+    mandateAcceptancePublicKeyJwk: { kty: "EC", crv: "P-256", x: "A".repeat(43), y: "B".repeat(43) },
+    mandateAcceptanceRequired: true,
+    agentCardVerificationPublicKeyJwk: { kty: "EC", crv: "P-256", x: "C".repeat(43), y: "D".repeat(43) },
+    agentCardSignatureRequired: true
+  }]), {}, new MemoryAgentStore());
+  const result = await service.preflight(actor, "partner-agent");
+  assert.equal(result.ready, false);
+  assert.equal(result.remoteCardRetrieved, false);
+  assert.equal(result.agentCardSignature, "unreachable");
+  assert.ok(result.blockers.includes("REMOTE_AGENT_CREDENTIAL_MISSING"));
+  assert.ok(result.blockers.includes("SIGNED_MANDATE_ACCEPTANCE_NOT_ENFORCED") === false);
+  assert.ok(result.blockers.includes("SIGNED_AGENT_CARD_NOT_ENFORCED") === false);
+});
+
 test("required A2A Agent Card rejects a signature from a key that is not pinned before sending task data", async () => {
   const signer = await webcrypto.subtle.generateKey(
     { name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]
