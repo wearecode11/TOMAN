@@ -649,6 +649,19 @@ export async function createAgentPlatform(
     res.json({ task });
   }));
 
+  app.post("/v1/integrations/a2a/tasks/:delegationId/revoke-mandate", authenticated, asyncRoute(async (req, res) => {
+    const body = z.object({
+      keyId: z.string().regex(/^[0-9a-f]{64}$/),
+      signature: z.string().min(80).max(100),
+      revokedAt: z.string().min(20).max(40),
+      confirmMandateRevocation: z.literal(true)
+    }).strict().parse(req.body);
+    const task = await remoteA2A.revokeMandate(
+      req.principal!, routeParam(req, "delegationId"), body
+    );
+    res.json({ task, authority: "revoked_locally", remoteTaskCancellation: "separate_operation" });
+  }));
+
   app.post("/v1/integrations/a2a/tasks/:delegationId/refresh", authenticated, asyncRoute(async (req, res) => {
     requireScopes(req, ["a2a:read"]);
     const task = await remoteA2A.refreshTask(req.principal!, routeParam(req, "delegationId"));
