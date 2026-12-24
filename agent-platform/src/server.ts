@@ -714,7 +714,7 @@ export async function createAgentPlatform(
       expectedAudience: authConfig.audience,
       nodeEnv: authConfig.nodeEnv,
       allowPreconfiguredOAuthClient: env.AGENT_OAUTH_PRECONFIGURED_CLIENT === "true"
-    }, store, orchestrator, execution, workerEnabled);
+    }, store, orchestrator, remoteA2A, execution, workerEnabled);
   }
   if (env.NODE_ENV === "production" && !publicBaseUrl) {
     await store.close();

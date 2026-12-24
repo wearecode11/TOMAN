@@ -8,6 +8,7 @@ import { LegalKnowledgeService } from "../src/legal.ts";
 import { ToolRegistry } from "../src/tools.ts";
 import { readAuthConfig, TokenAuthenticator } from "../src/auth.ts";
 import { mountMcp } from "../src/mcp-server.ts";
+import type { RemoteA2AService, RemoteA2ADelegationRecord } from "../src/a2a-client.ts";
 import type { Principal } from "../src/types.ts";
 import { resolveStableMcpProfile, validateMcpOAuthConfiguration } from "../src/mcp-server.ts";
 
@@ -78,7 +79,7 @@ test("MCP HTTP endpoint publishes OAuth resource metadata, ChatGPT tool scopes a
   const address = httpServer.address() as AddressInfo;
   const resourceUrl = `http://127.0.0.1:${address.port}/mcp`;
   const issuer = "https://identity.example.com/";
-  const scopes = ["agent:chat", "legal:read", "contracts:draft", "commerce:request", "approval:read", "approval:decide"];
+  const scopes = ["agent:chat", "legal:read", "contracts:draft", "commerce:request", "approval:read", "approval:decide", "a2a:read", "a2a:cancel"];
   const authenticator = new TokenAuthenticator(readAuthConfig({
     NODE_ENV: "development",
     AGENT_DEV_BEARER_TOKEN: "mcp-integration-test-token",
@@ -98,6 +99,60 @@ test("MCP HTTP endpoint publishes OAuth resource metadata, ChatGPT tool scopes a
     artifacts: [],
     attachments: []
   }) };
+  const a2aRecord = {
+    id: "delegation-mcp-test",
+    tenantId: "tenant-mcp-test",
+    ownerId: "user-mcp-test",
+    integrationId: "partner-reviewer",
+    remoteTaskId: "remote-task-mcp-test",
+    contextId: "context-mcp-test",
+    resourceType: "task" as const,
+    state: "TASK_STATE_WORKING",
+    stateCategory: "working" as const,
+    taskDigest: "a".repeat(64),
+    mandateStatus: "owner_signed" as const,
+    counterpartyAcceptanceRequired: true,
+    counterpartyAcceptanceStatus: "accepted" as const,
+    outputText: ["Untrusted remote review result"],
+    trust: "untrusted_external_agent_content" as const,
+    sharingConsent: "explicitly_confirmed" as const,
+    pushNotifications: "configured" as const,
+    callbackCredentialVersion: 1,
+    callbackCredentialStatus: "active" as const,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    lastSyncedAt: new Date().toISOString()
+  } satisfies RemoteA2ADelegationRecord;
+  let cancelCalls = 0;
+  const remoteA2A = {
+    list: () => [{
+      id: "partner-reviewer",
+      name: "Partner Reviewer",
+      baseUrl: "https://agent.example.com",
+      enabled: true,
+      allowedSkills: ["contract-review"],
+      mandateAcceptanceConfigured: true,
+      mandateAcceptanceRequired: true,
+      agentCardVerificationConfigured: true,
+      agentCardSignatureRequired: true
+    }],
+    getOwnerSigningKey: async () => ({
+      configured: true,
+      tenantId: "tenant-mcp-test",
+      ownerId: "user-mcp-test",
+      keyId: "b".repeat(64),
+      algorithm: "ECDSA-P256-SHA256" as const,
+      createdAt: new Date().toISOString()
+    }),
+    listTasks: async () => ({ tasks: [a2aRecord] }),
+    getTask: async () => a2aRecord,
+    refreshTask: async () => a2aRecord,
+    cancelTask: async (_actor: Principal, _id: string, confirmed: boolean) => {
+      assert.equal(confirmed, true);
+      cancelCalls += 1;
+      return { ...a2aRecord, state: "TASK_STATE_CANCELED", stateCategory: "canceled" as const };
+    }
+  } as unknown as RemoteA2AService;
   const execution = { configuredExecutors: () => [] };
   const oauthMetadata = {
     issuer,
@@ -114,7 +169,7 @@ test("MCP HTTP endpoint publishes OAuth resource metadata, ChatGPT tool scopes a
       expectedIssuer: issuer,
       expectedAudience: resourceUrl,
       nodeEnv: "development"
-    }, store, orchestrator as never, execution as never, false);
+    }, store, orchestrator as never, remoteA2A, execution as never, false);
 
     const metadataResponse = await fetch(
       `http://127.0.0.1:${address.port}/.well-known/oauth-protected-resource/mcp`
@@ -284,6 +339,55 @@ test("MCP HTTP endpoint publishes OAuth resource metadata, ChatGPT tool scopes a
     assert.equal(draftResult.structuredContent?.risk, "draft_only");
     assert.equal(draftResult.structuredContent?.result.status, "draft_only");
     assert.match(draftResult.structuredContent?.result.content ?? "", /Test services agreement/);
+
+    const a2aAgentListTool = toolListResult.tools.find((tool) => tool.name === "toman_a2a_agents_list");
+    const a2aTasksListTool = toolListResult.tools.find((tool) => tool.name === "toman_a2a_tasks_list");
+    const a2aTaskStatusTool = toolListResult.tools.find((tool) => tool.name === "toman_a2a_task_status");
+    const a2aTaskCancelTool = toolListResult.tools.find((tool) => tool.name === "toman_a2a_task_cancel");
+    assert.ok(a2aAgentListTool);
+    assert.ok(a2aTasksListTool);
+    assert.ok(a2aTaskStatusTool);
+    assert.ok(a2aTaskCancelTool);
+    assert.equal((((a2aTaskCancelTool._meta as Record<string, unknown>).securitySchemes as Array<{scopes:string[]}>)[0]?.scopes[0]), "a2a:cancel");
+
+    const agents = await send({
+      jsonrpc: "2.0", id: 9, method: "tools/call",
+      params: { name: "toman_a2a_agents_list", arguments: {} }
+    }, true);
+    const agentsResult = agents.json.result as {
+      structuredContent?: { agents: Array<{id:string;mandateAcceptanceConfigured:boolean}> };
+    };
+    assert.equal(agentsResult.structuredContent?.agents[0]?.id, "partner-reviewer");
+    assert.equal(agentsResult.structuredContent?.agents[0]?.mandateAcceptanceConfigured, true);
+
+    const tasks = await send({
+      jsonrpc: "2.0", id: 10, method: "tools/call",
+      params: { name: "toman_a2a_tasks_list", arguments: { limit: 10 } }
+    }, true);
+    const tasksResult = tasks.json.result as {
+      structuredContent?: { tasks: Array<Record<string, unknown>>; trust: string };
+    };
+    assert.equal(tasksResult.structuredContent?.trust, "untrusted_external_agent_content");
+    assert.equal(tasksResult.structuredContent?.tasks[0]?.id, "delegation-mcp-test");
+    assert.equal(tasksResult.structuredContent?.tasks[0]?.callbackId, undefined);
+
+    const canceled = await send({
+      jsonrpc: "2.0", id: 11, method: "tools/call",
+      params: {
+        name: "toman_a2a_task_cancel",
+        arguments: {
+          delegationId: "delegation-mcp-test",
+          confirmRemoteCancellation: true,
+          confirmationPhrase: "I CONFIRM CANCELLATION OF THIS TOMAN TASK"
+        }
+      }
+    }, true);
+    const canceledResult = canceled.json.result as {
+      structuredContent?: { task: { stateCategory: string }; remoteOperation: string };
+    };
+    assert.equal(canceledResult.structuredContent?.task.stateCategory, "canceled");
+    assert.equal(canceledResult.structuredContent?.remoteOperation, "cancel_requested_and_remote_task_response_verified");
+    assert.equal(cancelCalls, 1);
 
     const chat = await send({
       jsonrpc: "2.0", id: 8, method: "tools/call",
