@@ -311,6 +311,20 @@ export class RemoteA2AService {
     return factory.createFromUrl(agent.baseUrl);
   }
 
+  private callbackBaseUrl(): string | undefined {
+    const configured = this.env.AGENT_PUBLIC_BASE_URL ?? "";
+    if (!configured) return undefined;
+    const url = new URL(configured);
+    if (url.username || url.password || url.search || url.hash) {
+      throw new Error("AGENT_PUBLIC_BASE_URL must not include credentials, query or fragment");
+    }
+    const local = ["localhost", "127.0.0.1"].includes(url.hostname);
+    if (url.protocol !== "https:" && !(this.env.NODE_ENV !== "production" && local && url.protocol === "http:")) {
+      throw new Error("AGENT_PUBLIC_BASE_URL must use HTTPS for A2A callbacks");
+    }
+    return url.toString().replace(/\/$/, "");
+  }
+
   private async ownedRecord(actor: Principal, id: string): Promise<RemoteA2ADelegationRecord> {
     const record = await this.store.get<RemoteA2ADelegationRecord>(
       actor.tenantId, actor.subject, "remote-a2a-delegation", id
