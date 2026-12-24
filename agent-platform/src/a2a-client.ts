@@ -374,7 +374,7 @@ function verifyCounterpartyAcceptance(input: {
   taskDigest: string;
   mandateDigest: string;
   ownerMandateSignature: NonNullable<RemoteA2ADelegationRecord["mandateSignature"]>;
-  challenge?: RemoteA2ACounterpartyChallenge;
+  challenge: RemoteA2ACounterpartyChallenge | undefined;
   response: unknown;
   now?: number;
 }): {
