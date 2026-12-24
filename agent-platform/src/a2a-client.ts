@@ -494,7 +494,11 @@ export class RemoteA2AService {
     if (!actor.scopes.includes("a2a:read")) throw new Error("INSUFFICIENT_SCOPE:a2a:read");
     return this.agents
       .filter((agent) => agent.tenantId === actor.tenantId)
-      .map(({ id, name, baseUrl, enabled, allowedSkills }) => ({ id, name, baseUrl, enabled, allowedSkills }));
+      .map(({ id, name, baseUrl, enabled, allowedSkills, mandateAcceptancePublicKeyJwk, mandateAcceptanceRequired }) => ({
+        id, name, baseUrl, enabled, allowedSkills,
+        mandateAcceptanceConfigured: Boolean(mandateAcceptancePublicKeyJwk),
+        mandateAcceptanceRequired
+      }));
   }
 
   async getOwnerSigningKey(actor: Principal): Promise<{
