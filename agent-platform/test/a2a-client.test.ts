@@ -245,6 +245,33 @@ test("required A2A Agent Card is verified by an administrator-pinned JWS key bef
   assert.match(delegated.agentCardVerification?.signedPayloadDigest ?? "", /^[0-9a-f]{64}$/);
 });
 
+test("A2A browser handoff is tenant-bound, short-lived and consumable exactly once", async () => {
+  const store = new MemoryAgentStore();
+  const service = new RemoteA2AService(JSON.stringify([entry]), {}, store);
+  const handoff = await service.createOwnerSigningHandoff(actor, {
+    integrationId: "partner-agent",
+    task: "Review the draft agreement and identify termination risks.",
+    mandate: testMandate()
+  });
+  assert.match(handoff.handoffToken, /^[A-Za-z0-9_-]{43}$/);
+  assert.ok(Date.parse(handoff.expiresAt) > Date.now());
+  const otherOwner = { ...actor, subject: "different-user" };
+  await assert.rejects(
+    () => service.consumeOwnerSigningHandoff(otherOwner, handoff.handoffToken),
+    /A2A_HANDOFF_NOT_FOUND/
+  );
+  const consumed = await service.consumeOwnerSigningHandoff(actor, handoff.handoffToken);
+  assert.equal(consumed.integrationId, "partner-agent");
+  assert.equal(consumed.task, "Review the draft agreement and identify termination risks.");
+  assert.equal(consumed.mandate.purpose, testMandate().purpose);
+  await assert.rejects(
+    () => service.consumeOwnerSigningHandoff(actor, handoff.handoffToken),
+    /A2A_HANDOFF_ALREADY_CONSUMED/
+  );
+  const records = await store.list(actor.tenantId, actor.subject, "a2a-delegation-handoff-consumed");
+  assert.equal(records.length, 1);
+});
+
 test("required A2A Agent Card rejects a signature from a key that is not pinned before sending task data", async () => {
   const signer = await webcrypto.subtle.generateKey(
     { name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]
