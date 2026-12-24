@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { MemoryAgentStore } from "../src/store.ts";
 import { WorkflowService } from "../src/workflows.ts";
+import type { WorkflowRecord } from "../src/workflows.ts";
 import type { Principal } from "../src/types.ts";
 
 const actor: Principal = {
@@ -115,7 +116,7 @@ test("workflow steps enforce dependency order and preserve owner-reported comple
     }),
     /WORKFLOW_STEP_CANNOT_BE_REPORTED_COMPLETE/
   );
-  assert.equal((await store.get("tenant-workflows", "workflow-owner", "workflow", workflow.id))?.revision, waiting.revision);
+  assert.equal((await store.get<WorkflowRecord>("tenant-workflows", "workflow-owner", "workflow", workflow.id))?.revision, waiting.revision);
 });
 
 test("workflow can be paused, resumed and cancelled; history remains auditable", async () => {
