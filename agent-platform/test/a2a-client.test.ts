@@ -427,6 +427,14 @@ test("A2A push callbacks use task-scoped Bearer auth, atomic replay protection a
   });
   assert.equal(delegated.pushNotifications, "configured");
   assert.equal(delegated.callbackConfigured, true);
+  assert.equal(delegated.mandateStatus, "owner_signed");
+  assert.equal(delegated.mandateSignature?.algorithm, "ECDSA-P256-SHA256");
+  assert.equal(delegated.mandateSignature?.keyId, signed.keyId);
+  await assert.rejects(() => service.registerOwnerSigningKey(actor, {
+    challengeId: signed.challengeId,
+    publicKeyJwk: signed.publicKeyJwk,
+    proofSignature: signed.proofSignature
+  }), /A2A_OWNER_KEY_CHALLENGE_USED/);
   assert.match(pushConfig?.url ?? "", /^https:\/\/agent-api\.example\.com\/v1\/integrations\/a2a\/callbacks\//);
   assert.equal(pushConfig?.authentication?.scheme, "Bearer");
   const callbackToken = pushConfig?.authentication?.credentials ?? "";
