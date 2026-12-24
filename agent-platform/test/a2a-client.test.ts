@@ -89,7 +89,9 @@ test("delegation requires explicit sharing consent and a dedicated scope before 
   await assert.rejects(() => service.delegate(actor, {
     integrationId: "partner-agent",
     task: "Review this draft contract.",
-    confirmExternalDataSharing: false
+    confirmExternalDataSharing: false,
+    confirmMandate: false,
+    mandate: testMandate()
   }), /A2A_EXTERNAL_SHARING_CONSENT_REQUIRED/);
   await assert.rejects(() => service.delegate({ ...actor, scopes: [] }, {
     integrationId: "partner-agent",
