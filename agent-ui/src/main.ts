@@ -74,6 +74,8 @@ type RemoteA2AMandate = {
 };
 type RemoteA2ATask = {
   id: string;
+  tenantId: string;
+  ownerId: string;
   integrationId: string;
   remoteAgentName: string;
   remoteTaskId: string;
