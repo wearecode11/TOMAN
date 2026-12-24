@@ -1353,7 +1353,11 @@ async function refreshRemoteA2ATasks(): Promise<void> {
         "این واگذاری پیش از ثبت mandate جدید ایجاد شده است؛ محدودهٔ اختیار جدید برای آن ثبت نشده است."));
     }
     const pushLabels: Record<NonNullable<RemoteA2ATask["pushNotifications"]>, string> = {
-      configured: "Push فعال", unsupported: "مقصد Push ندارد", not_configured: "فقط polling", failed: "تنظیم Push ناموفق"
+      configured: "Push فعال",
+      unsupported: "مقصد Push ندارد",
+      not_configured: "فقط polling",
+      failed: "تنظیم Push ناموفق",
+      revoked: "callback با لغو mandate باطل شد"
     };
     card.append(element("p", "remote-a2a-meta",
       `دریافت وضعیت: ${pushLabels[task.pushNotifications ?? "not_configured"]} · سقف خروجی: ${task.mandate?.maxOutputCharacters.toLocaleString("fa-IR") ?? "قدیمی/تعریف‌نشده"} کاراکتر`));
