@@ -499,9 +499,9 @@ export class RemoteA2AService {
     const resource = taskResource(result);
     const now = new Date().toISOString();
     const delegationId = randomUUID();
-    const callbackBaseUrl = resource.resourceType === "task" ? this.callbackBaseUrl() : undefined;
+    const taskCallbackBaseUrl = resource.resourceType === "task" ? callbackBaseUrl : undefined;
     const canPush = Boolean(
-      callbackBaseUrl && remoteCard.capabilities?.pushNotifications === true &&
+      taskCallbackBaseUrl && remoteCard.capabilities?.pushNotifications === true &&
       client.createTaskPushNotificationConfig
     );
     const callbackId = canPush ? randomUUID() : undefined;
