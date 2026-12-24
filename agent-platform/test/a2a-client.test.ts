@@ -349,16 +349,34 @@ test("A2A push callbacks use task-scoped Bearer auth, atomic replay protection a
         taskId: delegated.remoteTaskId,
         artifact: {
           artifactId: "draft-1",
-          parts: [{ content: { $case: "text" as const, value: "A".repeat(900) } }]
+          parts: [{ content: { $case: "text" as const, value: "A".repeat(300) } }]
         }
       }
     }
   };
   const artifactResult = await service.receiveCallback(delegated.callbackId!, `Bearer ${callbackToken}`, artifactEvent);
   assert.equal(artifactResult.status, "applied");
+  const nextArtifactEvent = {
+    payload: {
+      $case: "artifactUpdate",
+      value: {
+        taskId: delegated.remoteTaskId,
+        artifact: {
+          artifactId: "draft-2",
+          parts: [{ content: { $case: "text" as const, value: "B".repeat(300) } }]
+        }
+      }
+    }
+  };
+  const nextArtifactResult = await service.receiveCallback(
+    delegated.callbackId!, `Bearer ${callbackToken}`, nextArtifactEvent
+  );
+  assert.equal(nextArtifactResult.status, "applied");
   const current = await service.getTask(actor, delegated.id);
-  assert.equal(current.outputText.join("").length, 500);
+  const cumulativeOutput = current.outputText.join("");
+  assert.equal(cumulativeOutput.length, 500);
+  assert.equal(cumulativeOutput, "A".repeat(300) + "B".repeat(200));
   assert.equal(current.trust, "untrusted_external_agent_content");
-  assert.equal(store.auditEvents().filter((event) => event.eventType.startsWith("a2a.remote_task.callback")).length, 3);
+  assert.equal(store.auditEvents().filter((event) => event.eventType.startsWith("a2a.remote_task.callback")).length, 4);
 });
 
