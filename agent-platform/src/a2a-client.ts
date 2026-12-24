@@ -631,6 +631,7 @@ export class RemoteA2AService {
       ...(parsed.state ? { state: parsed.state, stateCategory: stateCategory(parsed.state) } : {}),
       ...(parsed.outputText && !expired ? {
         outputText: parsed.outputText,
+        outputLimit: record.mandate.maxOutputCharacters,
         ...(parsed.appendOutputText ? { appendOutputText: true } : {})
       } : {}),
       ...(expired ? { mandateStatus: "expired" as const } : {})
