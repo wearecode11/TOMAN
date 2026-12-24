@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import test from "node:test";
 import { MemoryAgentStore } from "../src/store.ts";
 import { TenantA2ARegistry } from "../src/a2a-registry.ts";
 import type { Principal } from "../src/types.ts";
 
+const publicKey = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).publicKey;
+const exported = publicKey.export({ format: "jwk" });
 const jwk = {
   kty: "EC" as const, crv: "P-256" as const,
-  x: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-  y: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  x: exported.x!, y: exported.y!
 };
 const admin: Principal = {
   subject: "admin-a", tenantId: "tenant-a", scopes: [], roles: ["tenant_admin"]
