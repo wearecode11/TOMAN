@@ -1111,6 +1111,23 @@ async function setupA2AOwnerSigningKey(): Promise<void> {
   const status = await request<LocalA2AOwnerSigningKeyStatus>("/v1/integrations/a2a/mandate-keys/active");
   if (status.configured) throw new Error("برای این حساب قبلاً کلید امضا ثبت شده است؛ این نسخه هنوز چرخش یا بازیابی کلید را ارائه نمی‌کند.");
   if (!globalThis.crypto?.subtle || !globalThis.indexedDB) throw new Error("مرورگر از WebCrypto یا IndexedDB پشتیبانی نمی‌کند.");
+
+  const challenge = await request<{ challengeId: string; message: string; expiresAt: string }>(
+    "/v1/integrations/a2a/mandate-keys/challenge",
+    { method: "POST", body: JSON.stringify({}) }
+  );
+  if (Date.parse(challenge.expiresAt) <= Date.now()) {
+    throw new Error("مهلت چالش ثبت کلید تمام شده است؛ دوباره تلاش کنید.");
+  }
+  const accepted = window.confirm(
+    "ثبت کلید امضای مالک TOMAN\n\n" +
+    "این اقدام یک کلید P-256 غیرقابل‌استخراج در همین مرورگر ایجاد می‌کند. کلید خصوصی به سرور ارسال نمی‌شود.\n\n" +
+    "پیام دقیق مورد امضا:\n" + challenge.message +
+    "\n\nانقضای چالش: " + new Date(challenge.expiresAt).toLocaleString("fa-IR") +
+    "\n\nفقط در صورتی ادامه دهید که این حساب و ثبت کلید را تأیید می‌کنید."
+  );
+  if (!accepted) throw new Error("ثبت کلید توسط کاربر لغو شد.");
+
   const pair = await crypto.subtle.generateKey(
     { name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]
   ) as CryptoKeyPair;
@@ -1120,13 +1137,11 @@ async function setupA2AOwnerSigningKey(): Promise<void> {
   }
   const publicKeyJwk = { kty: "EC" as const, crv: "P-256" as const, x: exported.x, y: exported.y };
   const keyId = await a2aOwnerKeyId(publicKeyJwk);
-  // Persist the non-extractable private CryptoKey before registering its public counterpart.
-  await saveA2APrivateKey(keyId, pair.privateKey);
-  const challenge = await request<{ challengeId: string; message: string; expiresAt: string }>(
-    "/v1/integrations/a2a/mandate-keys/challenge",
-    { method: "POST", body: JSON.stringify({}) }
-  );
   const proofSignature = await signA2AMessage(pair.privateKey, challenge.message);
+
+  // IndexedDB stores the non-extractable CryptoKey; neither private key bytes nor JWK
+  // private parameters are exported or sent to the API.
+  await saveA2APrivateKey(keyId, pair.privateKey);
   const registered = await request<{ keyId: string; configured: true }>(
     "/v1/integrations/a2a/mandate-keys/register",
     {
