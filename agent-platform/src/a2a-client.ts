@@ -824,6 +824,7 @@ export class RemoteA2AService {
     actor: Principal,
     handoffToken: string
   ): Promise<{
+    handoffId: string;
     integrationId: string;
     task: string;
     mandate: {
