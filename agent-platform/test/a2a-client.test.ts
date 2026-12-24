@@ -228,17 +228,18 @@ test("remote A2A status responses cannot overwrite a delegation with a different
   const service = new RemoteA2AService(JSON.stringify([entry]), {
     AGENT_REMOTE_A2A_TOKEN_PARTNER: "secret"
   }, store, async () => client);
+  const mandate = testMandate();
   const signed = await signMandateForTest(service, actor, {
     integrationId: "partner-agent",
     task: "Review this draft contract.",
-    mandate: testMandate()
+    mandate
   });
   const delegated = await service.delegate(actor, {
     integrationId: "partner-agent",
     task: "Review this draft contract.",
     confirmExternalDataSharing: true,
     confirmMandate: true,
-    mandate: testMandate(),
+    mandate,
     mandateNonce: signed.mandateNonce,
     ownerSignature: signed.ownerSignature
   });
@@ -277,11 +278,12 @@ test("delegated A2A tasks persist, refresh and cancel with owner and consent con
     AGENT_REMOTE_A2A_TOKEN_PARTNER: "secret"
   }, store, async () => client);
 
+  const mandate = testMandate();
   const signed = await signMandateForTest(service, actor, {
     integrationId: "partner-agent",
     task: "Review this draft contract.",
     skillId: "contract-review",
-    mandate: testMandate()
+    mandate
   });
   const delegated = await service.delegate(actor, {
     integrationId: "partner-agent",
@@ -289,7 +291,7 @@ test("delegated A2A tasks persist, refresh and cancel with owner and consent con
     skillId: "contract-review",
     confirmExternalDataSharing: true,
     confirmMandate: true,
-    mandate: testMandate(),
+    mandate,
     mandateNonce: signed.mandateNonce,
     ownerSignature: signed.ownerSignature
   });
@@ -391,17 +393,18 @@ test("A2A push callbacks use task-scoped Bearer auth, atomic replay protection a
     AGENT_PUBLIC_BASE_URL: "https://agent-api.example.com"
   }, store, async () => client);
 
+  const mandate = testMandate(500);
   const signed = await signMandateForTest(service, actor, {
     integrationId: "partner-agent",
     task: "Review this draft contract.",
-    mandate: testMandate(500)
+    mandate
   });
   const delegated = await service.delegate(actor, {
     integrationId: "partner-agent",
     task: "Review this draft contract.",
     confirmExternalDataSharing: true,
     confirmMandate: true,
-    mandate: testMandate(500),
+    mandate,
     mandateNonce: signed.mandateNonce,
     ownerSignature: signed.ownerSignature
   });
