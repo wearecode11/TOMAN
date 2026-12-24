@@ -1460,7 +1460,7 @@ export class RemoteA2AService {
     if (input.task.trim().length < 2 || input.task.length > 12_000) throw new Error("INVALID_A2A_TASK_LENGTH");
     const mandate = normalizeMandate(input.mandate);
     const mandateDigest = createHash("sha256").update(stableJson(mandate)).digest("hex");
-    const agent = this.findAgent(actor, input.integrationId);
+    const agent = await this.findAgent(actor, input.integrationId);
     if (input.skillId && !agent.allowedSkills.includes(input.skillId)) {
       throw new Error("REMOTE_A2A_SKILL_NOT_ALLOWLISTED");
     }
@@ -1934,7 +1934,7 @@ export class RemoteA2AService {
     if (finishStatus === "revoked") {
       if (pushStatus === "configured") {
         try {
-          const agent = this.findAgent(actor, record.integrationId);
+          const agent = await this.findAgent(actor, record.integrationId);
           const client = await this.createClient(agent);
           await client.deleteTaskPushNotificationConfig?.({
             tenant: "", id: record.callbackId, taskId: record.remoteTaskId
@@ -2052,7 +2052,7 @@ export class RemoteA2AService {
     if (!actor.scopes.includes("a2a:read")) throw new Error("INSUFFICIENT_SCOPE:a2a:read");
     const record = await this.ownedRecord(actor, id);
     if (record.resourceType !== "task") throw new Error("REMOTE_A2A_RESPONSE_IS_NOT_A_TASK");
-    const agent = this.findAgent(actor, record.integrationId);
+    const agent = await this.findAgent(actor, record.integrationId);
     const client = await this.createClient(agent);
     const remoteTask = await client.getTask({ tenant: "", id: record.remoteTaskId, historyLength: 10 });
     assertRemoteTaskIdentity(remoteTask, record.remoteTaskId);
@@ -2131,7 +2131,7 @@ export class RemoteA2AService {
     if (!["submitted", "working", "input_required"].includes(record.stateCategory)) {
       throw new Error("REMOTE_A2A_TASK_NOT_CANCELLABLE");
     }
-    const agent = this.findAgent(actor, record.integrationId);
+    const agent = await this.findAgent(actor, record.integrationId);
     const client = await this.createClient(agent);
     const result = await client.cancelTask({ tenant: "", id: record.remoteTaskId, metadata: {} });
     assertRemoteTaskIdentity(result, record.remoteTaskId);
