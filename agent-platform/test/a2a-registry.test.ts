@@ -45,6 +45,14 @@ test("tenant registry stores a pinned, disabled-by-default registration without 
   assert.equal((await registry.list(admin)).length, 1);
 });
 
+test("tenant registry cannot activate outbound connections before SSRF-safe transport exists", async () => {
+  const registry = new TenantA2ARegistry(new MemoryAgentStore());
+  await assert.rejects(
+    () => registry.register(admin, { ...input, enabled: true }),
+    /A2A_REGISTRY_ACTIVATION_REQUIRES_PINNED_TRANSPORT/
+  );
+});
+
 test("tenant registry rejects HTTP, IP literal and nonstandard ports", async () => {
   const registry = new TenantA2ARegistry(new MemoryAgentStore());
   await assert.rejects(() => registry.register(admin, { ...input, baseUrl: "http://agents.example.org" }));
