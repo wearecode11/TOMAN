@@ -197,7 +197,7 @@ export class MemoryAgentStore implements AgentStore {
 
   async commitRemoteA2ACallback(
     input: RemoteA2ACallbackCommitInput
-  ): Promise<"applied" | "stale" | "duplicate" | "revoked"> {
+  ): Promise<"applied" | "stale" | "duplicate" | "revoked" | "credential_rotated"> {
     if (!/^[0-9a-f]{64}$/.test(input.eventId) || input.audit.tenantId !== input.tenantId ||
         input.audit.actorId !== input.ownerId || input.audit.targetId !== input.delegationId) {
       throw new Error("INVALID_A2A_CALLBACK_COMMIT");
@@ -593,7 +593,7 @@ export class PostgresAgentStore implements AgentStore {
 
   async commitRemoteA2ACallback(
     input: RemoteA2ACallbackCommitInput
-  ): Promise<"applied" | "stale" | "duplicate" | "revoked"> {
+  ): Promise<"applied" | "stale" | "duplicate" | "revoked" | "credential_rotated"> {
     if (!/^[0-9a-f]{64}$/.test(input.eventId) || input.audit.tenantId !== input.tenantId ||
         input.audit.actorId !== input.ownerId || input.audit.targetId !== input.delegationId) {
       throw new Error("INVALID_A2A_CALLBACK_COMMIT");

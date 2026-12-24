@@ -288,6 +288,9 @@ test("PostgreSQL A2A callback inbox is encrypted, atomic, replay-safe and monoto
   const artifactAId = createHash("sha256").update("callback-artifact-a").digest("hex");
   const artifactBId = createHash("sha256").update("callback-artifact-b").digest("hex");
   const postRevocationEventId = createHash("sha256").update("callback-after-revocation").digest("hex");
+  const inFlightOldCredentialEventId = createHash("sha256").update("callback-in-flight-old-credential").digest("hex");
+  const afterRotationOldCredentialEventId = createHash("sha256").update("callback-after-rotation-old-credential").digest("hex");
+  const newCredentialEventId = createHash("sha256").update("callback-new-credential").digest("hex");
   const mandateDigest = "ab".repeat(32);
   const callbackId = randomUUID();
   t.after(async () => {
@@ -303,7 +306,8 @@ test("PostgreSQL A2A callback inbox is encrypted, atomic, replay-safe and monoto
     );
     await admin.query(
       "DELETE FROM toman_agent_records WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='remote-a2a-callback' AND record_id=ANY($3::text[])",
-      [tenantId, ownerId, [eventId, staleEventId, artifactAId, artifactBId, postRevocationEventId]]
+      [tenantId, ownerId, [eventId, staleEventId, artifactAId, artifactBId, inFlightOldCredentialEventId,
+        afterRotationOldCredentialEventId, newCredentialEventId, postRevocationEventId]]
     );
     await admin.query(
       "DELETE FROM toman_agent_records WHERE tenant_id='__system__' AND owner_id='__system__' AND record_kind='remote-a2a-callback-route' AND record_id=$1",
@@ -325,6 +329,8 @@ test("PostgreSQL A2A callback inbox is encrypted, atomic, replay-safe and monoto
     outputText: [],
     callbackId,
     callbackConfigured: true,
+    callbackCredentialVersion: 1,
+    callbackCredentialStatus: "active",
     pushNotifications: "configured",
     mandateDigest,
     mandateStatus: "owner_signed",
@@ -339,10 +345,14 @@ test("PostgreSQL A2A callback inbox is encrypted, atomic, replay-safe and monoto
     delegationId,
     remoteTaskId: "remote-task-callback-1",
     tokenHash: "cd".repeat(32),
+    credentialVersion: 1,
+    credentialStatus: "active",
     expiresAt: new Date(Date.now() + 60 * 60_000).toISOString()
   });
 
-  const makeInput = (id: string, timestamp: string, state: string, bodyText: string) => ({
+  const makeInput = (
+    id: string, timestamp: string, state: string, bodyText: string, credentialVersion = 1
+  ) => ({
     tenantId,
     ownerId,
     delegationId,
@@ -351,6 +361,7 @@ test("PostgreSQL A2A callback inbox is encrypted, atomic, replay-safe and monoto
     eventDigest: createHash("sha256").update(bodyText).digest("hex"),
     eventType: "statusUpdate",
     eventTimestamp: timestamp,
+    credentialVersion,
     receivedAt: new Date().toISOString(),
     patch: { state, stateCategory: state === "TASK_STATE_WORKING" ? "working" : "submitted" },
     audit: {
@@ -441,6 +452,77 @@ test("PostgreSQL A2A callback inbox is encrypted, atomic, replay-safe and monoto
   assert.equal(audit.rowCount, 4);
   assert.ok(audit.rows.some((row) => row.event_type === "a2a.remote_task.callback_stale"));
 
+  const rotateAudit = {
+    id: randomUUID(),
+    tenantId,
+    actorId: ownerId,
+    agentId: "remote-a2a",
+    eventType: "a2a.callback_credential.rotated",
+    targetId: delegationId,
+    inputDigest: createHash("sha256").update("rotate callback credential version 1 to 2").digest("hex"),
+    outcome: "success" as const,
+    createdAt: new Date().toISOString()
+  };
+  const rotateInput = {
+    tenantId,
+    ownerId,
+    delegationId,
+    callbackId,
+    expectedRemoteTaskId: "remote-task-callback-1",
+    expectedCredentialVersion: 1,
+    nextTokenHash: createHash("sha256").update("new callback bearer secret").digest("hex"),
+    rotatedAt: new Date().toISOString(),
+    audit: rotateAudit
+  };
+  const inFlight = await Promise.all([
+    firstStore.rotateRemoteA2ACallbackCredential(rotateInput),
+    secondStore.commitRemoteA2ACallback(makeInput(
+      inFlightOldCredentialEventId,
+      new Date(Date.parse(eventTimestamp) + 3_000).toISOString(),
+      "TASK_STATE_WORKING",
+      "callback racing credential rotation",
+      1
+    ))
+  ]);
+  assert.deepEqual(inFlight[0], { status: "rotated", credentialVersion: 2 });
+  assert.ok(["applied", "credential_rotated"].includes(inFlight[1]),
+    "an old callback may finish before rotation, or must be rejected after rotation");
+  const rotatedRecord = await secondStore.get<Record<string, unknown>>(
+    tenantId, ownerId, "remote-a2a-delegation", delegationId
+  );
+  const rotatedRoute = await secondStore.get<Record<string, unknown>>(
+    "__system__", "__system__", "remote-a2a-callback-route", callbackId
+  );
+  assert.equal(rotatedRecord?.callbackCredentialVersion, 2);
+  assert.equal(rotatedRecord?.callbackCredentialStatus, "active");
+  assert.equal(rotatedRoute?.credentialVersion, 2);
+  assert.equal(rotatedRoute?.credentialStatus, "active");
+  assert.equal(rotatedRoute?.tokenHash, rotateInput.nextTokenHash);
+  assert.notEqual(rotatedRoute?.tokenHash, "cd".repeat(32));
+
+  const oldAfterRotation = await secondStore.commitRemoteA2ACallback(makeInput(
+    afterRotationOldCredentialEventId,
+    new Date(Date.parse(eventTimestamp) + 4_000).toISOString(),
+    "TASK_STATE_WORKING",
+    "old callback bearer after rotation",
+    1
+  ));
+  assert.equal(oldAfterRotation, "credential_rotated");
+  const newVersionAccepted = await firstStore.commitRemoteA2ACallback(makeInput(
+    newCredentialEventId,
+    new Date(Date.parse(eventTimestamp) + 5_000).toISOString(),
+    "TASK_STATE_WORKING",
+    "new callback bearer after rotation",
+    2
+  ));
+  assert.equal(newVersionAccepted, "applied");
+  const auditAfterRotation = await admin.query(
+    "SELECT event_type FROM toman_agent_audit WHERE target_id=$1 AND event_type LIKE 'a2a.remote_task.callback%'",
+    [delegationId]
+  );
+  assert.ok(auditAfterRotation.rowCount === 5 || auditAfterRotation.rowCount === 6,
+    "only callbacks committed before or with the active credential version should be audited");
+
   const revokedAt = new Date().toISOString();
   const revocationDigest = createHash("sha256").update("owner-signed-revocation-proof").digest("hex");
   const revoked = await firstStore.revokeRemoteA2AMandate({
@@ -473,6 +555,8 @@ test("PostgreSQL A2A callback inbox is encrypted, atomic, replay-safe and monoto
   assert.equal(revokedRecord?.mandateStatus, "revoked");
   assert.equal(revokedRecord?.revokedAt, revokedAt);
   assert.equal(revokedRecord?.callbackConfigured, false);
+  assert.equal(revokedRecord?.callbackCredentialStatus, "revoked");
+  assert.equal(revokedRecord?.callbackCredentialVersion, 2);
   assert.equal(revokedRecord?.pushNotifications, "revoked");
   assert.equal(await secondStore.get(
     "__system__", "__system__", "remote-a2a-callback-route", callbackRouteId
