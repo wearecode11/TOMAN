@@ -13,6 +13,8 @@ import {
 import type {
   AgentStore,
   RemoteA2ACallbackCommitInput,
+  RemoteA2ACallbackCredentialRotationCommitInput,
+  RemoteA2ACallbackCredentialRotationStatusCommitInput,
   RemoteA2AMandateRevocationCommitInput,
   RemoteA2ATaskSyncCommitInput
 } from "./store.ts";
@@ -135,6 +137,7 @@ interface RemoteA2AClientLike {
   getTask(request: GetTaskRequest): Promise<unknown>;
   cancelTask(request: CancelTaskRequest): Promise<unknown>;
   createTaskPushNotificationConfig?: ((request: TaskPushNotificationConfig) => Promise<unknown>) | undefined;
+  deleteTaskPushNotificationConfig?: ((request: { tenant: string; id: string; taskId: string }) => Promise<void>) | undefined;
 }
 
 export interface RemoteAgentSummary {
@@ -217,6 +220,9 @@ export interface RemoteA2ADelegationRecord {
   pushNotifications?: "configured" | "unsupported" | "not_configured" | "failed" | "revoked";
   callbackId?: string;
   callbackConfigured?: boolean;
+  callbackCredentialVersion?: number;
+  callbackCredentialStatus?: "active" | "revoked";
+  callbackCredentialRotatedAt?: string;
   remoteEventTimestamp?: string;
   lastCallbackAt?: string;
   createdAt: string;
@@ -232,11 +238,14 @@ interface RemoteA2ACallbackRoute {
   delegationId: string;
   remoteTaskId: string;
   tokenHash: string;
+  credentialVersion?: number;
+  credentialStatus?: "active" | "revoked";
+  rotatedAt?: string;
   expiresAt: string;
 }
 
 export interface RemoteA2ACallbackResult {
-  status: "applied" | "stale" | "duplicate" | "revoked";
+  status: "applied" | "stale" | "duplicate" | "revoked" | "credential_rotated";
   delegationId: string;
   eventType: string;
 }
@@ -1119,7 +1128,10 @@ export class RemoteA2AService {
       trust: "untrusted_external_agent_content",
       sharingConsent: "explicitly_confirmed",
       pushNotifications: canPush ? "failed" : taskCallbackBaseUrl ? "unsupported" : "not_configured",
-      ...(callbackId ? { callbackId, callbackConfigured: false } : {}),
+      ...(callbackId ? {
+        callbackId, callbackConfigured: false,
+        callbackCredentialVersion: 1, callbackCredentialStatus: "active" as const
+      } : {}),
       createdAt: now,
       updatedAt: now,
       ...(resource.resourceType === "task" ? { lastSyncedAt: now } : {})
@@ -1135,6 +1147,8 @@ export class RemoteA2AService {
         delegationId: record.id,
         remoteTaskId: record.remoteTaskId,
         tokenHash: callbackTokenHash,
+        credentialVersion: 1,
+        credentialStatus: "active",
         expiresAt: mandate.expiresAt
       };
       await this.store.put("__system__", "__system__", "remote-a2a-callback-route", callbackId, route);
@@ -1245,6 +1259,142 @@ export class RemoteA2AService {
     return this.ownedRecord(actor, id);
   }
 
+  async rotateCallbackCredential(
+    actor: Principal,
+    id: string,
+    input: { expectedVersion: number; confirmCredentialRotation: true }
+  ): Promise<{
+    task: RemoteA2ADelegationRecord;
+    callbackCredential: { callbackId: string; version: number; token: string };
+    pushNotifications: "configured" | "failed";
+  }> {
+    if (!actor.scopes.includes("a2a:delegate")) throw new Error("INSUFFICIENT_SCOPE:a2a:delegate");
+    if (input.confirmCredentialRotation !== true ||
+        !Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1) {
+      throw new Error("INVALID_A2A_CALLBACK_CREDENTIAL_ROTATION");
+    }
+    const record = await this.ownedRecord(actor, id);
+    if (record.mandateStatus === "revoked" || record.callbackCredentialStatus === "revoked") {
+      throw new Error("REMOTE_A2A_MANDATE_REVOKED");
+    }
+    if (record.resourceType !== "task" || !record.callbackId) {
+      throw new Error("REMOTE_A2A_CALLBACK_NOT_CONFIGURED");
+    }
+    const route = await this.store.get<RemoteA2ACallbackRoute>(
+      "__system__", "__system__", "remote-a2a-callback-route", record.callbackId
+    );
+    if (!route || route.delegationId !== record.id || route.remoteTaskId !== record.remoteTaskId ||
+        route.tenantId !== record.tenantId || route.ownerId !== record.ownerId) {
+      throw new Error("REMOTE_A2A_CALLBACK_NOT_FOUND");
+    }
+    if (route.credentialStatus === "revoked") throw new Error("REMOTE_A2A_CALLBACK_CREDENTIAL_REVOKED");
+    const currentVersion = record.callbackCredentialVersion ?? route.credentialVersion ?? 1;
+    if (currentVersion !== input.expectedVersion) throw new Error("REMOTE_A2A_CALLBACK_CREDENTIAL_VERSION_CONFLICT");
+
+    const token = randomBytes(32).toString("base64url");
+    const nextTokenHash = createHash("sha256").update(token).digest("hex");
+    const rotatedAt = new Date().toISOString();
+    const auditBase = {
+      id: randomUUID(),
+      tenantId: actor.tenantId,
+      actorId: actor.subject,
+      agentId: "remote-a2a",
+      targetId: record.id,
+      inputDigest: createHash("sha256").update(stableJson({
+        callbackId: record.callbackId,
+        expectedVersion: input.expectedVersion,
+        nextVersion: input.expectedVersion + 1
+      })).digest("hex"),
+      createdAt: rotatedAt
+    };
+    const rotationInput: RemoteA2ACallbackCredentialRotationCommitInput = {
+      tenantId: actor.tenantId,
+      ownerId: actor.subject,
+      delegationId: record.id,
+      callbackId: record.callbackId,
+      expectedRemoteTaskId: record.remoteTaskId,
+      expectedCredentialVersion: input.expectedVersion,
+      nextTokenHash,
+      rotatedAt,
+      audit: { ...auditBase, eventType: "a2a.callback_credential.rotated", outcome: "success" }
+    };
+    const rotation = await this.store.rotateRemoteA2ACallbackCredential(rotationInput);
+    if (rotation.status === "conflict") throw new Error("REMOTE_A2A_CALLBACK_CREDENTIAL_VERSION_CONFLICT");
+    if (rotation.status === "revoked") throw new Error("REMOTE_A2A_CALLBACK_CREDENTIAL_REVOKED");
+    if (rotation.status !== "rotated") throw new Error("REMOTE_A2A_CALLBACK_NOT_FOUND");
+
+    let pushStatus: "configured" | "failed" = "failed";
+    try {
+      const agent = this.findAgent(actor, record.integrationId);
+      const client = await this.createClient(agent);
+      if (!client.createTaskPushNotificationConfig || !client.deleteTaskPushNotificationConfig) {
+        throw new Error("REMOTE_A2A_PUSH_CREDENTIAL_ROTATION_UNSUPPORTED");
+      }
+      await client.deleteTaskPushNotificationConfig({
+        tenant: "", id: record.callbackId, taskId: record.remoteTaskId
+      }).catch(() => undefined);
+      const callbackBaseUrl = this.callbackBaseUrl();
+      if (!callbackBaseUrl) throw new Error("REMOTE_A2A_CALLBACK_BASE_URL_NOT_CONFIGURED");
+      await client.createTaskPushNotificationConfig({
+        tenant: "",
+        id: record.callbackId,
+        taskId: record.remoteTaskId,
+        url: `${callbackBaseUrl}/v1/integrations/a2a/callbacks/${encodeURIComponent(record.callbackId)}`,
+        token: record.callbackId,
+        authentication: { scheme: "Bearer", credentials: token }
+      });
+      pushStatus = "configured";
+    } catch {
+      // The new local credential remains active; polling is the safe fallback.
+    }
+
+    const finishedAt = new Date().toISOString();
+    const finish: RemoteA2ACallbackCredentialRotationStatusCommitInput = {
+      tenantId: actor.tenantId,
+      ownerId: actor.subject,
+      delegationId: record.id,
+      expectedCredentialVersion: rotation.credentialVersion,
+      pushStatus,
+      updatedAt: finishedAt,
+      audit: {
+        ...auditBase,
+        id: randomUUID(),
+        eventType: pushStatus === "configured"
+          ? "a2a.callback_credential.push_reconfigured"
+          : "a2a.callback_credential.push_reconfiguration_failed",
+        inputDigest: createHash("sha256").update(stableJson({
+          callbackId: record.callbackId,
+          credentialVersion: rotation.credentialVersion,
+          pushStatus
+        })).digest("hex"),
+        outcome: pushStatus === "configured" ? "success" : "failure",
+        createdAt: finishedAt
+      }
+    };
+    const finishStatus = await this.store.finishRemoteA2ACallbackCredentialRotation(finish);
+    if (finishStatus === "revoked") {
+      if (pushStatus === "configured") {
+        try {
+          const agent = this.findAgent(actor, record.integrationId);
+          const client = await this.createClient(agent);
+          await client.deleteTaskPushNotificationConfig?.({
+            tenant: "", id: record.callbackId, taskId: record.remoteTaskId
+          });
+        } catch { /* local route is already revoked; late delivery is rejected */ }
+      }
+      throw new Error("REMOTE_A2A_MANDATE_REVOKED");
+    }
+    if (finishStatus === "superseded") {
+      throw new Error("REMOTE_A2A_CALLBACK_CREDENTIAL_VERSION_CONFLICT");
+    }
+    const task = await this.ownedRecord(actor, id);
+    return {
+      task,
+      callbackCredential: { callbackId: record.callbackId, version: rotation.credentialVersion, token },
+      pushNotifications: pushStatus
+    };
+  }
+
   async receiveCallback(
     callbackId: string,
     authorization: string | undefined,
@@ -1254,6 +1404,8 @@ export class RemoteA2AService {
       "__system__", "__system__", "remote-a2a-callback-route", callbackId
     );
     if (!route || route.id !== callbackId) throw new Error("REMOTE_A2A_CALLBACK_NOT_FOUND");
+    if (route.credentialStatus === "revoked") throw new Error("REMOTE_A2A_CALLBACK_CREDENTIAL_REVOKED");
+    const credentialVersion = route.credentialVersion ?? 1;
     const presented = authorization?.match(/^Bearer[ ]+(.+)$/i)?.[1]?.trim() ?? "";
     if (!presented || !/^[0-9a-f]{64}$/.test(route.tokenHash)) {
       throw new Error("REMOTE_A2A_CALLBACK_UNAUTHORIZED");
@@ -1274,7 +1426,12 @@ export class RemoteA2AService {
         record.resourceType !== "task") {
       throw new Error("REMOTE_A2A_CALLBACK_BINDING_NOT_FOUND");
     }
-    if (record.mandateStatus === "revoked") throw new Error("REMOTE_A2A_MANDATE_REVOKED");
+    if (record.mandateStatus === "revoked" || record.callbackCredentialStatus === "revoked") {
+      throw new Error("REMOTE_A2A_CALLBACK_CREDENTIAL_REVOKED");
+    }
+    if ((record.callbackCredentialVersion ?? credentialVersion) !== credentialVersion) {
+      throw new Error("REMOTE_A2A_CALLBACK_CREDENTIAL_ROTATED");
+    }
     if (record.counterpartyAcceptanceStatus === "rejected" ||
         record.counterpartyAcceptanceStatus === "invalid" ||
         (record.counterpartyAcceptanceRequired === true && record.counterpartyAcceptanceStatus !== "accepted")) {
@@ -1312,6 +1469,7 @@ export class RemoteA2AService {
       eventDigest,
       eventType: parsed.eventType,
       ...(parsed.timestamp ? { eventTimestamp: new Date(parsed.timestamp).toISOString() } : {}),
+      credentialVersion,
       receivedAt,
       patch,
       audit: {
@@ -1327,6 +1485,7 @@ export class RemoteA2AService {
       }
     });
     if (result === "revoked") throw new Error("REMOTE_A2A_MANDATE_REVOKED");
+    if (result === "credential_rotated") throw new Error("REMOTE_A2A_CALLBACK_CREDENTIAL_ROTATED");
     return { status: result, delegationId: record.id, eventType: parsed.eventType };
   }
 

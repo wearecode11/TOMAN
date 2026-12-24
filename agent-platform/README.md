@@ -264,3 +264,8 @@ The remote agent receives `tomanMandateAcceptanceChallenge` in A2A message metad
 
 
 Agent Card signature verification uses the official `@a2a-js/sdk` detached-JWS verifier and its protobuf-aware canonicalization/JCS implementation (RFC 8785). The Agent Card key is independent from the mandate-acceptance key. The server does not trust a key merely because it appears in the card or is referenced by a remote URL. Before enabling `agentCardSignatureRequired`, the administrator must independently verify the partner's signing public key and install it in the server-side registry.
+
+
+### Callback credential rotation
+
+The owner can rotate a task callback credential with `POST /v1/integrations/a2a/tasks/:delegationId/callback-credentials/rotate`, requiring `a2a:delegate`, an explicit `confirmCredentialRotation=true`, and the current `expectedVersion`. The API returns the new 256-bit bearer token once; only its SHA-256 hash is stored. The old token is invalidated before the remote push configuration is refreshed. If remote push reconfiguration fails, `pushNotifications=failed` and polling remains the fallback; this does not reactivate the old credential. PostgreSQL locks the delegation row while it compares and increments the credential version, and callback commits re-check that version in the same transaction, so an already-read old callback cannot commit after rotation. Mandate revocation marks the credential status `revoked` and deletes the callback route in the existing transaction.

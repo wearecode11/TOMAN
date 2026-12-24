@@ -662,6 +662,18 @@ export async function createAgentPlatform(
     res.json({ task, authority: "revoked_locally", remoteTaskCancellation: "separate_operation" });
   }));
 
+  app.post("/v1/integrations/a2a/tasks/:delegationId/callback-credentials/rotate", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["a2a:delegate"]);
+    const body = z.object({
+      expectedVersion: z.number().int().min(1),
+      confirmCredentialRotation: z.literal(true)
+    }).strict().parse(req.body);
+    const result = await remoteA2A.rotateCallbackCredential(
+      req.principal!, routeParam(req, "delegationId"), body
+    );
+    res.status(201).json(result);
+  }));
+
   app.post("/v1/integrations/a2a/tasks/:delegationId/refresh", authenticated, asyncRoute(async (req, res) => {
     requireScopes(req, ["a2a:read"]);
     const task = await remoteA2A.refreshTask(req.principal!, routeParam(req, "delegationId"));

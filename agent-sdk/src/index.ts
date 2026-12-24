@@ -185,6 +185,9 @@ export interface A2ADelegatedTask {
   pushNotifications?: "configured" | "unsupported" | "not_configured" | "failed" | "revoked";
   callbackId?: string;
   callbackConfigured?: boolean;
+  callbackCredentialVersion?: number;
+  callbackCredentialStatus?: "active" | "revoked";
+  callbackCredentialRotatedAt?: string;
   remoteEventTimestamp?: string;
   lastCallbackAt?: string;
   createdAt: string;
@@ -554,6 +557,17 @@ export interface TomanAgentClientConfig {
   baseUrl: string;
   getAccessToken: () => Promise<string>;
   fetchImpl?: typeof fetch;
+}
+
+export interface A2ACallbackCredentialRotationInput {
+  expectedVersion: number;
+  confirmCredentialRotation: true;
+}
+
+export interface A2ACallbackCredentialRotationResponse {
+  task: A2ADelegatedTask;
+  callbackCredential: { callbackId: string; version: number; token: string };
+  pushNotifications: "configured" | "failed";
 }
 
 export class TomanAgentApiError extends Error {
@@ -958,6 +972,16 @@ export class TomanAgentClient {
     return this.request(`/v1/integrations/a2a/tasks/${encodeURIComponent(id)}/cancel`, {
       method: "POST", body: JSON.stringify({ confirmRemoteCancellation })
     });
+  }
+
+  async rotateRemoteA2ACallbackCredential(
+    id: string,
+    input: A2ACallbackCredentialRotationInput
+  ): Promise<A2ACallbackCredentialRotationResponse> {
+    return this.request(
+      `/v1/integrations/a2a/tasks/${encodeURIComponent(id)}/callback-credentials/rotate`,
+      { method: "POST", body: JSON.stringify(input) }
+    );
   }
 
   async revokeRemoteA2AMandate(id: string, input: {

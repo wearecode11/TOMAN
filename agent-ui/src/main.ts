@@ -129,6 +129,9 @@ type RemoteA2ATask = {
   sharingConsent: "explicitly_confirmed";
   pushNotifications: "configured" | "unsupported" | "not_configured" | "failed" | "revoked";
   callbackConfigured?: boolean;
+  callbackCredentialVersion?: number;
+  callbackCredentialStatus?: "active" | "revoked";
+  callbackCredentialRotatedAt?: string;
   remoteEventTimestamp?: string;
   lastCallbackAt?: string;
   createdAt: string;
@@ -1377,6 +1380,11 @@ async function refreshRemoteA2ATasks(): Promise<void> {
     if (task.agentCardVerification) {
       card.append(element("p", "remote-a2a-meta",
         `هویت Agent Card تأیید شد · ${task.agentCardVerification.algorithm} · کلید ${task.agentCardVerification.keyId.slice(0, 12)}…`));
+    }
+    if (task.callbackCredentialVersion !== undefined) {
+      const credentialState = task.callbackCredentialStatus === "revoked" ? "ابطال شده" : "فعال";
+      card.append(element("p", "remote-a2a-meta",
+        `اعتبارنامه callback: نسخه ${task.callbackCredentialVersion} · ${credentialState}${task.callbackCredentialRotatedAt ? " · چرخش " + new Date(task.callbackCredentialRotatedAt).toLocaleString("fa-IR") : ""}`));
     }
     const dataLabels: Record<string, string> = {
       public: "عمومی", business_confidential: "محرمانه تجاری", personal_data: "اطلاعات شخصی"
