@@ -307,6 +307,30 @@ test("A2A browser handoff is tenant-bound, short-lived and consumable exactly on
   );
   const records = await store.list(actor.tenantId, actor.subject, "a2a-delegation-handoff-consumed");
   assert.equal(records.length, 1);
+
+  const expiredHandoff = await service.createOwnerSigningHandoff(actor, {
+    integrationId: "partner-agent",
+    task: "This expired draft should be scrubbed.",
+    mandate: testMandate()
+  });
+  const expiredRecord = await store.get<Record<string, unknown>>(
+    actor.tenantId, actor.subject, "a2a-delegation-handoff", expiredHandoff.handoffId
+  );
+  await store.put(actor.tenantId, actor.subject, "a2a-delegation-handoff", expiredHandoff.handoffId, {
+    ...expiredRecord,
+    expiresAt: new Date(Date.now() - 1_000).toISOString()
+  });
+  await service.createOwnerSigningHandoff(actor, {
+    integrationId: "partner-agent",
+    task: "Create another handoff and trigger expired payload cleanup.",
+    mandate: testMandate()
+  });
+  const expiredScrubbed = await store.get<Record<string, unknown>>(
+    actor.tenantId, actor.subject, "a2a-delegation-handoff", expiredHandoff.handoffId
+  );
+  assert.equal(expiredScrubbed?.task, undefined);
+  assert.equal(expiredScrubbed?.mandate, undefined);
+  assert.equal((await service.getOwnerSigningHandoffStatus(actor, expiredHandoff.handoffId)).status, "expired");
 });
 
 test("required A2A Agent Card rejects a signature from a key that is not pinned before sending task data", async () => {
