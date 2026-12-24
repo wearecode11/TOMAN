@@ -220,7 +220,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
 function isRetryableProviderError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   if (error.name === "AbortError") return true;
-  return /MODEL_PROVIDER_HTTP_(408|425|429|5\\d\\d):/.test(error.message) ||
+  return /MODEL_PROVIDER_HTTP_(408|425|429|5\d\d):/.test(error.message) ||
     /MODEL_PROVIDER_TIMEOUT|fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT/i.test(error.message);
 }
 
