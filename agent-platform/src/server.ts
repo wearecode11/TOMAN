@@ -600,6 +600,14 @@ export async function createAgentPlatform(
     res.json(await remoteA2A.consumeOwnerSigningHandoff(req.principal!, body.handoffToken));
   }));
 
+  app.post("/v1/integrations/a2a/handoffs/:handoffId/result", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["a2a:delegate"]);
+    const body = z.object({ delegationId: z.string().uuid() }).strict().parse(req.body);
+    res.json(await remoteA2A.recordOwnerSigningHandoffResult(
+      req.principal!, routeParam(req, "handoffId"), body.delegationId
+    ));
+  }));
+
   app.get("/v1/integrations/a2a/mandate-keys/active", authenticated, asyncRoute(async (req, res) => {
     res.json(await remoteA2A.getOwnerSigningKey(req.principal!));
   }));
