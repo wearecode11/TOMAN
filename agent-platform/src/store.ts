@@ -30,6 +30,14 @@ export interface RemoteA2ATaskSyncCommitInput {
     stateCategory: string;
     outputText?: string[];
     mandateStatus?: "expired";
+    counterpartyAcceptanceStatus?: "accepted" | "not_configured" | "missing" | "invalid";
+    counterpartyAcceptance?: {
+      algorithm: "ECDSA-P256-SHA256";
+      keyId: string;
+      signature: string;
+      acceptedAt: string;
+      signedPayloadDigest: string;
+    };
     updatedAt: string;
     lastSyncedAt: string;
   };
