@@ -857,6 +857,7 @@ export class RemoteA2AService {
     const tokenDigest = createHash("sha256").update(handoffToken).digest("hex");
     const record = await this.store.get<{
       id: string; tenantId: string; ownerId: string; integrationId: string; task: string;
+      taskDigest?: string; createdAt: string;
       mandate: {
         purpose: string; dataClasses: A2ADelegationMandate["dataClasses"];
         allowedOutputs: A2ADelegationMandate["allowedOutputs"];
