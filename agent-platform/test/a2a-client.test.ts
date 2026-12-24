@@ -167,14 +167,18 @@ test("delegation requires explicit sharing consent and a dedicated scope before 
     task: "Review this draft contract.",
     confirmExternalDataSharing: false,
     confirmMandate: false,
-    mandate: testMandate()
+    mandate: testMandate(),
+    mandateNonce: randomUUID(),
+    ownerSignature: { keyId: "0".repeat(64), signature: "A".repeat(86) },
   }), /A2A_EXTERNAL_SHARING_CONSENT_REQUIRED/);
   await assert.rejects(() => service.delegate({ ...actor, scopes: [] }, {
     integrationId: "partner-agent",
     task: "Review this draft contract.",
     confirmExternalDataSharing: true,
     confirmMandate: true,
-    mandate: testMandate()
+    mandate: testMandate(),
+    mandateNonce: randomUUID(),
+    ownerSignature: { keyId: "0".repeat(64), signature: "A".repeat(86) },
   }), /INSUFFICIENT_SCOPE:a2a:delegate/);
   assert.equal(factoryCalls, 0);
 });
@@ -190,7 +194,9 @@ test("remote A2A delegation rejects integrations outside the actor tenant", asyn
     task: "Review this draft contract.",
     confirmExternalDataSharing: true,
     confirmMandate: true,
-    mandate: testMandate()
+    mandate: testMandate(),
+    mandateNonce: randomUUID(),
+    ownerSignature: { keyId: "0".repeat(64), signature: "A".repeat(86) },
   }), /REMOTE_A2A_AGENT_NOT_FOUND_OR_DISABLED/);
 });
 
@@ -315,21 +321,27 @@ test("A2A delegation requires an owner-confirmed limited mandate and rejects uns
     task: "Review this agreement.",
     confirmExternalDataSharing: true,
     confirmMandate: false,
-    mandate: testMandate()
+    mandate: testMandate(),
+    mandateNonce: randomUUID(),
+    ownerSignature: { keyId: "0".repeat(64), signature: "A".repeat(86) },
   }), /A2A_MANDATE_CONFIRMATION_REQUIRED/);
   await assert.rejects(() => service.delegate(actor, {
     integrationId: "partner-agent",
     task: "Review this agreement.",
     confirmExternalDataSharing: true,
     confirmMandate: true,
-    mandate: { ...testMandate(), expiresAt: new Date(Date.now() + 10_000).toISOString() }
+    mandate: { ...testMandate(), expiresAt: new Date(Date.now() + 10_000).toISOString() },
+    mandateNonce: randomUUID(),
+    ownerSignature: { keyId: "0".repeat(64), signature: "A".repeat(86) },
   }), /A2A_MANDATE_EXPIRY_OUT_OF_RANGE/);
   await assert.rejects(() => service.delegate(actor, {
     integrationId: "partner-agent",
     task: "Review this agreement.",
     confirmExternalDataSharing: true,
     confirmMandate: true,
-    mandate: { ...testMandate(), allowedOutputs: ["analysis", "payments"] }
+    mandate: { ...testMandate(), allowedOutputs: ["analysis", "payments"] },
+    mandateNonce: randomUUID(),
+    ownerSignature: { keyId: "0".repeat(64), signature: "A".repeat(86) },
   }), /Invalid option/);
 });
 
