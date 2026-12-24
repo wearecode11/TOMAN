@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { MemoryAgentStore } from "../src/store.ts";
 import { WorkflowService } from "../src/workflows.ts";
 import type { WorkflowRecord } from "../src/workflows.ts";
+import type { PendingApproval } from "../src/types.ts";
+import { randomUUID } from "node:crypto";
 import type { Principal } from "../src/types.ts";
 
 const actor: Principal = {
@@ -104,9 +106,24 @@ test("workflow steps enforce dependency order and preserve owner-reported comple
     note: "پیش‌نویس تولید و برای بازبینی ذخیره شد."
   });
   await service.updateStep(actor, workflow.id, "booking", { status: "in_progress" });
+  const approvalId = randomUUID();
+  const approval: PendingApproval = {
+    id: approvalId,
+    tenantId: actor.tenantId,
+    ownerId: actor.subject,
+    toolName: "carrier_booking",
+    risk: "external",
+    summary: "رزرو حمل پس از تأیید کاربر",
+    input: { provider: "candidate-only", shipmentId: "shipment-1" },
+    status: "pending",
+    createdAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 60_000).toISOString()
+  };
+  await store.put(actor.tenantId, actor.subject, "approval", approvalId, approval);
   const waiting = await service.updateStep(actor, workflow.id, "booking", {
     status: "waiting_for_approval",
-    note: "رزرو حمل اثر بیرونی دارد و منتظر رضایت صریح است."
+    note: "رزرو حمل اثر بیرونی دارد و منتظر رضایت صریح است.",
+    approvalId
   });
   assert.equal(waiting.steps[2]?.status, "waiting_for_approval");
   await assert.rejects(
@@ -116,7 +133,19 @@ test("workflow steps enforce dependency order and preserve owner-reported comple
     }),
     /WORKFLOW_STEP_CANNOT_BE_REPORTED_COMPLETE/
   );
-  assert.equal((await store.get<WorkflowRecord>("tenant-workflows", "workflow-owner", "workflow", workflow.id))?.revision, waiting.revision);
+  await store.put(actor.tenantId, actor.subject, "approval", approvalId, {
+    ...approval, status: "approved", decidedAt: new Date().toISOString(), decisionBy: actor.subject
+  });
+  const resumed = await service.updateStep(actor, workflow.id, "booking", { status: "in_progress" });
+  assert.equal(resumed.steps[2]?.status, "in_progress");
+  assert.equal(resumed.steps[2]?.approvalId, approvalId);
+  const completed = await service.updateStep(actor, workflow.id, "booking", {
+    status: "completed_reported",
+    note: "مالک حساب اعلام کرد عملیات حمل از کانال مجاز انجام شده است."
+  });
+  assert.equal(completed.status, "completed_reported");
+  assert.equal(completed.steps[2]?.completionBasis, "owner_reported");
+  assert.equal((await store.get<WorkflowRecord>("tenant-workflows", "workflow-owner", "workflow", workflow.id))?.revision, completed.revision);
 });
 
 test("workflow can be paused, resumed and cancelled; history remains auditable", async () => {
