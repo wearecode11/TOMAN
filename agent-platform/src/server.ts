@@ -617,14 +617,21 @@ export async function createAgentPlatform(
         expiresAt: z.string().min(20).max(40),
         maxOutputCharacters: z.number().int().min(500).max(32_000).optional()
       }).strict(),
+      mandateNonce: z.string().uuid(),
+      ownerSignature: z.object({
+        keyId: z.string().regex(/^[0-9a-f]{64}$/),
+        signature: z.string().min(80).max(100)
+      }).strict(),
       skillId: z.string().min(1).max(128).optional()
-    }).parse(req.body);
+    }).strict().parse(req.body);
     const result = await remoteA2A.delegate(req.principal!, {
       integrationId: routeParam(req, "id"),
       task: body.task,
       confirmExternalDataSharing: body.confirmExternalDataSharing,
       confirmMandate: body.confirmMandate,
       mandate: body.mandate,
+      mandateNonce: body.mandateNonce,
+      ownerSignature: body.ownerSignature,
       ...(body.skillId ? { skillId: body.skillId } : {})
     });
     res.json(result);
