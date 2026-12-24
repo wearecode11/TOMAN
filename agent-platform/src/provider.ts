@@ -217,17 +217,178 @@ export class OpenAICompatibleProvider implements ModelProvider {
   }
 }
 
+function isRetryableProviderError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error.name === "AbortError") return true;
+  return /MODEL_PROVIDER_HTTP_(408|425|429|5\\d\\d):/.test(error.message) ||
+    /MODEL_PROVIDER_TIMEOUT|fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT/i.test(error.message);
+}
+
+/**
+ * Ordered provider failover. Failover is opt-in because it sends the same prompt
+ * and tool context to another external provider. During streaming, failover is
+ * allowed only before any user-visible text has been emitted.
+ */
+export class ProviderFailover implements ModelProvider {
+  readonly id: string;
+
+  constructor(private readonly providers: readonly ModelProvider[]) {
+    if (providers.length < 2) throw new Error("PROVIDER_FAILOVER_REQUIRES_MULTIPLE_PROVIDERS");
+    const ids = providers.map((provider) => provider.id);
+    if (new Set(ids).size !== ids.length) throw new Error("DUPLICATE_AI_PROVIDER_ID");
+    this.id = "provider-failover:" + ids.join(",");
+  }
+
+  async complete(messages: ProviderMessage[], tools: Array<Record<string, unknown>>): Promise<ProviderResult> {
+    let lastError: unknown;
+    for (let index = 0; index < this.providers.length; index += 1) {
+      const provider = this.providers[index]!;
+      try {
+        return await provider.complete(messages, tools);
+      } catch (error) {
+        lastError = error;
+        if (index === this.providers.length - 1 || !isRetryableProviderError(error)) throw error;
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error("MODEL_PROVIDERS_EXHAUSTED");
+  }
+
+  async streamComplete(
+    messages: ProviderMessage[],
+    tools: Array<Record<string, unknown>>,
+    onTextDelta: TextDeltaHandler,
+    signal?: AbortSignal
+  ): Promise<ProviderResult> {
+    let lastError: unknown;
+    for (let index = 0; index < this.providers.length; index += 1) {
+      if (signal?.aborted) throw signal.reason ?? new Error("REQUEST_ABORTED");
+      const provider = this.providers[index]!;
+      let emittedText = false;
+      const relayDelta: TextDeltaHandler = (delta) => {
+        if (delta) {
+          emittedText = true;
+          onTextDelta(delta);
+        }
+      };
+      try {
+        if (provider.streamComplete) {
+          return await provider.streamComplete(messages, tools, relayDelta, signal);
+        }
+        const result = await provider.complete(messages, tools);
+        if (result.content) relayDelta(result.content);
+        return result;
+      } catch (error) {
+        lastError = error;
+        if (
+          emittedText ||
+          signal?.aborted ||
+          index === this.providers.length - 1 ||
+          !isRetryableProviderError(error)
+        ) {
+          throw error;
+        }
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error("MODEL_PROVIDERS_EXHAUSTED");
+  }
+}
+
+type RegisteredProviderConfig = {
+  id: string;
+  baseUrl: string;
+  apiKeyEnv: string;
+  model: string;
+  timeoutMs?: number;
+};
+
+function configuredProviders(raw: string, env: NodeJS.ProcessEnv): ModelProvider[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error("AGENT_AI_PROVIDERS_JSON_INVALID");
+  }
+  if (!Array.isArray(parsed) || parsed.length < 1 || parsed.length > 5) {
+    throw new Error("AGENT_AI_PROVIDERS_JSON_MUST_CONTAIN_1_TO_5_PROVIDERS");
+  }
+
+  const configs = parsed.map((entry, index): RegisteredProviderConfig => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new Error("AGENT_AI_PROVIDER_CONFIG_INVALID_" + index);
+    }
+    const value = entry as Record<string, unknown>;
+    if (
+      typeof value.id !== "string" ||
+      !/^[a-zA-Z0-9._-]{1,64}$/.test(value.id) ||
+      typeof value.baseUrl !== "string" ||
+      !value.baseUrl ||
+      typeof value.apiKeyEnv !== "string" ||
+      !/^[A-Z][A-Z0-9_]{2,100}$/.test(value.apiKeyEnv) ||
+      typeof value.model !== "string" ||
+      !value.model ||
+      (value.timeoutMs !== undefined && (
+        typeof value.timeoutMs !== "number" ||
+        !Number.isInteger(value.timeoutMs) ||
+        value.timeoutMs < 1_000 ||
+        value.timeoutMs > 300_000
+      ))
+    ) {
+      throw new Error("AGENT_AI_PROVIDER_CONFIG_INVALID_" + index);
+    }
+    if ("apiKey" in value || "secret" in value) {
+      throw new Error("AI_PROVIDER_SECRETS_MUST_USE_ENV_REFERENCES");
+    }
+    return {
+      id: value.id,
+      baseUrl: value.baseUrl,
+      apiKeyEnv: value.apiKeyEnv,
+      model: value.model,
+      ...(typeof value.timeoutMs === "number" ? { timeoutMs: value.timeoutMs } : {})
+    };
+  });
+
+  if (new Set(configs.map((item) => item.id)).size !== configs.length) {
+    throw new Error("DUPLICATE_AI_PROVIDER_ID");
+  }
+  return configs.map((item) => {
+    const apiKey = env[item.apiKeyEnv] ?? "";
+    if (!apiKey) throw new Error("MISSING_AI_PROVIDER_SECRET_" + item.apiKeyEnv);
+    return new OpenAICompatibleProvider({
+      id: item.id,
+      baseUrl: item.baseUrl,
+      apiKey,
+      model: item.model,
+      timeoutMs: item.timeoutMs ?? Number(env.AGENT_AI_TIMEOUT_MS ?? "45000"),
+      production: env.NODE_ENV === "production"
+    });
+  });
+}
+
 export function createModelProvider(env: NodeJS.ProcessEnv): ModelProvider | undefined {
-  const baseUrl = env.AGENT_AI_BASE_URL ?? "";
-  const apiKey = env.AGENT_AI_API_KEY ?? "";
-  const model = env.AGENT_AI_MODEL ?? "";
-  if (!baseUrl && !apiKey && !model) return undefined;
-  if (!baseUrl || !apiKey || !model) throw new Error("AGENT_AI_BASE_URL, AGENT_AI_API_KEY and AGENT_AI_MODEL must be configured together");
+  const registry = env.AGENT_AI_PROVIDERS_JSON?.trim();
+  const legacyBaseUrl = env.AGENT_AI_BASE_URL ?? "";
+  const legacyApiKey = env.AGENT_AI_API_KEY ?? "";
+  const legacyModel = env.AGENT_AI_MODEL ?? "";
+
+  if (registry) {
+    if (legacyBaseUrl || legacyApiKey || legacyModel) {
+      throw new Error("Configure either AGENT_AI_PROVIDERS_JSON or the legacy single-provider variables, not both");
+    }
+    const providers = configuredProviders(registry, env);
+    if (providers.length === 1) return providers[0];
+    if (env.AGENT_AI_ALLOW_PROVIDER_FAILOVER !== "true") return providers[0];
+    return new ProviderFailover(providers);
+  }
+
+  if (!legacyBaseUrl && !legacyApiKey && !legacyModel) return undefined;
+  if (!legacyBaseUrl || !legacyApiKey || !legacyModel) {
+    throw new Error("AGENT_AI_BASE_URL, AGENT_AI_API_KEY and AGENT_AI_MODEL must be configured together");
+  }
   return new OpenAICompatibleProvider({
     id: env.AGENT_AI_PROVIDER_ID ?? "organization-model",
-    baseUrl,
-    apiKey,
-    model,
+    baseUrl: legacyBaseUrl,
+    apiKey: legacyApiKey,
+    model: legacyModel,
     timeoutMs: Number(env.AGENT_AI_TIMEOUT_MS ?? "45000"),
     production: env.NODE_ENV === "production"
   });
