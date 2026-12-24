@@ -637,6 +637,35 @@ export class TomanAgentClient {
     });
   }
 
+  async listRemoteA2ATasks(input: { limit?: number } = {}): Promise<{ tasks: A2ADelegatedTask[] }> {
+    const params = new URLSearchParams();
+    if (input.limit !== undefined) params.set("limit", String(input.limit));
+    const suffix = params.size ? "?" + params.toString() : "";
+    return this.request("/v1/integrations/a2a/tasks" + suffix);
+  }
+
+  async getRemoteA2ATask(id: string): Promise<{ task: A2ADelegatedTask }> {
+    return this.request(`/v1/integrations/a2a/tasks/${encodeURIComponent(id)}`);
+  }
+
+  async refreshRemoteA2ATask(id: string): Promise<{
+    task: A2ADelegatedTask;
+    trust: "untrusted_external_agent_content";
+  }> {
+    return this.request(`/v1/integrations/a2a/tasks/${encodeURIComponent(id)}/refresh`, {
+      method: "POST", body: JSON.stringify({})
+    });
+  }
+
+  async cancelRemoteA2ATask(
+    id: string,
+    confirmRemoteCancellation: true
+  ): Promise<{ task: A2ADelegatedTask; remoteOperation: "cancel_requested" }> {
+    return this.request(`/v1/integrations/a2a/tasks/${encodeURIComponent(id)}/cancel`, {
+      method: "POST", body: JSON.stringify({ confirmRemoteCancellation })
+    });
+  }
+
   async listRemoteMcpTools(integrationId: string): Promise<{ tools: Array<{ name: string; description: string; inputSchema: unknown; readOnly: boolean; destructive: boolean }> }> {
     return this.request(`/v1/integrations/mcp/${encodeURIComponent(integrationId)}/tools`);
   }
