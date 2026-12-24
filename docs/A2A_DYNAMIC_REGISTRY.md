@@ -48,23 +48,39 @@ only accepts a record for delegation when both `enabled=true` and
 (`GET /v1/admin/a2a/agents/:id/preflight`) checks the registered endpoint
 through the same pinned transport without changing either activation field.
 A missing token, unreachable endpoint, invalid signed Agent Card, missing
-pinned keys or invalid callback ingress remains a blocker.
+pinned keys, a registered skill absent from the verified Agent Card, or invalid
+callback ingress remains a blocker.
+
+### Explicit activation protocol
+
+- Registration records carry a monotonically increasing revision.
+- A preflight result is persisted as a digest-bound snapshot with the exact
+  configuration digest and timestamp.
+- Activation requires the returned registration revision, preflight digest,
+  and explicit `confirmActivation: true`.
+- The preflight proof expires after 120 seconds. A changed endpoint, key,
+  skill allowlist, credential reference, or credential value invalidates it.
+- Activation is a compare-and-swap write that updates the registration and
+  inserts its audit event in the same PostgreSQL transaction. Concurrent
+  activation attempts have one winner; replay and stale revisions are rejected.
+- Updating a registration always disables it, clears its preflight proof and
+  returns it to `registered_not_activated`. Removal is a versioned,
+  auditable soft-delete.
 
 Preflight readiness is not equivalent to proof that the counterparty will
 honor mandate signatures. TOMAN verifies the counterparty's signed acceptance
 for each submitted mandate and rejects the task if that proof is absent or
-invalid. No endpoint currently activates a dynamic registration: the
-activation gate remains deliberately closed until an explicit trust-approval
-flow can bind a fresh preflight result to the exact registration revision and
-record an auditable operator approval. This keeps registration, reachability,
-cryptographic verification and operational trust as separate states.
+invalid. Activation enables delegation only after the operator explicitly
+confirms the exact, fresh preflight proof. This does not manufacture a partner
+connection or waive per-task mandate acceptance.
 
 ## API
 
 - `GET /v1/admin/a2a/agents`
 - `POST /v1/admin/a2a/agents`
 - `GET /v1/admin/a2a/agents/:id`
-- `GET /v1/admin/a2a/agents/:id/preflight` (read-only; never activates)
+- `GET /v1/admin/a2a/agents/:id/preflight` (records a short-lived proof)
+- `POST /v1/admin/a2a/agents/:id/activate` (requires explicit confirmation)
 - `PATCH /v1/admin/a2a/agents/:id`
 - `DELETE /v1/admin/a2a/agents/:id`
 
