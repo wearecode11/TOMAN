@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { TaskState } from "@a2a-js/sdk";
 import { RemoteA2AService } from "../src/a2a-client.ts";
 import { MemoryAgentStore } from "../src/store.ts";
 import type { Principal } from "../src/types.ts";
@@ -7,7 +8,7 @@ import type { Principal } from "../src/types.ts";
 const actor: Principal = {
   subject: "user-1",
   tenantId: "tenant-a",
-  scopes: ["a2a:delegate"],
+  scopes: ["a2a:read", "a2a:delegate", "a2a:cancel"],
   roles: ["user"]
 };
 
@@ -20,6 +21,19 @@ const entry = {
   enabled: true,
   allowedSkills: ["contract-review"]
 };
+
+function remoteTask(state: number, output: string) {
+  return {
+    id: "remote-task-1",
+    contextId: "remote-context-1",
+    status: { state, timestamp: new Date().toISOString(), message: undefined },
+    artifacts: [{
+      artifactId: "artifact-1",
+      parts: [{ content: { $case: "text" as const, value: output } }]
+    }],
+    history: []
+  };
+}
 
 test("remote A2A agent registry is tenant-scoped and does not expose token references", () => {
   const service = new RemoteA2AService(JSON.stringify([
@@ -55,9 +69,13 @@ test("remote A2A registry rejects embedded credentials and URL fragments", () =>
 });
 
 test("delegation requires explicit sharing consent and a dedicated scope before any network call", async () => {
+  let factoryCalls = 0;
   const service = new RemoteA2AService(JSON.stringify([entry]), {
     AGENT_REMOTE_A2A_TOKEN_PARTNER: "secret"
-  }, new MemoryAgentStore());
+  }, new MemoryAgentStore(), async () => {
+    factoryCalls += 1;
+    throw new Error("NETWORK_SHOULD_NOT_RUN");
+  });
   await assert.rejects(() => service.delegate(actor, {
     integrationId: "partner-agent",
     task: "Review this draft contract.",
@@ -68,12 +86,15 @@ test("delegation requires explicit sharing consent and a dedicated scope before 
     task: "Review this draft contract.",
     confirmExternalDataSharing: true
   }), /INSUFFICIENT_SCOPE:a2a:delegate/);
+  assert.equal(factoryCalls, 0);
 });
 
 test("remote A2A delegation rejects integrations outside the actor tenant", async () => {
   const service = new RemoteA2AService(JSON.stringify([entry]), {
     AGENT_REMOTE_A2A_TOKEN_PARTNER: "secret"
-  }, new MemoryAgentStore());
+  }, new MemoryAgentStore(), async () => {
+    throw new Error("NETWORK_SHOULD_NOT_RUN");
+  });
   await assert.rejects(() => service.delegate({ ...actor, tenantId: "tenant-b" }, {
     integrationId: "partner-agent",
     task: "Review this draft contract.",
@@ -86,4 +107,77 @@ test("remote A2A registry accepts localhost endpoints for local testing", () => 
     { ...entry, baseUrl: "http://127.0.0.1:41241" }
   ]), {}, new MemoryAgentStore());
   assert.equal(service.list(actor).length, 1);
+});
+
+test("delegated A2A tasks persist, refresh and cancel with owner and consent controls", async () => {
+  const store = new MemoryAgentStore();
+  let current = remoteTask(TaskState.TASK_STATE_WORKING, "Agent is reviewing.");
+  let sent = 0;
+  let canceled = 0;
+  const client = {
+    getAgentCard: async () => ({ skills: [{ id: "contract-review", name: "Contract review" }] }),
+    sendMessage: async () => {
+      sent += 1;
+      return remoteTask(TaskState.TASK_STATE_SUBMITTED, "Task accepted.");
+    },
+    getTask: async ({ id }: { id: string }) => {
+      assert.equal(id, "remote-task-1");
+      return current;
+    },
+    cancelTask: async ({ id }: { id: string }) => {
+      assert.equal(id, "remote-task-1");
+      canceled += 1;
+      current = remoteTask(TaskState.TASK_STATE_CANCELED, "Cancellation accepted.");
+      return current;
+    }
+  };
+  const service = new RemoteA2AService(JSON.stringify([entry]), {
+    AGENT_REMOTE_A2A_TOKEN_PARTNER: "secret"
+  }, store, async () => client);
+
+  const delegated = await service.delegate(actor, {
+    integrationId: "partner-agent",
+    task: "Review this draft contract.",
+    skillId: "contract-review",
+    confirmExternalDataSharing: true
+  });
+  assert.equal(sent, 1);
+  assert.equal(delegated.resourceType, "task");
+  assert.equal(delegated.stateCategory, "submitted");
+  assert.equal(delegated.trust, "untrusted_external_agent_content");
+
+  const persisted = await store.get<Record<string, unknown>>(
+    actor.tenantId, actor.subject, "remote-a2a-delegation", delegated.id
+  );
+  assert.ok(persisted);
+  assert.equal("task" in persisted, false, "raw user prompt must not be persisted in the delegation record");
+  assert.equal(typeof persisted.taskDigest, "string");
+  assert.equal((await service.listTasks(actor)).tasks.length, 1);
+  assert.equal((await service.getTask(actor, delegated.id)).id, delegated.id);
+
+  await assert.rejects(
+    () => service.getTask({ ...actor, subject: "another-user" }, delegated.id),
+    /REMOTE_A2A_DELEGATION_NOT_FOUND/
+  );
+
+  const refreshed = await service.refreshTask(actor, delegated.id);
+  assert.equal(refreshed.stateCategory, "working");
+  assert.equal(refreshed.outputText[0], "Agent is reviewing.");
+  assert.ok(refreshed.lastSyncedAt);
+
+  await assert.rejects(
+    () => service.cancelTask({ ...actor, scopes: ["a2a:read"] }, delegated.id, true),
+    /INSUFFICIENT_SCOPE:a2a:cancel/
+  );
+  await assert.rejects(
+    () => service.cancelTask(actor, delegated.id, false),
+    /A2A_REMOTE_CANCELLATION_CONFIRMATION_REQUIRED/
+  );
+  const canceledTask = await service.cancelTask(actor, delegated.id, true);
+  assert.equal(canceled, 1);
+  assert.equal(canceledTask.stateCategory, "canceled");
+  await assert.rejects(
+    () => service.cancelTask(actor, delegated.id, true),
+    /REMOTE_A2A_TASK_NOT_CANCELLABLE/
+  );
 });
