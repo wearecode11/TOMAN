@@ -223,7 +223,10 @@ function verifyOwnerSignature(
   signature: string
 ): boolean {
   try {
-    const key = createPublicKey({ key: publicKeyJwk as JsonWebKey, format: "jwk" });
+    const key = createPublicKey({
+      key: publicKeyJwk as unknown as import("node:crypto").JsonWebKey,
+      format: "jwk"
+    });
     if (key.asymmetricKeyType !== "ec" || key.asymmetricKeyDetails?.namedCurve !== "prime256v1") {
       throw new Error("INVALID_A2A_OWNER_PUBLIC_KEY");
     }
