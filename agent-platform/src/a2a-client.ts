@@ -307,6 +307,90 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object";
 }
 
+function findCounterpartyAcceptance(response: unknown): { found: boolean; value?: unknown } {
+  if (!isRecord(response)) return { found: false };
+  const candidates: unknown[] = [];
+  if ("tomanMandateAcceptance" in response) candidates.push(response.tomanMandateAcceptance);
+  if (isRecord(response.metadata) && "tomanMandateAcceptance" in response.metadata) {
+    candidates.push(response.metadata.tomanMandateAcceptance);
+  }
+  if (isRecord(response.status) && isRecord(response.status.message) &&
+      isRecord(response.status.message.metadata) &&
+      "tomanMandateAcceptance" in response.status.message.metadata) {
+    candidates.push(response.status.message.metadata.tomanMandateAcceptance);
+  }
+  if (isRecord(response.message) && isRecord(response.message.metadata) &&
+      "tomanMandateAcceptance" in response.message.metadata) {
+    candidates.push(response.message.metadata.tomanMandateAcceptance);
+  }
+  return candidates.length ? { found: true, value: candidates[0] } : { found: false };
+}
+
+function verifyCounterpartyAcceptance(input: {
+  agent: RemoteAgent;
+  tenantId: string;
+  ownerId: string;
+  remoteTaskId: string;
+  taskDigest: string;
+  mandateDigest: string;
+  ownerMandateSignature: NonNullable<RemoteA2ADelegationRecord["mandateSignature"]>;
+  response: unknown;
+  now?: number;
+}): {
+  required: boolean;
+  status: RemoteA2ACounterpartyAcceptanceStatus;
+  proof?: RemoteA2ACounterpartyAcceptance;
+} {
+  const required = input.agent.mandateAcceptanceRequired;
+  const pinnedKey = input.agent.mandateAcceptancePublicKeyJwk;
+  if (!pinnedKey) return { required, status: "not_configured" };
+  const envelope = findCounterpartyAcceptance(input.response);
+  if (!envelope.found) return { required, status: "missing" };
+  const parsed = remoteAcceptanceEnvelopeSchema.safeParse(envelope.value);
+  if (!parsed.success) return { required, status: "invalid" };
+
+  const acceptedTime = Date.parse(parsed.data.acceptedAt);
+  const now = input.now ?? Date.now();
+  if (!Number.isFinite(acceptedTime) || acceptedTime < now - 5 * 60_000 || acceptedTime > now + 60_000) {
+    return { required, status: "invalid" };
+  }
+  const normalizedAcceptedAt = new Date(acceptedTime).toISOString();
+  const pinned = pinnedKey as A2AOwnerSigningKeyRecord["publicKeyJwk"];
+  const expectedKeyId = ownerKeyId(pinned);
+  if (parsed.data.keyId !== expectedKeyId) return { required, status: "invalid" };
+
+  const ownerMandateSignatureDigest = createHash("sha256")
+    .update(stableJson(input.ownerMandateSignature)).digest("hex");
+  const signedMessage = stableJson({
+    domain: "TOMAN-A2A-MANDATE-ACCEPT-V1",
+    decision: "accept",
+    remoteAgentId: input.agent.id,
+    remoteAgentBaseUrl: input.agent.baseUrl,
+    tenantId: input.tenantId,
+    ownerId: input.ownerId,
+    remoteTaskId: input.remoteTaskId,
+    taskDigest: input.taskDigest,
+    mandateDigest: input.mandateDigest,
+    ownerMandateSignatureDigest,
+    acceptedAt: normalizedAcceptedAt
+  });
+  try {
+    if (!verifyOwnerSignature(pinned, signedMessage, parsed.data.signature)) {
+      return { required, status: "invalid" };
+    }
+  } catch {
+    return { required, status: "invalid" };
+  }
+  const proof: RemoteA2ACounterpartyAcceptance = {
+    algorithm: "ECDSA-P256-SHA256",
+    keyId: expectedKeyId,
+    signature: parsed.data.signature,
+    acceptedAt: normalizedAcceptedAt,
+    signedPayloadDigest: createHash("sha256").update(signedMessage).digest("hex")
+  };
+  return { required, status: "accepted", proof };
+}
+
 function collectText(result: unknown, maximumCharacters = 32_000): string[] {
   if (!isRecord(result)) return [];
   type TextPart = { text?: string; content?: { $case?: string; value?: string } };
