@@ -348,7 +348,7 @@ function normalizedA2AEndpoint(value: string): string {
   if (url.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(url.hostname)) {
     throw new Error("REMOTE_A2A_AGENT_CARD_ENDPOINT_INVALID");
   }
-  const pathname = url.pathname.replace(/\/+$/, "") || "/";
+  const pathname = url.pathname.replace(/\/+$/, "");
   return url.origin + pathname;
 }
 
