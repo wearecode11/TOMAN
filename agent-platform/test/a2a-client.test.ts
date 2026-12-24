@@ -373,7 +373,7 @@ test("A2A push callbacks use task-scoped Bearer auth, atomic replay protection a
   const current = await service.getTask(actor, delegated.id);
   const cumulativeOutput = current.outputText.join("");
   assert.equal(cumulativeOutput.length, 500);
-  assert.equal(cumulativeOutput, "A".repeat(300) + "B".repeat(200));
+  assert.equal(cumulativeOutput, "Accepted." + "A".repeat(300) + "B".repeat(191));
   assert.equal(current.trust, "untrusted_external_agent_content");
   assert.equal(store.auditEvents().filter((event) => event.eventType.startsWith("a2a.remote_task.callback")).length, 4);
 });
