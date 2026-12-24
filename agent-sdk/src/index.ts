@@ -178,6 +178,8 @@ export interface A2ADelegationResult extends A2ADelegatedTask {
 
 export interface A2AOwnerSigningKeyStatus {
   configured: boolean;
+  tenantId: string;
+  ownerId: string;
   keyId?: string;
   algorithm?: "ECDSA-P256-SHA256";
   createdAt?: string;
