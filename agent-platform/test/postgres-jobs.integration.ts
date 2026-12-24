@@ -838,3 +838,103 @@ test("PostgreSQL owner-key rotation is atomic, preserves encrypted history and r
   );
   assert.equal(auditRows.rowCount, 1, "only the winning rotation may commit its audit event");
 });
+
+
+test("PostgreSQL tenant A2A registry activation uses encrypted revision CAS and atomic audit across workers", {
+  skip: !databaseUrl
+}, async (t) => {
+  if (!databaseUrl) return;
+  const adminPool = new Pool({ connectionString: databaseUrl, max: 2 });
+  const key = "ef".repeat(32);
+  const firstStore = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: key });
+  const secondStore = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: key });
+  const tenantId = "pg-a2a-registry-" + randomUUID();
+  const ownerId = "__tenant_a2a_registry__";
+  const agentId = "partner-" + randomUUID().slice(0, 8);
+  const tokenEnv = "AGENT_REMOTE_A2A_TOKEN_PG_TEST";
+  const env = { ...process.env, [tokenEnv]: "integration-test-only-token" };
+  const actor: Principal = {
+    subject: "pg-tenant-admin",
+    tenantId,
+    scopes: ["a2a:admin"],
+    roles: ["tenant_admin"]
+  };
+  const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const exported = pair.publicKey.export({ format: "jwk" });
+  const jwk = { kty: "EC" as const, crv: "P-256" as const, x: exported.x!, y: exported.y! };
+  const firstRegistry = new TenantA2ARegistry(firstStore, env);
+  const secondRegistry = new TenantA2ARegistry(secondStore, env);
+
+  t.after(async () => {
+    await Promise.allSettled([firstStore.close(), secondStore.close()]);
+    await adminPool.query("DELETE FROM toman_agent_audit WHERE tenant_id=$1", [tenantId]);
+    await adminPool.query(
+      "DELETE FROM toman_agent_records WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='tenant-a2a-registration'",
+      [tenantId, ownerId]
+    );
+    await adminPool.end();
+  });
+  await firstStore.initialize();
+  await secondStore.initialize();
+
+  const registered = await firstRegistry.register(actor, {
+    id: agentId,
+    name: "PostgreSQL A2A Integration Partner",
+    baseUrl: "https://partner.example.org/a2a",
+    tokenEnv,
+    allowedSkills: ["summarize"],
+    mandateAcceptancePublicKeyJwk: jwk,
+    agentCardVerificationPublicKeyJwk: jwk,
+    enabled: false
+  });
+  assert.equal(registered.registration.enabled, false);
+  assert.equal(registered.registration.revision, 1);
+
+  const plaintext = await adminPool.query(
+    "SELECT payload_ciphertext,record_revision FROM toman_agent_records WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='tenant-a2a-registration' AND record_id=$3",
+    [tenantId, ownerId, agentId]
+  );
+  assert.equal(plaintext.rowCount, 1);
+  assert.equal(Number(plaintext.rows[0]?.record_revision), 1);
+  assert.equal(
+    Buffer.from(plaintext.rows[0]!.payload_ciphertext).includes(Buffer.from("integration-test-only-token")),
+    false
+  );
+
+  const proof = await firstRegistry.recordPreflight(actor, agentId, {
+    checkedAt: new Date().toISOString(), ready: true, blockers: []
+  });
+  assert.equal(proof.registrationRevision, 2);
+  const [activationA, activationB] = await Promise.allSettled([
+    firstRegistry.activate(actor, agentId, {
+      expectedRevision: proof.registrationRevision,
+      preflightDigest: proof.preflightDigest,
+      confirmActivation: true
+    }),
+    secondRegistry.activate(actor, agentId, {
+      expectedRevision: proof.registrationRevision,
+      preflightDigest: proof.preflightDigest,
+      confirmActivation: true
+    })
+  ]);
+  assert.equal([activationA, activationB].filter((result) => result.status === "fulfilled").length, 1);
+  assert.equal([activationA, activationB].filter((result) => result.status === "rejected").length, 1);
+
+  const active = await firstRegistry.get(actor, agentId);
+  assert.equal(active.enabled, true);
+  assert.equal(active.status, "active");
+  assert.equal(active.revision, 3);
+  const metadata = await adminPool.query(
+    "SELECT record_revision FROM toman_agent_records WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='tenant-a2a-registration' AND record_id=$3",
+    [tenantId, ownerId, agentId]
+  );
+  assert.equal(Number(metadata.rows[0]?.record_revision), 3);
+  const audit = await adminPool.query(
+    "SELECT event_type FROM toman_agent_audit WHERE tenant_id=$1 AND target_id=$2 ORDER BY created_at",
+    [tenantId, agentId]
+  );
+  assert.deepEqual(
+    audit.rows.map((row) => row.event_type).sort(),
+    ["a2a.registry.activated", "a2a.registry.preflight_recorded", "a2a.registry.registered"].sort()
+  );
+});
