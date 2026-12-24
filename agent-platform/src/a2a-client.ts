@@ -155,6 +155,13 @@ function taskDigest(value: { integrationId: string; skillId?: string; task: stri
   })).digest("hex");
 }
 
+function assertRemoteTaskIdentity(value: unknown, expectedId: string): void {
+  const resource = taskResource(value);
+  if (resource.resourceType !== "task" || resource.id !== expectedId) {
+    throw new Error("REMOTE_A2A_TASK_ID_MISMATCH");
+  }
+}
+
 export class RemoteA2AService {
   private readonly agents: RemoteAgent[];
 
