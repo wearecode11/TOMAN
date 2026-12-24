@@ -158,10 +158,16 @@ test("MCP HTTP endpoint publishes OAuth resource metadata, ChatGPT tool scopes a
       assert.equal(input.mandate.purpose, "Prepare a risk report");
       return {
         handoffToken: "h".repeat(43),
+        handoffId: "c".repeat(64),
         expiresAt: new Date(Date.now() + 3 * 60_000).toISOString()
       };
     },
     listTasks: async () => ({ tasks: [a2aRecord] }),
+    getOwnerSigningHandoffStatus: async () => ({
+      status: "submitted" as const,
+      expiresAt: new Date(Date.now() + 3 * 60_000).toISOString(),
+      delegationId: "delegation-mcp-test"
+    }),
     getTask: async () => a2aRecord,
     refreshTask: async () => a2aRecord,
     cancelTask: async (_actor: Principal, _id: string, confirmed: boolean) => {
@@ -361,6 +367,7 @@ test("MCP HTTP endpoint publishes OAuth resource metadata, ChatGPT tool scopes a
     const a2aOwnerKeyTool = toolListResult.tools.find((tool) => tool.name === "toman_a2a_owner_key_status");
     const a2aOwnerKeyChallengeTool = toolListResult.tools.find((tool) => tool.name === "toman_a2a_owner_key_challenge");
     const a2aHandoffTool = toolListResult.tools.find((tool) => tool.name === "toman_a2a_handoff_create");
+    const a2aHandoffStatusTool = toolListResult.tools.find((tool) => tool.name === "toman_a2a_handoff_status");
     const a2aTasksListTool = toolListResult.tools.find((tool) => tool.name === "toman_a2a_tasks_list");
     const a2aTaskStatusTool = toolListResult.tools.find((tool) => tool.name === "toman_a2a_task_status");
     const a2aTaskRefreshTool = toolListResult.tools.find((tool) => tool.name === "toman_a2a_task_refresh");
@@ -369,6 +376,7 @@ test("MCP HTTP endpoint publishes OAuth resource metadata, ChatGPT tool scopes a
     assert.ok(a2aOwnerKeyTool);
     assert.ok(a2aOwnerKeyChallengeTool);
     assert.ok(a2aHandoffTool);
+    assert.ok(a2aHandoffStatusTool);
     assert.equal((((a2aOwnerKeyChallengeTool._meta as Record<string, unknown>).securitySchemes as Array<{scopes:string[]}>)[0]?.scopes[0]), "a2a:delegate");
     assert.ok(a2aTasksListTool);
     assert.ok(a2aTaskStatusTool);
@@ -453,6 +461,18 @@ test("MCP HTTP endpoint publishes OAuth resource metadata, ChatGPT tool scopes a
       "https://toman.example.test/#a2a?handoff=" + "h".repeat(43));
     assert.equal(handoffResult.structuredContent?.securityBoundary,
       "one_time_owner_bound_handoff_no_signature_no_remote_dispatch");
+    assert.equal(handoffResult.structuredContent?.handoffId, "c".repeat(64));
+    const handoffStatus = await send({
+      jsonrpc: "2.0", id: 16, method: "tools/call",
+      params: { name: "toman_a2a_handoff_status", arguments: { handoffId: "c".repeat(64) } }
+    }, true);
+    const handoffStatusResult = handoffStatus.json.result as {
+      structuredContent?: { status: string; delegationId: string; task: { id: string }; trust: string };
+    };
+    assert.equal(handoffStatusResult.structuredContent?.status, "submitted");
+    assert.equal(handoffStatusResult.structuredContent?.delegationId, "delegation-mcp-test");
+    assert.equal(handoffStatusResult.structuredContent?.task.id, "delegation-mcp-test");
+    assert.equal(handoffStatusResult.structuredContent?.trust, "untrusted_external_agent_content");
     if (previousOwnerPortalUrl === undefined) delete process.env.AGENT_OWNER_PORTAL_URL;
     else process.env.AGENT_OWNER_PORTAL_URL = previousOwnerPortalUrl;
 
