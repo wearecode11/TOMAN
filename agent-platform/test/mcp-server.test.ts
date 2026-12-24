@@ -79,7 +79,7 @@ test("MCP HTTP endpoint publishes OAuth resource metadata, ChatGPT tool scopes a
   const address = httpServer.address() as AddressInfo;
   const resourceUrl = `http://127.0.0.1:${address.port}/mcp`;
   const issuer = "https://identity.example.com/";
-  const scopes = ["agent:chat", "legal:read", "contracts:draft", "commerce:request", "approval:read", "approval:decide", "a2a:read", "a2a:cancel"];
+  const scopes = ["agent:chat", "legal:read", "contracts:draft", "commerce:request", "approval:read", "approval:decide", "a2a:read", "a2a:delegate", "a2a:cancel"];
   const authenticator = new TokenAuthenticator(readAuthConfig({
     NODE_ENV: "development",
     AGENT_DEV_BEARER_TOKEN: "mcp-integration-test-token",
@@ -144,6 +144,11 @@ test("MCP HTTP endpoint publishes OAuth resource metadata, ChatGPT tool scopes a
       keyId: "b".repeat(64),
       algorithm: "ECDSA-P256-SHA256" as const,
       createdAt: new Date().toISOString()
+    }),
+    createOwnerSigningKeyChallenge: async () => ({
+      challengeId: "11111111-1111-4111-8111-111111111111",
+      message: "TOMAN-A2A-OWNER-KEY-CHALLENGE-V1\nchallenge-test",
+      expiresAt: new Date(Date.now() + 5 * 60_000).toISOString()
     }),
     listTasks: async () => ({ tasks: [a2aRecord] }),
     getTask: async () => a2aRecord,
@@ -343,12 +348,15 @@ test("MCP HTTP endpoint publishes OAuth resource metadata, ChatGPT tool scopes a
 
     const a2aAgentListTool = toolListResult.tools.find((tool) => tool.name === "toman_a2a_agents_list");
     const a2aOwnerKeyTool = toolListResult.tools.find((tool) => tool.name === "toman_a2a_owner_key_status");
+    const a2aOwnerKeyChallengeTool = toolListResult.tools.find((tool) => tool.name === "toman_a2a_owner_key_challenge");
     const a2aTasksListTool = toolListResult.tools.find((tool) => tool.name === "toman_a2a_tasks_list");
     const a2aTaskStatusTool = toolListResult.tools.find((tool) => tool.name === "toman_a2a_task_status");
     const a2aTaskRefreshTool = toolListResult.tools.find((tool) => tool.name === "toman_a2a_task_refresh");
     const a2aTaskCancelTool = toolListResult.tools.find((tool) => tool.name === "toman_a2a_task_cancel");
     assert.ok(a2aAgentListTool);
     assert.ok(a2aOwnerKeyTool);
+    assert.ok(a2aOwnerKeyChallengeTool);
+    assert.equal((((a2aOwnerKeyChallengeTool._meta as Record<string, unknown>).securitySchemes as Array<{scopes:string[]}>)[0]?.scopes[0]), "a2a:delegate");
     assert.ok(a2aTasksListTool);
     assert.ok(a2aTaskStatusTool);
     assert.ok(a2aTaskRefreshTool);
@@ -386,6 +394,21 @@ test("MCP HTTP endpoint publishes OAuth resource metadata, ChatGPT tool scopes a
     assert.equal(ownerKeyResult.structuredContent?.configured, true);
     assert.equal(ownerKeyResult.structuredContent?.keyId, "b".repeat(64));
     assert.equal("tenantId" in (ownerKeyResult.structuredContent ?? {}), false);
+
+    const ownerKeyChallenge = await send({
+      jsonrpc: "2.0", id: 14, method: "tools/call",
+      params: { name: "toman_a2a_owner_key_challenge", arguments: {} }
+    }, true);
+    const challengeResult = ownerKeyChallenge.json.result as {
+      structuredContent?: {
+        challengeId: string; message: string; expiresAt: string;
+        securityBoundary: string; nextStep: string;
+      };
+    };
+    assert.equal(challengeResult.structuredContent?.challengeId, "11111111-1111-4111-8111-111111111111");
+    assert.match(challengeResult.structuredContent?.message ?? "", /TOMAN-A2A-OWNER-KEY-CHALLENGE-V1/);
+    assert.equal(challengeResult.structuredContent?.securityBoundary, "challenge_only_no_key_generation_no_signature_no_delegation");
+    assert.match(challengeResult.structuredContent?.nextStep ?? "", /Never send the private key to ChatGPT/);
 
     const taskStatus = await send({
       jsonrpc: "2.0", id: 13, method: "tools/call",
