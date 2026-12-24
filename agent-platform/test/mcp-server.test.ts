@@ -78,7 +78,7 @@ test("MCP HTTP endpoint publishes OAuth resource metadata, ChatGPT tool scopes a
   const address = httpServer.address() as AddressInfo;
   const resourceUrl = `http://127.0.0.1:${address.port}/mcp`;
   const issuer = "https://identity.example.com/";
-  const scopes = ["agent:chat", "legal:read", "contracts:draft", "commerce:request", "approval:read"];
+  const scopes = ["agent:chat", "legal:read", "contracts:draft", "commerce:request", "approval:read", "approval:decide"];
   const authenticator = new TokenAuthenticator(readAuthConfig({
     NODE_ENV: "development",
     AGENT_DEV_BEARER_TOKEN: "mcp-integration-test-token",
@@ -182,8 +182,17 @@ test("MCP HTTP endpoint publishes OAuth resource metadata, ChatGPT tool scopes a
     const toolListResult = toolsList.json.result as { tools: Array<Record<string, unknown>> };
     const getProfile = toolListResult.tools.find((tool) => tool.name === "get_profile");
     const purchaseTool = toolListResult.tools.find((tool) => tool.name === "commerce_purchase_request");
+    const contractTool = toolListResult.tools.find((tool) => tool.name === "contract_draft_prepare");
+    const approvalStatusTool = toolListResult.tools.find((tool) => tool.name === "toman_approval_status");
+    const approvalDecisionTool = toolListResult.tools.find((tool) => tool.name === "toman_approval_decide");
     assert.ok(getProfile);
     assert.ok(purchaseTool);
+    assert.ok(contractTool);
+    assert.ok(approvalStatusTool);
+    assert.ok(approvalDecisionTool);
+    assert.equal((contractTool._meta as Record<string, unknown>).securitySchemes &&
+      (((contractTool._meta as Record<string, unknown>).securitySchemes as Array<{scopes:string[]}>)[0]?.scopes[0]), "contracts:draft");
+    assert.equal((((approvalDecisionTool._meta as Record<string, unknown>).securitySchemes as Array<{scopes:string[]}>)[0]?.scopes[0]), "approval:decide");
     assert.equal((getProfile._meta as Record<string, unknown>)["openai/profile"], true);
     assert.deepEqual(
       ((purchaseTool._meta as Record<string, unknown>).securitySchemes as Array<Record<string, unknown>>)[0],
@@ -212,6 +221,84 @@ test("MCP HTTP endpoint publishes OAuth resource metadata, ChatGPT tool scopes a
     assert.equal(callResult.structuredContent?.result.status, "approval_required");
     assert.equal(callResult.structuredContent?.result.execution, "not_started");
     assert.equal(callResult.structuredContent?.approval.status, "pending");
+    const approvalId = String(callResult.structuredContent?.approval.id ?? "");
+    const pendingDigest = String(callResult.structuredContent?.approval.pendingApprovalDigest ?? "");
+    assert.match(approvalId, /^[0-9a-f-]{36}$/i);
+    assert.match(pendingDigest, /^[0-9a-f]{64}$/);
+
+    const approvalStatus = await send({
+      jsonrpc: "2.0", id: 5, method: "tools/call",
+      params: { name: "toman_approval_status", arguments: { approvalId } }
+    }, true);
+    const statusResult = approvalStatus.json.result as {
+      structuredContent?: { found: boolean; approval: { status: string; pendingApprovalDigest: string } };
+    };
+    assert.equal(statusResult.structuredContent?.found, true);
+    assert.equal(statusResult.structuredContent?.approval.status, "pending");
+    assert.equal(statusResult.structuredContent?.approval.pendingApprovalDigest, pendingDigest);
+
+    const decision = await send({
+      jsonrpc: "2.0", id: 6, method: "tools/call",
+      params: {
+        name: "toman_approval_decide",
+        arguments: {
+          approvalId,
+          pendingApprovalDigest: pendingDigest,
+          decision: "approved",
+          confirmationPhrase: "I CONFIRM THIS EXACT TOMAN REQUEST"
+        }
+      }
+    }, true);
+    const decisionResult = decision.json.result as {
+      structuredContent?: { approvalId: string; status: string; execution: string };
+    };
+    assert.equal(decisionResult.structuredContent?.status, "approved");
+    assert.equal(decisionResult.structuredContent?.execution, "not_executed");
+    const approvedRecord = await store.get<{status:string}>(
+      "tenant-mcp-test", "user-mcp-test", "approval", approvalId
+    );
+    assert.equal(approvedRecord?.status, "approved");
+
+    const contractDraft = await send({
+      jsonrpc: "2.0", id: 7, method: "tools/call",
+      params: {
+        name: "contract_draft_prepare",
+        arguments: {
+          title: "Test services agreement",
+          contractType: "services",
+          jurisdiction: "IR",
+          parties: [
+            { legalName: "Buyer Company", role: "buyer" },
+            { legalName: "Supplier Company", role: "supplier" }
+          ],
+          keyTerms: { scope: "Prepare a non-binding test draft", payment: "Subject to later review" }
+        }
+      }
+    }, true);
+    const draftResult = contractDraft.json.result as {
+      structuredContent?: { result: { status: string; content: string; title: string }; risk: string };
+    };
+    assert.equal(draftResult.structuredContent?.risk, "draft_only");
+    assert.equal(draftResult.structuredContent?.result.status, "draft_only");
+    assert.match(draftResult.structuredContent?.result.content ?? "", /Test services agreement/);
+
+    const chat = await send({
+      jsonrpc: "2.0", id: 8, method: "tools/call",
+      params: { name: "toman_agent_chat", arguments: { message: "Give me a short TOMAN status update." } }
+    }, true);
+    const chatResult = chat.json.result as {
+      structuredContent?: { message: string; requiresHumanReview: boolean };
+    };
+    assert.equal(chatResult.structuredContent?.message, "TOMAN test response");
+    assert.equal(chatResult.structuredContent?.requiresHumanReview, false);
+
+    const dispatchUnavailable = !toolListResult.tools.some((tool) => tool.name === "toman_approval_dispatch");
+    assert.equal(dispatchUnavailable, true, "dispatch is not exposed without an enabled worker and registered executors");
+    const afterDecision = await store.get<{status:string}>(
+      "tenant-mcp-test", "user-mcp-test", "approval", approvalId
+    );
+    assert.equal(afterDecision?.status, "approved");
+    assert.notEqual(afterDecision?.status, "executed");
   } finally {
     await new Promise<void>((resolve, reject) => {
       httpServer.close((error) => error ? reject(error) : resolve());
