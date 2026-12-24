@@ -723,7 +723,7 @@ export function mountMcp(
           handoffId: handoff.handoffId,
           expiresAt: handoff.expiresAt,
           securityBoundary: "one_time_owner_bound_handoff_no_signature_no_remote_dispatch",
-          nextStep: "Open the TOMAN URL while signed in. TOMAN consumes the one-time handoff, shows the exact task and mandate for review, and requires a separate owner action to sign and send. The handoff token expires in three minutes and can be consumed once."
+          nextStep: "Open the TOMAN URL while signed in. TOMAN consumes the one-time handoff, shows the exact task and mandate for review, and requires a separate owner action to sign and send. The handoff token expires in three minutes and can be consumed once. After the owner submits the reviewed task, call toman_a2a_handoff_status with the returned handoffId to retrieve its TOMAN delegation ID and current remote task view."
         };
       },
       {
