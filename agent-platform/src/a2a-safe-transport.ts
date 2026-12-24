@@ -158,14 +158,19 @@ export async function safeRemoteA2AFetch(
   }
   const signal = init.signal ?? request.signal;
   if (signal.aborted) throw signal.reason ?? new Error("REMOTE_A2A_REQUEST_ABORTED");
+  const deadline = Date.now() + timeoutMs;
   const body = request.method === "GET" || request.method === "HEAD"
     ? undefined
     : Buffer.from(await request.arrayBuffer());
   if (body && body.length > MAX_REQUEST_BYTES) throw new Error("REMOTE_A2A_REQUEST_TOO_LARGE");
 
+  const dnsBudgetMs = deadline - Date.now();
+  if (dnsBudgetMs <= 0) throw new Error("REMOTE_A2A_REQUEST_TIMEOUT");
   const pinned = await resolvePinnedPublicAddress(url.hostname, dnsLookup as DNSResolver, {
-    signal, timeoutMs
+    signal, timeoutMs: dnsBudgetMs
   });
+  const remainingBudgetMs = deadline - Date.now();
+  if (remainingBudgetMs <= 0) throw new Error("REMOTE_A2A_REQUEST_TIMEOUT");
   const headers = new Headers(request.headers);
   new Headers(init.headers).forEach((value, key) => headers.set(key, value));
   headers.set("authorization", `Bearer ${token}`);
@@ -198,7 +203,7 @@ export async function safeRemoteA2AFetch(
     };
     const timer = setTimeout(() => {
       outgoing.destroy(new Error("REMOTE_A2A_REQUEST_TIMEOUT"));
-    }, timeoutMs);
+    }, remainingBudgetMs);
     const abort = () => outgoing.destroy(new Error("REMOTE_A2A_REQUEST_ABORTED"));
     const outgoing = httpsRequest(options, async (incoming) => {
       try {
