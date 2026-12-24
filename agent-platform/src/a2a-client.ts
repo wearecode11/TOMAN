@@ -25,6 +25,13 @@ const remoteAcceptancePublicKeySchema = z.object({
   y: z.string().regex(/^[A-Za-z0-9_-]{43}$/)
 }).strict();
 
+const remoteAcceptanceEnvelopeSchema = z.object({
+  algorithm: z.literal("ECDSA-P256-SHA256"),
+  keyId: z.string().regex(/^[0-9a-f]{64}$/),
+  signature: z.string().min(80).max(100),
+  acceptedAt: z.string().min(20).max(40)
+}).strict();
+
 const remoteAgentSchema = z.object({
   id: z.string().regex(/^[a-zA-Z0-9._-]{3,80}$/),
   tenantId: z.string().min(1).max(128),
