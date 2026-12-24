@@ -395,17 +395,22 @@ test("MCP HTTP endpoint publishes OAuth resource metadata, ChatGPT tool scopes a
     assert.equal(ownerKeyResult.structuredContent?.keyId, "b".repeat(64));
     assert.equal("tenantId" in (ownerKeyResult.structuredContent ?? {}), false);
 
+    const previousOwnerPortalUrl = process.env.AGENT_OWNER_PORTAL_URL;
+    process.env.AGENT_OWNER_PORTAL_URL = "https://toman.example.test";
     const ownerKeyChallenge = await send({
       jsonrpc: "2.0", id: 14, method: "tools/call",
       params: { name: "toman_a2a_owner_key_challenge", arguments: {} }
     }, true);
     const challengeResult = ownerKeyChallenge.json.result as {
       structuredContent?: {
-        challengeId: string; message: string; expiresAt: string;
+        challengeId: string; message: string; expiresAt: string; ownerPortalUrl?: string;
         securityBoundary: string; nextStep: string;
       };
     };
     assert.equal(challengeResult.structuredContent?.challengeId, "11111111-1111-4111-8111-111111111111");
+    assert.equal(challengeResult.structuredContent?.ownerPortalUrl, "https://toman.example.test/#a2a");
+    if (previousOwnerPortalUrl === undefined) delete process.env.AGENT_OWNER_PORTAL_URL;
+    else process.env.AGENT_OWNER_PORTAL_URL = previousOwnerPortalUrl;
     assert.match(challengeResult.structuredContent?.message ?? "", /TOMAN-A2A-OWNER-KEY-CHALLENGE-V1/);
     assert.equal(challengeResult.structuredContent?.securityBoundary, "challenge_only_no_key_generation_no_signature_no_delegation");
     assert.match(challengeResult.structuredContent?.nextStep ?? "", /Never send the private key to ChatGPT/);
