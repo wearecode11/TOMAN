@@ -223,7 +223,7 @@ export class TenantA2ARegistry {
 
   async activate(actor: Principal, id: string, input: {
     expectedRevision: number; preflightDigest: string; confirmActivation: true;
-  }): Promise<ReturnType<TenantA2ARegistry["publicView"]>> {
+  }) {
     requireTenantAdmin(actor);
     if (input.confirmActivation !== true || !Number.isSafeInteger(input.expectedRevision) ||
         !/^[0-9a-f]{64}$/.test(input.preflightDigest)) {
