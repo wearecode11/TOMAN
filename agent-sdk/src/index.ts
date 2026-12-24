@@ -123,6 +123,73 @@ export interface A2ADelegationResult {
   sharingConsent: "explicitly_confirmed";
 }
 
+export type AgentWorkflowStatus = "draft" | "active" | "paused" | "completed_reported" | "cancelled";
+export type AgentWorkflowStepStatus =
+  | "pending"
+  | "in_progress"
+  | "waiting_for_user"
+  | "waiting_for_approval"
+  | "blocked"
+  | "completed_reported";
+export type AgentWorkflowActionClass =
+  | "read_only"
+  | "draft_only"
+  | "requires_human_approval"
+  | "external";
+
+export interface AgentWorkflowStep {
+  id: string;
+  order: number;
+  title: string;
+  description: string;
+  actionClass: AgentWorkflowActionClass;
+  dependsOn: string[];
+  requiredInputs: string[];
+  status: AgentWorkflowStepStatus;
+  createdAt: string;
+  updatedAt: string;
+  completionNote?: string;
+  completionBasis?: "owner_reported";
+  blockedReason?: string;
+}
+
+export interface AgentWorkflow {
+  id: string;
+  tenantId: string;
+  ownerId: string;
+  conversationId?: string;
+  title: string;
+  goal: string;
+  status: AgentWorkflowStatus;
+  revision: number;
+  steps: AgentWorkflowStep[];
+  history: Array<{
+    id: string;
+    type: string;
+    actorId: string;
+    stepId?: string;
+    note?: string;
+    createdAt: string;
+    revision: number;
+  }>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateAgentWorkflowInput {
+  title: string;
+  goal: string;
+  conversationId?: string;
+  steps: Array<{
+    id: string;
+    title: string;
+    description: string;
+    actionClass: AgentWorkflowActionClass;
+    dependsOn?: string[];
+    requiredInputs?: string[];
+  }>;
+}
+
 export interface TomanAgentClientConfig {
   baseUrl: string;
   getAccessToken: () => Promise<string>;
@@ -272,6 +339,54 @@ export class TomanAgentClient {
     } finally {
       await reader.cancel().catch(() => undefined);
     }
+  }
+
+  async createWorkflow(input: CreateAgentWorkflowInput): Promise<{ workflow: AgentWorkflow; execution: "not_started" }> {
+    return this.request("/v1/workflows", { method: "POST", body: JSON.stringify(input) });
+  }
+
+  async listWorkflows(): Promise<{ workflows: AgentWorkflow[] }> {
+    return this.request("/v1/workflows");
+  }
+
+  async getWorkflow(id: string): Promise<{ workflow: AgentWorkflow }> {
+    return this.request(`/v1/workflows/${encodeURIComponent(id)}`);
+  }
+
+  async activateWorkflow(id: string): Promise<{ workflow: AgentWorkflow; execution: "manual_step_tracking_only" }> {
+    return this.request(`/v1/workflows/${encodeURIComponent(id)}/activate`, { method: "POST", body: "{}" });
+  }
+
+  async pauseWorkflow(id: string, note?: string): Promise<{ workflow: AgentWorkflow }> {
+    return this.request(`/v1/workflows/${encodeURIComponent(id)}/pause`, {
+      method: "POST",
+      body: JSON.stringify(note ? { note } : {})
+    });
+  }
+
+  async resumeWorkflow(id: string): Promise<{ workflow: AgentWorkflow; execution: "manual_step_tracking_only" }> {
+    return this.request(`/v1/workflows/${encodeURIComponent(id)}/resume`, { method: "POST", body: "{}" });
+  }
+
+  async cancelWorkflow(id: string, note?: string): Promise<{ workflow: AgentWorkflow }> {
+    return this.request(`/v1/workflows/${encodeURIComponent(id)}/cancel`, {
+      method: "POST",
+      body: JSON.stringify(note ? { note } : {})
+    });
+  }
+
+  async updateWorkflowStep(
+    workflowId: string,
+    stepId: string,
+    input: {
+      status: Exclude<AgentWorkflowStepStatus, "pending">;
+      note?: string;
+    }
+  ): Promise<{ workflow: AgentWorkflow; completionBasis?: "owner_reported" }> {
+    return this.request(
+      `/v1/workflows/${encodeURIComponent(workflowId)}/steps/${encodeURIComponent(stepId)}`,
+      { method: "PATCH", body: JSON.stringify(input) }
+    );
   }
 
   async getConversation(id: string): Promise<unknown> {
