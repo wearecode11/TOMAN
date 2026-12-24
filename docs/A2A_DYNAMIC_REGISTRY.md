@@ -69,5 +69,6 @@ cryptographic verification and operational trust as separate states.
 - `DELETE /v1/admin/a2a/agents/:id`
 
 The existing static registry and its outbound behavior are unchanged. Dynamic
-records are configuration/catalog entries only until the connection-time
-SSRF guard is completed and independently tested.
+records remain configuration/catalog entries until the separate, audited trust-
+approval flow is implemented; the read-only preflight and pinned transport do
+not activate them.
