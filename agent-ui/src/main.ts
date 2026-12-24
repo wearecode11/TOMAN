@@ -831,6 +831,109 @@ async function refreshNotifications(): Promise<void> {
   }
 }
 
+const remoteA2AStateLabels: Record<RemoteA2ATask["stateCategory"], string> = {
+  submitted: "ثبت‌شده در مقصد",
+  working: "در حال انجام",
+  input_required: "منتظر ورودی",
+  completed: "تکمیل‌شده طبق گزارش مقصد",
+  canceled: "لغوشده در مقصد",
+  failed: "ناموفق",
+  rejected: "ردشده",
+  unknown: "وضعیت نامشخص",
+  message: "پاسخ یک‌باره"
+};
+
+async function refreshRemoteA2ATasks(): Promise<void> {
+  const result = await request<RemoteA2ATaskList>("/v1/integrations/a2a/tasks?limit=50");
+  remoteTasksButton.textContent = `ایجنت‌های همکار (${result.tasks.length.toLocaleString("fa-IR")})`;
+  remoteTasksList.replaceChildren();
+  if (!result.tasks.length) {
+    remoteTasksList.append(element("p", "notification-empty", "هنوز تسکی به ایجنت راه دور واگذار نشده است."));
+    return;
+  }
+  for (const task of result.tasks) {
+    const card = element("article", "remote-a2a-item");
+    const header = element("div", "notification-item-header");
+    header.append(
+      element("strong", "", task.remoteAgentName),
+      element("time", "notification-date", new Date(task.updatedAt).toLocaleString("fa-IR"))
+    );
+    card.append(header);
+    card.append(element("p", "remote-a2a-meta",
+      `وضعیت: ${remoteA2AStateLabels[task.stateCategory] ?? task.state} · نوع پاسخ: ${task.resourceType === "task" ? "تسک پایدار" : "پاسخ یک‌باره"}`));
+    card.append(element("p", "remote-a2a-meta",
+      `شناسه پیگیری: ${task.remoteTaskId} · اتصال: ${task.integrationId}`));
+
+    const output = element("div", "remote-a2a-output");
+    output.append(element("strong", "", "آخرین خروجی مقصد"));
+    if (task.outputText.length) {
+      for (const value of task.outputText) output.append(element("p", "", value));
+    } else {
+      output.append(element("p", "", "هنوز خروجی متنی ثبت نشده است."));
+    }
+    output.append(element("small", "", "محتوای ایجنت بیرونی تأییدنشده و غیرقابل‌اعتماد است؛ تکمیل تسک اثبات مستقل اجرای اقدام واقعی نیست."));
+    card.append(output);
+
+    const actions = element("div", "notification-actions");
+    if (task.resourceType === "task") {
+      const refresh = element("button", "notification-action", "دریافت آخرین وضعیت از مقصد");
+      refresh.type = "button";
+      refresh.addEventListener("click", async () => {
+        refresh.disabled = true;
+        try {
+          const updated = await request<{ task: RemoteA2ATask }>(
+            `/v1/integrations/a2a/tasks/${encodeURIComponent(task.id)}/refresh`,
+            { method: "POST", body: JSON.stringify({}) }
+          );
+          refresh.textContent = remoteA2AStateLabels[updated.task.stateCategory] ?? updated.task.state;
+          await refreshRemoteA2ATasks();
+        } catch (error) {
+          card.append(element("p", "approval-error", error instanceof Error ? error.message : "به‌روزرسانی وضعیت راه دور ناموفق بود."));
+          refresh.disabled = false;
+        }
+      });
+      actions.append(refresh);
+
+      if (["submitted", "working", "input_required"].includes(task.stateCategory)) {
+        const cancel = element("button", "notification-action", "درخواست لغو در مقصد");
+        cancel.type = "button";
+        cancel.addEventListener("click", async () => {
+          const confirmed = window.confirm("این درخواست به سرویس بیرونی ارسال می‌شود. آیا لغو تسک راه دور را تأیید می‌کنید؟");
+          if (!confirmed) return;
+          cancel.disabled = true;
+          try {
+            await request(
+              `/v1/integrations/a2a/tasks/${encodeURIComponent(task.id)}/cancel`,
+              { method: "POST", body: JSON.stringify({ confirmRemoteCancellation: true }) }
+            );
+            await refreshRemoteA2ATasks();
+          } catch (error) {
+            card.append(element("p", "approval-error", error instanceof Error ? error.message : "درخواست لغو ناموفق بود."));
+            cancel.disabled = false;
+          }
+        });
+        actions.append(cancel);
+      }
+    }
+    card.append(actions);
+    remoteTasksList.append(card);
+  }
+}
+
+remoteTasksButton.addEventListener("click", async () => {
+  const next = remoteTasksPanel.hidden;
+  remoteTasksPanel.hidden = !next;
+  remoteTasksButton.setAttribute("aria-expanded", String(next));
+  if (next) {
+    try {
+      await refreshRemoteA2ATasks();
+    } catch (error) {
+      remoteTasksList.replaceChildren(element("p", "approval-error",
+        error instanceof Error ? error.message : "بارگذاری واگذاری‌های راه دور ناموفق بود."));
+    }
+  }
+});
+
 notificationButton.addEventListener("click", async () => {
   const next = notificationPanel.hidden;
   notificationPanel.hidden = !next;
