@@ -577,6 +577,28 @@ export async function createAgentPlatform(
     });
   }));
 
+  app.get("/v1/integrations/a2a/mandate-keys/active", authenticated, asyncRoute(async (req, res) => {
+    res.json(await remoteA2A.getOwnerSigningKey(req.principal!));
+  }));
+
+  app.post("/v1/integrations/a2a/mandate-keys/challenge", authenticated, asyncRoute(async (req, res) => {
+    res.json(await remoteA2A.createOwnerSigningKeyChallenge(req.principal!));
+  }));
+
+  app.post("/v1/integrations/a2a/mandate-keys/register", authenticated, asyncRoute(async (req, res) => {
+    const body = z.object({
+      challengeId: z.string().uuid(),
+      publicKeyJwk: z.object({
+        kty: z.literal("EC"),
+        crv: z.literal("P-256"),
+        x: z.string().min(40).max(50),
+        y: z.string().min(40).max(50)
+      }),
+      proofSignature: z.string().min(80).max(100)
+    }).strict().parse(req.body);
+    res.status(201).json(await remoteA2A.registerOwnerSigningKey(req.principal!, body));
+  }));
+
   app.get("/v1/integrations/a2a", authenticated, asyncRoute(async (req, res) => {
     requireScopes(req, ["a2a:read"]);
     res.json({ agents: remoteA2A.list(req.principal!) });
