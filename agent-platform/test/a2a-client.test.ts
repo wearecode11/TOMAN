@@ -1298,11 +1298,13 @@ test("A2A owner signing key rotation requires proofs from both old and proposed 
   const active = await service.getOwnerSigningKey(actor);
   assert.equal(active.configured, true);
   assert.equal(active.keyId, challenge.proposedKeyId);
+  const oldProof = await sign(enrolled.privateKey);
+  const newProof = await sign(proposedPair.privateKey);
   await assert.rejects(
     () => service.rotateOwnerSigningKey(actor, {
       challengeId: challenge.challengeId,
-      currentKeySignature: await sign(enrolled.privateKey),
-      proposedKeySignature: await sign(proposedPair.privateKey)
+      currentKeySignature: oldProof,
+      proposedKeySignature: newProof
     }),
     /A2A_OWNER_KEY_CHALLENGE_USED/
   );
