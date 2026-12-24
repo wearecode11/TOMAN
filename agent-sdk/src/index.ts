@@ -110,6 +110,8 @@ export interface RemoteA2AAgent {
   baseUrl: string;
   enabled: boolean;
   allowedSkills: string[];
+  mandateAcceptanceConfigured: boolean;
+  mandateAcceptanceRequired: boolean;
 }
 
 export type A2ADelegationState =
