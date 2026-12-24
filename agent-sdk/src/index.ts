@@ -648,6 +648,8 @@ export class TomanAgentClient {
     integrationId: string;
     task: string;
     confirmExternalDataSharing: true;
+    confirmMandate: true;
+    mandate: Omit<A2ADelegationMandate, "nonDelegableActions">;
     skillId?: string;
   }): Promise<A2ADelegationResult> {
     const { integrationId, ...body } = input;
