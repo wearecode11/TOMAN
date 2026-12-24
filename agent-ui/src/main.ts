@@ -1342,6 +1342,11 @@ async function refreshRemoteA2ATasks(): Promise<void> {
         `خروجی‌های مجاز: ${task.mandate.allowedOutputs.map((value) => outputLabels[value] ?? value).join("، ")} · پایان اختیار: ${new Date(task.mandate.expiresAt).toLocaleString("fa-IR")}`));
       if (task.mandateStatus === "expired") {
         card.append(element("p", "approval-error", "مهلت mandate تمام شده است؛ خروجی جدید مقصد دیگر پذیرفته نمی‌شود."));
+      } else if (task.mandateStatus === "revoked") {
+        card.append(element("p", "approval-error", `اختیار این واگذاری در TOMAN در ${task.revokedAt ? new Date(task.revokedAt).toLocaleString("fa-IR") : "زمان ثبت‌شده"} لغو شده است. این کار به‌تنهایی تسک مقصد را متوقف نمی‌کند.`));
+      } else if (task.mandateSignature) {
+        card.append(element("p", "remote-a2a-meta",
+          `امضای مالک: ECDSA P-256 · کلید ${task.mandateSignature.keyId.slice(0, 12)}… · ${new Date(task.mandateSignature.signedAt).toLocaleString("fa-IR")}`));
       }
     } else {
       card.append(element("p", "remote-a2a-meta",
