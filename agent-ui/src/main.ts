@@ -1069,18 +1069,23 @@ async function refreshRemoteA2ATasks(): Promise<void> {
     const outputLabels: Record<string, string> = {
       analysis: "تحلیل", draft: "پیش‌نویس", structured_data: "داده ساخت‌یافته", status_updates: "گزارش وضعیت"
     };
-    card.append(element("p", "remote-a2a-meta",
-      `هدف: ${task.mandate.purpose} · داده‌های مجاز: ${task.mandate.dataClasses.map((value) => dataLabels[value] ?? value).join("، ")}`));
-    card.append(element("p", "remote-a2a-meta",
-      `خروجی‌های مجاز: ${task.mandate.allowedOutputs.map((value) => outputLabels[value] ?? value).join("، ")} · پایان اختیار: ${new Date(task.mandate.expiresAt).toLocaleString("fa-IR")}`));
-    const pushLabels: Record<RemoteA2ATask["pushNotifications"], string> = {
+    if (task.mandate) {
+      card.append(element("p", "remote-a2a-meta",
+        `هدف: ${task.mandate.purpose} · داده‌های مجاز: ${task.mandate.dataClasses.map((value) => dataLabels[value] ?? value).join("، ")}`));
+      card.append(element("p", "remote-a2a-meta",
+        `خروجی‌های مجاز: ${task.mandate.allowedOutputs.map((value) => outputLabels[value] ?? value).join("، ")} · پایان اختیار: ${new Date(task.mandate.expiresAt).toLocaleString("fa-IR")}`));
+      if (task.mandateStatus === "expired") {
+        card.append(element("p", "approval-error", "مهلت mandate تمام شده است؛ خروجی جدید مقصد دیگر پذیرفته نمی‌شود."));
+      }
+    } else {
+      card.append(element("p", "remote-a2a-meta",
+        "این واگذاری پیش از ثبت mandate جدید ایجاد شده است؛ محدودهٔ اختیار جدید برای آن ثبت نشده است."));
+    }
+    const pushLabels: Record<NonNullable<RemoteA2ATask["pushNotifications"]>, string> = {
       configured: "Push فعال", unsupported: "مقصد Push ندارد", not_configured: "فقط polling", failed: "تنظیم Push ناموفق"
     };
     card.append(element("p", "remote-a2a-meta",
-      `دریافت وضعیت: ${pushLabels[task.pushNotifications]} · سقف خروجی: ${task.mandate.maxOutputCharacters.toLocaleString("fa-IR")} کاراکتر`));
-    if (task.mandateStatus === "expired") {
-      card.append(element("p", "approval-error", "مهلت mandate تمام شده است؛ خروجی جدید مقصد دیگر پذیرفته نمی‌شود."));
-    }
+      `دریافت وضعیت: ${pushLabels[task.pushNotifications ?? "not_configured"]} · سقف خروجی: ${task.mandate?.maxOutputCharacters.toLocaleString("fa-IR") ?? "قدیمی/تعریف‌نشده"} کاراکتر`));
 
     const output = element("div", "remote-a2a-output");
     output.append(element("strong", "", "آخرین خروجی مقصد"));
