@@ -286,7 +286,12 @@ export function mountMcp(
   });
 
   function buildServer(actor: Principal): McpServer {
-    const server = new McpServer({ name: "toman-agent-platform", version: "0.2.0" });
+    const server = new McpServer(
+      { name: "toman-agent-platform", version: "0.2.0" },
+      {
+        instructions: "Use toman_agent_chat for broad requests and focused tools for specific actions. For purchases, create a commerce_purchase_request, show its exact merchant, product, quantity, asset and maximum total, then ask the user to review it. Approval only records consent; dispatch is a separate step and is available only when a server-registered executor exists. Contracts are drafts, not signed legal instruments. Never claim an external action completed unless a configured executor returns a verified result."
+      }
+    );
     const manifest: Record<string, unknown>[] = [];
 
     function register(
@@ -342,7 +347,7 @@ export function mountMcp(
       { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       async () => ({ id: (await resolveStableMcpProfile(store, actor)).id }),
       { "openai/profile": true },
-      { type: "object", properties: { id: { type: "string", minLength: 1 } }, required: ["id"], additionalProperties: false }
+      { type: "object", properties: { id: { type: "string", minLength: 1, pattern: "\\S", description: "Stable opaque identifier for the authenticated TOMAN profile; unchanged across reconnects and never reassigned." } }, required: ["id"], additionalProperties: false }
     );
 
     const chatSchema = {

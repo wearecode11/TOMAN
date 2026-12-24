@@ -263,7 +263,8 @@ export class ToolRegistry {
             productRef: z.string().trim().min(2).max(128),
             quantity: z.number().int().min(1).max(100000),
             asset: z.enum(["TOMAN", "USDT", "DAI"]),
-            maxTotal: z.string().regex(/^[0-9]{1,18}(\\.[0-9]{1,18})?$/).max(37),
+            maxTotal: z.string().regex(/^[0-9]{1,18}(\\.[0-9]{1,18})?$/).max(37)
+              .refine((value) => /[1-9]/.test(value), "MAX_TOTAL_MUST_BE_POSITIVE"),
             quoteRef: z.string().trim().min(2).max(200).optional(),
             deliveryRef: z.string().trim().min(2).max(200).optional()
           }).strict().parse(input);
