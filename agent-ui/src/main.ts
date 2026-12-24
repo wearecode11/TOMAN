@@ -227,9 +227,13 @@ remoteTasksHeader.append(
   element("small", "notification-date", "وضعیت از مقصد راه دور دریافت می‌شود")
 );
 const remoteTasksList = element("div", "remote-a2a-list");
+const remoteOwnerKeyButton = element("button", "notification-action", "راه‌اندازی کلید امضای مالک");
+remoteOwnerKeyButton.type = "button";
+remoteOwnerKeyButton.hidden = true;
 const remoteTaskCreateButton = element("button", "notification-action", "واگذاری وظیفه جدید");
 remoteTaskCreateButton.type = "button";
 remoteTaskCreateButton.hidden = true;
+remoteTaskCreateButton.disabled = true;
 const remoteTaskCreateForm = element("section", "remote-a2a-create-form");
 remoteTaskCreateForm.hidden = true;
 remoteTasksPanel.append(remoteTasksHeader, remoteTaskCreateButton, remoteTaskCreateForm, remoteTasksList);
