@@ -616,6 +616,27 @@ export async function createAgentPlatform(
     res.json(await remoteA2A.createOwnerSigningKeyChallenge(req.principal!));
   }));
 
+  app.post("/v1/integrations/a2a/mandate-keys/rotate/challenge", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["a2a:delegate"]);
+    const body = z.object({
+      publicKeyJwk: z.object({
+        kty: z.literal("EC"), crv: z.literal("P-256"),
+        x: z.string().min(40).max(50), y: z.string().min(40).max(50)
+      }).strict()
+    }).strict().parse(req.body);
+    res.json(await remoteA2A.createOwnerSigningKeyRotationChallenge(req.principal!, body.publicKeyJwk));
+  }));
+
+  app.post("/v1/integrations/a2a/mandate-keys/rotate", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["a2a:delegate"]);
+    const body = z.object({
+      challengeId: z.string().uuid(),
+      currentKeySignature: z.string().min(80).max(100),
+      proposedKeySignature: z.string().min(80).max(100)
+    }).strict().parse(req.body);
+    res.json(await remoteA2A.rotateOwnerSigningKey(req.principal!, body));
+  }));
+
   app.post("/v1/integrations/a2a/mandate-keys/register", authenticated, asyncRoute(async (req, res) => {
     const body = z.object({
       challengeId: z.string().uuid(),
@@ -756,12 +777,14 @@ export async function createAgentPlatform(
       message === "REMOTE_A2A_SUBMISSION_ATTEMPT_NOT_FOUND" ||
       message === "REMOTE_A2A_CALLBACK_NOT_FOUND" || message === "REMOTE_A2A_CALLBACK_BINDING_NOT_FOUND" ||
       message === "REMOTE_A2A_MANDATE_BINDING_NOT_FOUND" || message === "A2A_OWNER_KEY_CHALLENGE_NOT_FOUND" ||
+      message === "A2A_OWNER_KEY_ROTATION_CHALLENGE_NOT_FOUND" ||
       message === "CONVERSATION_NOT_FOUND" || message === "WORKFLOW_NOT_FOUND" || message === "APPROVAL_NOT_FOUND" ||
       message === "EXECUTION_JOB_NOT_FOUND" || message === "NOTIFICATION_NOT_FOUND" ? 404 :
       message === "REMOTE_A2A_CALLBACK_EXPIRED" || message === "REMOTE_A2A_MANDATE_REVOKED" ||
       message === "A2A_OWNER_KEY_CHALLENGE_EXPIRED" ? 410 :
       message === "A2A_OWNER_KEY_CHALLENGE_USED" || message === "A2A_OWNER_SIGNING_KEY_ALREADY_CONFIGURED" ||
-      message === "A2A_MANDATE_SIGNATURE_REPLAYED" || message === "WORKFLOW_REVISION_CONFLICT" ? 409 :
+      message === "A2A_MANDATE_SIGNATURE_REPLAYED" || message === "A2A_OWNER_SIGNING_KEY_ROTATION_CONFLICT" ||
+      message === "A2A_OWNER_SIGNING_KEY_UNCHANGED" || message === "WORKFLOW_REVISION_CONFLICT" ? 409 :
       message === "REMOTE_A2A_CALLBACK_TASK_ID_MISMATCH" || message === "APPROVAL_DIGEST_CONFLICT" ||
       message === "APPROVAL_DECISION_CONFLICT" ? 409 :
       message === "MODEL_PROVIDER_NOT_CONFIGURED" || message === "EXECUTOR_NOT_CONFIGURED" || message === "EXECUTION_WORKER_DISABLED" ? 503 :
