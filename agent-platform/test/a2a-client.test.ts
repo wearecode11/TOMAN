@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash, randomUUID, webcrypto } from "node:crypto";
 import { TaskState, type TaskPushNotificationConfig } from "@a2a-js/sdk";
 import { RemoteA2AService } from "../src/a2a-client.ts";
 import { MemoryAgentStore } from "../src/store.ts";
