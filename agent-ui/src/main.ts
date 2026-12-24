@@ -1281,6 +1281,51 @@ async function openRemoteA2ACreationForm(): Promise<void> {
       form.append(element("p", "approval-error", "سقف خروجی باید بین ۵۰۰ و ۳۲۰۰۰ کاراکتر باشد."));
       return;
     }
+    if (submit.dataset.reviewReady !== "true") {
+      const selectedAgent = availableAgents.find((candidate) => candidate.id === agentSelect.value);
+      if (!selectedAgent) {
+        form.append(element("p", "approval-error", "ایجنت مقصد دیگر در فهرست مجاز وجود ندارد."));
+        return;
+      }
+      const mandate = {
+        purpose: purposeInput.value.trim(),
+        dataClasses,
+        allowedOutputs,
+        expiresAt: new Date(Date.now() + Number(expirySelect.value) * 60 * 60_000).toISOString(),
+        maxOutputCharacters
+      };
+      const review = element("section", "remote-a2a-review");
+      review.setAttribute("aria-live", "polite");
+      review.append(element("strong", "", "بازبینی نهایی پیش از امضا"));
+      review.append(element("p", "remote-a2a-meta", "مقصد: " + selectedAgent.name));
+      review.append(element("p", "remote-a2a-meta", "نشانی مقصد: " + selectedAgent.baseUrl));
+      review.append(element("p", "remote-a2a-meta", "هدف: " + mandate.purpose));
+      review.append(element("p", "remote-a2a-meta", "داده‌های مجاز: " + dataClasses.join("، ")));
+      review.append(element("p", "remote-a2a-meta", "خروجی‌های مجاز: " + allowedOutputs.join("، ")));
+      review.append(element("p", "remote-a2a-meta", "اعتبار تا: " + new Date(mandate.expiresAt).toLocaleString("fa-IR")));
+      review.append(element("p", "remote-a2a-meta", "حداکثر خروجی: " + maxOutputCharacters.toLocaleString("fa-IR") + " کاراکتر"));
+      review.append(element("p", "remote-a2a-meta", "متن کامل وظیفه‌ای که ارسال و امضا می‌شود:"));
+      const taskPreview = element("pre", "remote-a2a-task-preview", taskInput.value);
+      taskPreview.style.whiteSpace = "pre-wrap";
+      taskPreview.style.overflowWrap = "anywhere";
+      review.append(taskPreview);
+      review.append(element("p", "remote-a2a-policy-note",
+        "با اقدام بعدی، مرورگر از کلید خصوصی محلی برای امضای همین متن و همین محدوده اختیار استفاده می‌کند و سپس درخواست را به مقصد می‌فرستد. کلید خصوصی از مرورگر خارج نمی‌شود."));
+      form.querySelector(".remote-a2a-review")?.remove();
+      form.append(review);
+      submit.dataset.reviewReady = "true";
+      submit.textContent = "تأیید نهایی، امضا و ارسال";
+      const edit = element("button", "notification-action", "بازگشت و ویرایش");
+      edit.type = "button";
+      edit.addEventListener("click", () => {
+        review.remove();
+        edit.remove();
+        delete submit.dataset.reviewReady;
+        submit.textContent = "بازبینی اختیار";
+      });
+      submit.before(edit);
+      return;
+    }
     submit.disabled = true;
     try {
       const signingStatus = await request<LocalA2AOwnerSigningKeyStatus>(
@@ -1297,7 +1342,7 @@ async function openRemoteA2ACreationForm(): Promise<void> {
       if (!selectedAgent) throw new Error("ایجنت مقصد دیگر در فهرست مجاز وجود ندارد.");
       const mandateNonce = crypto.randomUUID();
       const mandate = {
-        purpose: purposeInput.value,
+        purpose: purposeInput.value.trim(),
         dataClasses,
         allowedOutputs,
         expiresAt: new Date(Date.now() + Number(expirySelect.value) * 60 * 60_000).toISOString(),
@@ -1314,7 +1359,7 @@ async function openRemoteA2ACreationForm(): Promise<void> {
         mandate
       });
       const result = await request<{ delegationId: string; remoteTaskId: string; pushNotifications: string }>(
-        `/v1/integrations/a2a/${encodeURIComponent(agentSelect.value)}/tasks`,
+        \`/v1/integrations/a2a/\${encodeURIComponent(agentSelect.value)}/tasks\`,
         {
           method: "POST",
           body: JSON.stringify({
@@ -1329,7 +1374,7 @@ async function openRemoteA2ACreationForm(): Promise<void> {
       );
       remoteTaskCreateForm.hidden = true;
       remoteTasksList.prepend(element("p", "approval-result",
-        `واگذاری ثبت شد · شناسهٔ راه دور: ${result.remoteTaskId} · Push: ${result.pushNotifications}`));
+        \`واگذاری ثبت شد · شناسهٔ راه دور: \${result.remoteTaskId} · Push: \${result.pushNotifications}\`));
       await refreshRemoteA2ATasks();
     } catch (error) {
       form.append(element("p", "approval-error", error instanceof Error ? error.message : "واگذاری به ایجنت بیرونی ناموفق بود."));
@@ -1550,6 +1595,12 @@ remoteTaskCreateButton.addEventListener("click", async () => {
   }
 });
 
+async function openRemoteA2APanel(): Promise<void> {
+  remoteTasksPanel.hidden = false;
+  remoteTasksButton.setAttribute("aria-expanded", "true");
+  await refreshRemoteA2ATasks();
+}
+
 remoteTasksButton.addEventListener("click", async () => {
   const next = remoteTasksPanel.hidden;
   remoteTasksPanel.hidden = !next;
@@ -1561,6 +1612,15 @@ remoteTasksButton.addEventListener("click", async () => {
       remoteTasksList.replaceChildren(element("p", "approval-error",
         error instanceof Error ? error.message : "بارگذاری واگذاری‌های راه دور ناموفق بود."));
     }
+  }
+});
+
+window.addEventListener("hashchange", () => {
+  if (window.location.hash === "#a2a") {
+    void openRemoteA2APanel().catch((error) => {
+      remoteTasksList.replaceChildren(element("p", "approval-error",
+        error instanceof Error ? error.message : "بازکردن محیط امن A2A ناموفق بود."));
+    });
   }
 });
 
