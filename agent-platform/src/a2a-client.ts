@@ -672,13 +672,15 @@ export class RemoteA2AService {
     assertRemoteTaskIdentity(remoteTask, record.remoteTaskId);
     const now = new Date().toISOString();
     const state = stateName(remoteTask);
-    const mandateExpired = Date.parse(record.mandate.expiresAt) <= Date.now();
+    const mandateExpired = record.mandate
+      ? Date.parse(record.mandate.expiresAt) <= Date.now()
+      : false;
     const updated: RemoteA2ADelegationRecord = {
       ...record,
       state,
       stateCategory: stateCategory(state),
       ...(mandateExpired ? { mandateStatus: "expired" as const } : {
-        outputText: collectText(remoteTask, record.mandate.maxOutputCharacters)
+        outputText: collectText(remoteTask, record.mandate?.maxOutputCharacters ?? 32_000)
       }),
       updatedAt: now,
       lastSyncedAt: now
