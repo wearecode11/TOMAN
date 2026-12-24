@@ -881,6 +881,22 @@ export class TomanAgentClient {
     });
   }
 
+  async revokeRemoteA2AMandate(id: string, input: {
+    keyId: string;
+    signature: string;
+    revokedAt: string;
+    confirmMandateRevocation: true;
+  }): Promise<{
+    task: A2ADelegatedTask;
+    authority: "revoked_locally";
+    remoteTaskCancellation: "separate_operation";
+  }> {
+    return this.request(
+      `/v1/integrations/a2a/tasks/${encodeURIComponent(id)}/revoke-mandate`,
+      { method: "POST", body: JSON.stringify(input) }
+    );
+  }
+
   async listRemoteMcpTools(integrationId: string): Promise<{ tools: Array<{ name: string; description: string; inputSchema: unknown; readOnly: boolean; destructive: boolean }> }> {
     return this.request(`/v1/integrations/mcp/${encodeURIComponent(integrationId)}/tools`);
   }
