@@ -1199,6 +1199,7 @@ async function openRemoteA2ACreationForm(prefill?: A2ADelegationHandoffPayload):
       throw new Error("ایجنت مقصد handoff دیگر فعال یا در دسترس نیست.");
     }
     agentSelect.value = prefill.integrationId;
+    agentSelect.disabled = true;
   }
 
   const taskLabel = element("label", "remote-a2a-label", "شرح دقیق وظیفه");
@@ -1394,7 +1395,9 @@ async function openRemoteA2ACreationForm(prefill?: A2ADelegationHandoffPayload):
         review.remove();
         edit.remove();
         taskInput.disabled = false;
-        reviewableFields.forEach((field) => { field.disabled = false; });
+        reviewableFields.forEach((field) => {
+          field.disabled = Boolean(prefill && field === agentSelect);
+        });
         reviewedMandate = undefined;
         reviewedAgentId = "";
         reviewedTask = "";
