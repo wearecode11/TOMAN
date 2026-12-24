@@ -156,14 +156,24 @@ Workflow execution safety invariant: a queued action may start only after the Wo
 ### Stage 8 continuation — durable outbound A2A task lifecycle
 
 - [x] Store outbound A2A delegation records per tenant/owner with encrypted AgentStore persistence, remote task/context IDs, request digest, bounded output and explicit untrusted-content labeling.
-- [x] Add owner-scoped list/detail APIs and explicit A2A `GetTask` refresh, so task state can be recovered after the browser/session ends.
-- [x] Add remote cancellation behind a distinct `a2a:cancel` permission, explicit per-request confirmation, owner check and a non-terminal-state guard.
-- [x] Add corresponding SDK methods and lifecycle tests for persistence, polling, ownership isolation, permission denial, consent and terminal cancellation.
-- [x] Add standard A2A push callback registration when the remote Agent Card advertises support; use a per-task Bearer credential, encrypted tenant/owner route binding, task-ID validation, event-digest deduplication, monotonic timestamp checks and atomic PostgreSQL callback receipt/task/audit commits. Callback content remains untrusted.
-- [ ] Add provider-signed callback identity or mTLS, callback secret rotation/revocation and a separately verified remote-agent identity trust store.
-- [x] Add UI history for remote delegation records and manual refresh/cancel controls; live automatic polling remains disabled.- [x] Add UI history for remote delegation records and manual refresh/cancel controls; live automatic polling remains disabled.
-- [x] Add an owner-confirmed local A2A mandate envelope covering purpose, data classes, allowed output types, expiry, output cap and fixed non-delegable actions; bind its digest to the delegation record and transmit it in A2A message metadata.
-- [ ] Add cryptographic owner signing, bilateral counterpart acceptance/revocation and verifiable enforcement/attestation of the remote agent's mandate. The local envelope alone cannot force an external agent to obey it.
+- [x] Add owner-scoped list/detail APIs, explicit A2A GetTask refresh, and remote cancellation behind a distinct a2a:cancel scope, owner check, non-terminal guard and explicit confirmation.
+- [x] Add SDK lifecycle methods and tests for persistence, polling, ownership isolation, permission denial, consent and cancellation.
+- [x] Add standard A2A Push Notification registration when the remote Agent Card advertises support; use a per-task Bearer credential, encrypted tenant/owner route binding, task-ID validation, event-digest deduplication, monotonic timestamp checks and atomic PostgreSQL callback receipt/task/audit commits. Callback content remains untrusted.
+- [x] Add Persian UI history for remote delegation records and manual refresh/cancel controls; live automatic polling remains disabled.
+- [x] Add owner-confirmed mandate limits for purpose, declared data classes, allowed output classes, expiry, output cap and fixed non-delegable actions.
+- [x] Add P-256 ECDSA owner-key enrollment with a short-lived challenge, non-extractable browser private key, encrypted server-side public JWK, task/mandate-bound signatures and UUID nonce replay protection.
+- [x] Add separately signed owner mandate revocation, an atomic PostgreSQL record+Audit update and callback/revocation serialization. Local revocation is distinct from a remote CancelTask.
+- [x] Preserve legacy pre-mandate task records as readable/pollable without fabricated signature or mandate metadata.
+
+**Remaining production gates:**
+- [ ] Add owner-key rotation, recovery and cross-device enrollment/revocation ceremonies; current one-key enrollment has no recovery bypass.
+- [ ] Add a verified remote-agent identity/trust registry and a cryptographically signed counterpart acceptance of the exact mandate.
+- [ ] Add callback provider signature or mTLS, token rotation/revocation, ingress rate limits/WAF and independent A2A security review.
+- [ ] Add automated PII/confidentiality classification; current data classes are owner declarations only.
+- [ ] Validate that counterpart agents actually enforce mandate constraints; TOMAN's signature does not force an external service to obey.
+
+The outbound task API retains explicit polling when the remote agent does not support push notifications. An ambiguous initial SendMessage transport outcome must be reconciled with the remote provider before the user attempts another delegation.
+
 
 
 
