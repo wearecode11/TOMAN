@@ -1374,7 +1374,7 @@ async function openRemoteA2ACreationForm(): Promise<void> {
         mandate
       });
       const result = await request<{ delegationId: string; remoteTaskId: string; pushNotifications: string }>(
-        \`/v1/integrations/a2a/\${encodeURIComponent(agentSelect.value)}/tasks\`,
+        `/v1/integrations/a2a/${encodeURIComponent(agentSelect.value)}/tasks`,
         {
           method: "POST",
           body: JSON.stringify({
@@ -1389,7 +1389,7 @@ async function openRemoteA2ACreationForm(): Promise<void> {
       );
       remoteTaskCreateForm.hidden = true;
       remoteTasksList.prepend(element("p", "approval-result",
-        \`واگذاری ثبت شد · شناسهٔ راه دور: \${result.remoteTaskId} · Push: \${result.pushNotifications}\`));
+        `واگذاری ثبت شد · شناسهٔ راه دور: ${result.remoteTaskId} · Push: ${result.pushNotifications}`));
       await refreshRemoteA2ATasks();
     } catch (error) {
       form.append(element("p", "approval-error", error instanceof Error ? error.message : "واگذاری به ایجنت بیرونی ناموفق بود."));
