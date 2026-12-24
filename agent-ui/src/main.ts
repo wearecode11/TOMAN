@@ -255,13 +255,17 @@ const remoteTasksList = element("div", "remote-a2a-list");
 const remoteOwnerKeyButton = element("button", "notification-action", "راه‌اندازی کلید امضای مالک");
 remoteOwnerKeyButton.type = "button";
 remoteOwnerKeyButton.hidden = true;
+const remoteRotateOwnerKeyButton = element("button", "notification-action", "چرخش کلید امضای مالک");
+remoteRotateOwnerKeyButton.type = "button";
+remoteRotateOwnerKeyButton.hidden = true;
+remoteRotateOwnerKeyButton.disabled = true;
 const remoteTaskCreateButton = element("button", "notification-action", "واگذاری وظیفه جدید");
 remoteTaskCreateButton.type = "button";
 remoteTaskCreateButton.hidden = true;
 remoteTaskCreateButton.disabled = true;
 const remoteTaskCreateForm = element("section", "remote-a2a-create-form");
 remoteTaskCreateForm.hidden = true;
-remoteTasksPanel.append(remoteTasksHeader, remoteOwnerKeyButton, remoteTaskCreateButton, remoteTaskCreateForm, remoteTasksList);
+remoteTasksPanel.append(remoteTasksHeader, remoteOwnerKeyButton, remoteRotateOwnerKeyButton, remoteTaskCreateButton, remoteTaskCreateForm, remoteTasksList);
 topbar.append(mobileBrand, modelPill, remoteTasksButton, notificationButton, topRight);
 
 const content = element("div", "content");
@@ -1091,18 +1095,19 @@ async function refreshA2AOwnerKeyControls(): Promise<boolean> {
     remoteOwnerKeyButton.hidden = false;
     remoteOwnerKeyButton.disabled = false;
     remoteOwnerKeyButton.textContent = "راه‌اندازی کلید امضای مالک";
+    remoteRotateOwnerKeyButton.hidden = true;
     remoteTaskCreateButton.disabled = true;
     return false;
   }
   remoteOwnerKeyButton.hidden = true;
   const privateKey = await loadA2APrivateKey(status.keyId);
   remoteTaskCreateButton.disabled = !privateKey;
+  remoteRotateOwnerKeyButton.hidden = false;
+  remoteRotateOwnerKeyButton.disabled = !privateKey;
+  remoteRotateOwnerKeyButton.textContent = privateKey ? "چرخش کلید امضای مالک" : "کلید قبلی برای چرخش در دسترس نیست";
   if (!privateKey) {
-    remoteOwnerKeyButton.hidden = false;
-    remoteOwnerKeyButton.disabled = true;
-    remoteOwnerKeyButton.textContent = "کلید ثبت‌شده در این مرورگر موجود نیست";
     remoteTasksList.prepend(element("p", "approval-error",
-      "کلید خصوصی این حساب فقط در مرورگری که آن را ایجاد کرده ذخیره شده است. این سامانه هنوز فرایند بازیابی یا چرخش کلید ثبت‌شده را ندارد."));
+      "کلید خصوصی قبلی فقط در مرورگری که آن را ایجاد کرده ذخیره شده است. بدون آن، چرخش امن ممکن نیست و هیچ راه دورزدنی برای جایگزینی کلید وجود ندارد."));
   }
   return Boolean(privateKey);
 }
@@ -1153,6 +1158,64 @@ async function setupA2AOwnerSigningKey(): Promise<void> {
   await refreshA2AOwnerKeyControls();
   remoteTasksList.prepend(element("p", "approval-result",
     "کلید امضای مالک ثبت شد. کلید خصوصی غیرقابل‌استخراج در IndexedDB همین مرورگر نگهداری می‌شود و به سرور ارسال نشده است."));
+}
+
+async function rotateA2AOwnerSigningKeyInBrowser(): Promise<void> {
+  if (!globalThis.crypto?.subtle || !globalThis.indexedDB) {
+    throw new Error("مرورگر از WebCrypto یا IndexedDB پشتیبانی نمی‌کند.");
+  }
+  const status = await request<LocalA2AOwnerSigningKeyStatus>("/v1/integrations/a2a/mandate-keys/active");
+  if (!status.configured || !status.keyId) throw new Error("کلید فعالی برای چرخش ثبت نشده است.");
+  const currentPrivateKey = await loadA2APrivateKey(status.keyId);
+  if (!currentPrivateKey) throw new Error("کلید خصوصی قبلی در این مرورگر موجود نیست؛ چرخش بدون اثبات مالکیت کلید فعلی مجاز نیست.");
+
+  const proposedPair = await crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]
+  ) as CryptoKeyPair;
+  const exported = await crypto.subtle.exportKey("jwk", proposedPair.publicKey);
+  if (exported.kty !== "EC" || exported.crv !== "P-256" || !exported.x || !exported.y) {
+    throw new Error("استخراج کلید عمومی جدید ناموفق بود.");
+  }
+  const proposedPublicKeyJwk = { kty: "EC" as const, crv: "P-256" as const, x: exported.x, y: exported.y };
+  const proposedKeyId = await a2aOwnerKeyId(proposedPublicKeyJwk);
+  const challenge = await request<{
+    challengeId: string; message: string; expiresAt: string; currentKeyId: string; proposedKeyId: string;
+  }>("/v1/integrations/a2a/mandate-keys/rotate/challenge", {
+    method: "POST", body: JSON.stringify({ publicKeyJwk: proposedPublicKeyJwk })
+  });
+  if (challenge.currentKeyId !== status.keyId || challenge.proposedKeyId !== proposedKeyId ||
+      Date.parse(challenge.expiresAt) <= Date.now()) {
+    throw new Error("چالش چرخش کلید با وضعیت فعلی مطابقت ندارد یا منقضی شده است.");
+  }
+  const accepted = window.confirm(
+    "چرخش کلید امضای مالک TOMAN\n\n" +
+    "کلید فعلی و کلید جدید باید هر دو این پیام را امضا کنند. کلید خصوصی جدید فقط در همین مرورگر ذخیره می‌شود. " +
+    "پس از چرخش، کلید قبلی برای امضای mandateهای جدید معتبر نخواهد بود.\n\n" +
+    "کلید فعلی: " + status.keyId + "\nکلید جدید: " + proposedKeyId +
+    "\n\nپیام دقیق مورد امضا:\n" + challenge.message +
+    "\n\nانقضای چالش: " + new Date(challenge.expiresAt).toLocaleString("fa-IR")
+  );
+  if (!accepted) throw new Error("چرخش کلید توسط کاربر لغو شد.");
+
+  const currentKeySignature = await signA2AMessage(currentPrivateKey, challenge.message);
+  const proposedKeySignature = await signA2AMessage(proposedPair.privateKey, challenge.message);
+  // Persist the new non-extractable key locally before the server switches the active key.
+  await saveA2APrivateKey(proposedKeyId, proposedPair.privateKey);
+  const rotated = await request<{ keyId: string; previousKeyId: string }>(
+    "/v1/integrations/a2a/mandate-keys/rotate",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        challengeId: challenge.challengeId, currentKeySignature, proposedKeySignature
+      })
+    }
+  );
+  if (rotated.keyId !== proposedKeyId || rotated.previousKeyId !== status.keyId) {
+    throw new Error("پاسخ چرخش کلید با کلیدهای محلی مطابقت ندارد.");
+  }
+  await refreshA2AOwnerKeyControls();
+  remoteTasksList.prepend(element("p", "approval-result",
+    "کلید امضای مالک با موفقیت چرخید. کلید جدید در IndexedDB همین مرورگر ذخیره شده و کلید قبلی فقط برای تأیید mandateهای تاریخی نگهداری می‌شود."));
 }
 
 type A2ADelegationHandoffPayload = {
@@ -1673,6 +1736,19 @@ remoteOwnerKeyButton.addEventListener("click", async () => {
     await refreshA2AOwnerKeyControls().catch(() => undefined);
   } finally {
     if (!remoteOwnerKeyButton.disabled) remoteOwnerKeyButton.textContent = "راه‌اندازی کلید امضای مالک";
+  }
+});
+
+remoteRotateOwnerKeyButton.addEventListener("click", async () => {
+  remoteRotateOwnerKeyButton.disabled = true;
+  remoteRotateOwnerKeyButton.textContent = "در حال چرخش کلید…";
+  try {
+    await rotateA2AOwnerSigningKeyInBrowser();
+  } catch (error) {
+    remoteTasksList.prepend(element("p", "approval-error",
+      error instanceof Error ? error.message : "چرخش کلید امضای مالک ناموفق بود."));
+  } finally {
+    await refreshA2AOwnerKeyControls().catch(() => undefined);
   }
 });
 
