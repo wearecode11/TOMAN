@@ -1345,7 +1345,7 @@ async function openRemoteA2ACreationForm(): Promise<void> {
       submit.textContent = "تأیید نهایی، امضا و ارسال";
       const edit = element("button", "notification-action", "بازگشت و ویرایش");
       edit.type = "button";
-      const reviewableFields: HTMLInputElement[] = [
+      const reviewableFields: Array<HTMLInputElement | HTMLSelectElement> = [
         agentSelect, purposeInput, expirySelect, outputLimitInput,
         sharingCheckbox, mandateCheckbox,
         ...dataGroup.inputs.map((item) => item.input),
