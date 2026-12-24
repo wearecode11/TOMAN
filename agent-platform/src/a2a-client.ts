@@ -535,7 +535,7 @@ export class RemoteA2AService {
     };
     await this.store.put(actor.tenantId, actor.subject, "remote-a2a-delegation", record.id, record);
 
-    if (callbackId && callbackToken && callbackTokenHash && callbackBaseUrl) {
+    if (callbackId && callbackToken && callbackTokenHash && taskCallbackBaseUrl) {
       const route: RemoteA2ACallbackRoute = {
         id: callbackId,
         tenantId: actor.tenantId,
