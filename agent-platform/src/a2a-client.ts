@@ -843,6 +843,66 @@ export class RemoteA2AService {
     return { ...record, delegationId: record.id };
   }
 
+  async revokeMandate(
+    actor: Principal,
+    id: string,
+    input: { keyId: string; signature: string; revokedAt: string }
+  ): Promise<RemoteA2ADelegationRecord> {
+    if (!actor.scopes.includes("a2a:delegate")) throw new Error("INSUFFICIENT_SCOPE:a2a:delegate");
+    const record = await this.ownedRecord(actor, id);
+    if (!record.mandate || !record.mandateDigest || !record.mandateSignature) {
+      throw new Error("A2A_SIGNED_MANDATE_NOT_FOUND");
+    }
+    const revokedTime = Date.parse(input.revokedAt);
+    if (!Number.isFinite(revokedTime) || Math.abs(Date.now() - revokedTime) > 5 * 60_000) {
+      throw new Error("INVALID_A2A_MANDATE_REVOCATION_TIMESTAMP");
+    }
+    const key = await this.store.get<A2AOwnerSigningKeyRecord>(
+      actor.tenantId, actor.subject, "a2a-owner-signing-key", "active"
+    );
+    if (!key || key.keyId !== input.keyId || key.tenantId !== actor.tenantId || key.ownerId !== actor.subject) {
+      throw new Error("A2A_OWNER_SIGNING_KEY_MISMATCH");
+    }
+    const signingMessage = stableJson({
+      domain: "TOMAN-A2A-MANDATE-REVOCATION-V1",
+      tenantId: actor.tenantId,
+      ownerId: actor.subject,
+      delegationId: record.id,
+      mandateDigest: record.mandateDigest,
+      revokedAt: new Date(revokedTime).toISOString()
+    });
+    if (!verifyOwnerSignature(key.publicKeyJwk, signingMessage, input.signature)) {
+      throw new Error("A2A_MANDATE_REVOCATION_SIGNATURE_INVALID");
+    }
+    const signedPayloadDigest = createHash("sha256").update(signingMessage).digest("hex");
+    const revokedAt = new Date(revokedTime).toISOString();
+    const commit: RemoteA2AMandateRevocationCommitInput = {
+      tenantId: actor.tenantId,
+      ownerId: actor.subject,
+      delegationId: record.id,
+      expectedMandateDigest: record.mandateDigest,
+      revokedAt,
+      revocation: {
+        keyId: key.keyId,
+        signature: input.signature,
+        signedPayloadDigest
+      },
+      audit: {
+        id: randomUUID(),
+        tenantId: actor.tenantId,
+        actorId: actor.subject,
+        agentId: "remote-a2a",
+        eventType: "a2a.mandate.revoked",
+        targetId: record.id,
+        inputDigest: signedPayloadDigest,
+        outcome: "success",
+        createdAt: new Date().toISOString()
+      }
+    };
+    await this.store.revokeRemoteA2AMandate(commit);
+    return this.ownedRecord(actor, id);
+  }
+
   async receiveCallback(
     callbackId: string,
     authorization: string | undefined,
