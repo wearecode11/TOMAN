@@ -892,6 +892,266 @@ const remoteA2AStateLabels: Record<RemoteA2ATask["stateCategory"], string> = {
   message: "پاسخ یک‌باره"
 };
 
+type LocalA2AOwnerSigningKeyStatus = {
+  configured: boolean;
+  keyId?: string;
+  algorithm?: "ECDSA-P256-SHA256";
+  createdAt?: string;
+};
+
+const A2A_NON_DELEGABLE_ACTIONS = [
+  "payments", "asset_transfers", "contract_signatures",
+  "government_filings", "blockchain_transactions", "binding_legal_decisions"
+] as const;
+
+function a2aStableJson(value: unknown): string {
+  if (Array.isArray(value)) return "[" + value.map(a2aStableJson).join(",") + "]";
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    return "{" + Object.keys(record).sort().map((key) =>
+      JSON.stringify(key) + ":" + a2aStableJson(record[key])
+    ).join(",") + "}";
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+function a2aBytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function a2aBytesToBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+async function a2aOwnerKeyId(publicKeyJwk: { kty: string; crv: string; x: string; y: string }): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(a2aStableJson({
+      kty: publicKeyJwk.kty, crv: publicKeyJwk.crv, x: publicKeyJwk.x, y: publicKeyJwk.y
+    }))
+  );
+  return a2aBytesToHex(new Uint8Array(digest));
+}
+
+async function signA2AMessage(privateKey: CryptoKey, message: string): Promise<string> {
+  const signature = await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" },
+    privateKey,
+    new TextEncoder().encode(message)
+  );
+  return a2aBytesToBase64Url(new Uint8Array(signature));
+}
+
+function createA2AMandateMessage(input: {
+  tenantId: string;
+  ownerId: string;
+  integrationId: string;
+  task: string;
+  mandateNonce: string;
+  mandate: {
+    purpose: string;
+    dataClasses: Array<"public" | "business_confidential" | "personal_data">;
+    allowedOutputs: Array<"analysis" | "draft" | "structured_data" | "status_updates">;
+    expiresAt: string;
+    maxOutputCharacters: number;
+  };
+}): string {
+  const mandate = {
+    purpose: input.mandate.purpose.trim(),
+    dataClasses: [...input.mandate.dataClasses],
+    allowedOutputs: [...input.mandate.allowedOutputs],
+    expiresAt: new Date(Date.parse(input.mandate.expiresAt)).toISOString(),
+    maxOutputCharacters: input.mandate.maxOutputCharacters,
+    nonDelegableActions: A2A_NON_DELEGABLE_ACTIONS
+  };
+  const taskDigest = a2aBytesToHex(new Uint8Array(
+    // Digest is performed asynchronously in signA2ADelegation below.
+    new ArrayBuffer(0)
+  ));
+  void taskDigest;
+  const canonicalTask = JSON.stringify({
+    integrationId: input.integrationId,
+    skillId: null,
+    task: input.task
+  });
+  return a2aStableJson({
+    domain: "TOMAN-A2A-MANDATE-V1",
+    tenantId: input.tenantId,
+    ownerId: input.ownerId,
+    integrationId: input.integrationId,
+    canonicalTask,
+    mandate,
+    mandateNonce: input.mandateNonce
+  });
+}
+
+async function signA2ADelegation(input: {
+  privateKey: CryptoKey;
+  tenantId: string;
+  ownerId: string;
+  integrationId: string;
+  task: string;
+  mandateNonce: string;
+  mandate: {
+    purpose: string;
+    dataClasses: Array<"public" | "business_confidential" | "personal_data">;
+    allowedOutputs: Array<"analysis" | "draft" | "structured_data" | "status_updates">;
+    expiresAt: string;
+    maxOutputCharacters: number;
+  };
+}): Promise<{ signature: string; taskDigest: string; mandateDigest: string }> {
+  const mandate = {
+    purpose: input.mandate.purpose.trim(),
+    dataClasses: [...input.mandate.dataClasses],
+    allowedOutputs: [...input.mandate.allowedOutputs],
+    expiresAt: new Date(Date.parse(input.mandate.expiresAt)).toISOString(),
+    maxOutputCharacters: input.mandate.maxOutputCharacters,
+    nonDelegableActions: A2A_NON_DELEGABLE_ACTIONS
+  };
+  const canonicalTask = JSON.stringify({
+    integrationId: input.integrationId,
+    skillId: null,
+    task: input.task
+  });
+  const [taskDigestBytes, mandateDigestBytes] = await Promise.all([
+    crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonicalTask)),
+    crypto.subtle.digest("SHA-256", new TextEncoder().encode(a2aStableJson(mandate)))
+  ]);
+  const taskDigest = a2aBytesToHex(new Uint8Array(taskDigestBytes));
+  const mandateDigest = a2aBytesToHex(new Uint8Array(mandateDigestBytes));
+  const message = a2aStableJson({
+    domain: "TOMAN-A2A-MANDATE-V1",
+    tenantId: input.tenantId,
+    ownerId: input.ownerId,
+    integrationId: input.integrationId,
+    taskDigest,
+    mandateDigest,
+    mandateNonce: input.mandateNonce,
+    mandate
+  });
+  return {
+    signature: await signA2AMessage(input.privateKey, message),
+    taskDigest,
+    mandateDigest
+  };
+}
+
+function createA2ARevocationMessage(input: {
+  tenantId: string;
+  ownerId: string;
+  delegationId: string;
+  mandateDigest: string;
+  revokedAt: string;
+}): string {
+  return a2aStableJson({
+    domain: "TOMAN-A2A-MANDATE-REVOCATION-V1",
+    tenantId: input.tenantId,
+    ownerId: input.ownerId,
+    delegationId: input.delegationId,
+    mandateDigest: input.mandateDigest,
+    revokedAt: new Date(Date.parse(input.revokedAt)).toISOString()
+  });
+}
+
+function openA2AKeyDatabase(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const opening = indexedDB.open("toman-agent-private-keys", 1);
+    opening.onupgradeneeded = () => {
+      if (!opening.result.objectStoreNames.contains("owner-signing-keys")) {
+        opening.result.createObjectStore("owner-signing-keys");
+      }
+    };
+    opening.onsuccess = () => resolve(opening.result);
+    opening.onerror = () => reject(opening.error ?? new Error("A2A_KEY_DATABASE_OPEN_FAILED"));
+  });
+}
+
+async function saveA2APrivateKey(keyId: string, privateKey: CryptoKey): Promise<void> {
+  const db = await openA2AKeyDatabase();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction("owner-signing-keys", "readwrite");
+      transaction.objectStore("owner-signing-keys").put(privateKey, keyId);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error ?? new Error("A2A_KEY_SAVE_FAILED"));
+      transaction.onabort = () => reject(transaction.error ?? new Error("A2A_KEY_SAVE_ABORTED"));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function loadA2APrivateKey(keyId: string): Promise<CryptoKey | undefined> {
+  const db = await openA2AKeyDatabase();
+  try {
+    return await new Promise<CryptoKey | undefined>((resolve, reject) => {
+      const transaction = db.transaction("owner-signing-keys", "readonly");
+      const reading = transaction.objectStore("owner-signing-keys").get(keyId);
+      reading.onsuccess = () => resolve(reading.result as CryptoKey | undefined);
+      reading.onerror = () => reject(reading.error ?? new Error("A2A_KEY_LOAD_FAILED"));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function refreshA2AOwnerKeyControls(): Promise<boolean> {
+  const status = await request<LocalA2AOwnerSigningKeyStatus>("/v1/integrations/a2a/mandate-keys/active");
+  if (!status.configured || !status.keyId) {
+    remoteOwnerKeyButton.hidden = false;
+    remoteOwnerKeyButton.disabled = false;
+    remoteOwnerKeyButton.textContent = "راه‌اندازی کلید امضای مالک";
+    remoteTaskCreateButton.disabled = true;
+    return false;
+  }
+  remoteOwnerKeyButton.hidden = true;
+  const privateKey = await loadA2APrivateKey(status.keyId);
+  remoteTaskCreateButton.disabled = !privateKey;
+  if (!privateKey) {
+    remoteOwnerKeyButton.hidden = false;
+    remoteOwnerKeyButton.disabled = true;
+    remoteOwnerKeyButton.textContent = "کلید ثبت‌شده در این مرورگر موجود نیست";
+    remoteTasksList.prepend(element("p", "approval-error",
+      "کلید خصوصی این حساب فقط در مرورگری که آن را ایجاد کرده ذخیره شده است. این سامانه هنوز فرایند بازیابی یا چرخش کلید ثبت‌شده را ندارد."));
+  }
+  return Boolean(privateKey);
+}
+
+async function setupA2AOwnerSigningKey(): Promise<void> {
+  const status = await request<LocalA2AOwnerSigningKeyStatus>("/v1/integrations/a2a/mandate-keys/active");
+  if (status.configured) throw new Error("برای این حساب قبلاً کلید امضا ثبت شده است؛ این نسخه هنوز چرخش یا بازیابی کلید را ارائه نمی‌کند.");
+  if (!globalThis.crypto?.subtle || !globalThis.indexedDB) throw new Error("مرورگر از WebCrypto یا IndexedDB پشتیبانی نمی‌کند.");
+  const pair = await crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]
+  ) as CryptoKeyPair;
+  const exported = await crypto.subtle.exportKey("jwk", pair.publicKey);
+  if (exported.kty !== "EC" || exported.crv !== "P-256" || !exported.x || !exported.y) {
+    throw new Error("استخراج کلید عمومی امضای مالک ناموفق بود.");
+  }
+  const publicKeyJwk = { kty: "EC" as const, crv: "P-256" as const, x: exported.x, y: exported.y };
+  const keyId = await a2aOwnerKeyId(publicKeyJwk);
+  // Persist the non-extractable private CryptoKey before registering its public counterpart.
+  await saveA2APrivateKey(keyId, pair.privateKey);
+  const challenge = await request<{ challengeId: string; message: string; expiresAt: string }>(
+    "/v1/integrations/a2a/mandate-keys/challenge",
+    { method: "POST", body: JSON.stringify({}) }
+  );
+  const proofSignature = await signA2AMessage(pair.privateKey, challenge.message);
+  const registered = await request<{ keyId: string; configured: true }>(
+    "/v1/integrations/a2a/mandate-keys/register",
+    {
+      method: "POST",
+      body: JSON.stringify({ challengeId: challenge.challengeId, publicKeyJwk, proofSignature })
+    }
+  );
+  if (registered.keyId !== keyId) throw new Error("شناسه کلید ثبت‌شده با کلید محلی مطابقت ندارد.");
+  await refreshA2AOwnerKeyControls();
+  remoteTasksList.prepend(element("p", "approval-result",
+    "کلید امضای مالک ثبت شد. کلید خصوصی غیرقابل‌استخراج در IndexedDB همین مرورگر نگهداری می‌شود و به سرور ارسال نشده است."));
+}
+
 async function openRemoteA2ACreationForm(): Promise<void> {
   remoteTaskCreateForm.replaceChildren();
   remoteTaskCreateForm.hidden = false;
