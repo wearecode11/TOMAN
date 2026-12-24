@@ -252,7 +252,7 @@ test("A2A delegation requires an owner-confirmed limited mandate and rejects uns
     confirmExternalDataSharing: true,
     confirmMandate: true,
     mandate: { ...testMandate(), allowedOutputs: ["analysis", "payments"] }
-  }), /Invalid input/);
+  }), /Invalid option/);
 });
 
 test("A2A push callbacks use task-scoped Bearer auth, atomic replay protection and monotonic status", async () => {
