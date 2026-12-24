@@ -311,3 +311,8 @@ The owner can rotate a task callback credential with `POST /v1/integrations/a2a/
 
 
 OpenAI-managed mTLS is an optional additional client-authentication layer at the public ingress/reverse proxy. When enabled for ChatGPT, validate the OpenAI Connectors client certificate chain, client-auth EKU and SAN against the current OpenAI-published CA chain at the TLS termination point; do not trust a client-certificate header forwarded from an untrusted network. Keep user OAuth and per-tool scopes enabled as a separate user authorization layer. If the deployment platform terminates TLS before this Node process, perform mTLS validation at that trusted edge rather than pretending the Express process can inspect the original peer certificate.
+
+
+## Tenant-admin dynamic A2A registry
+
+The authenticated tenant-admin API can register, inspect, update, and remove remote A2A connection metadata using the existing encrypted AgentStore. Grant either the `a2a:admin` scope or `tenant_admin` role. Credentials remain in server environment variables and only their variable names are stored; API responses never expose credential references or pinned keys. New entries are disabled and marked `registered_not_activated`. They are not yet used for outbound calls: connection-time DNS/IP pinning and SSRF-resistant transport must pass before activation. See [dynamic registry security boundary](../docs/A2A_DYNAMIC_REGISTRY.md).
