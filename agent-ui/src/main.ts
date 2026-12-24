@@ -1369,6 +1369,53 @@ async function refreshRemoteA2ATasks(): Promise<void> {
     card.append(output);
 
     const actions = element("div", "notification-actions");
+    if (task.mandateStatus === "owner_signed" && task.mandateDigest && task.mandateSignature) {
+      const revokeMandate = element("button", "notification-action", "لغو اختیار امضاشده");
+      revokeMandate.type = "button";
+      revokeMandate.addEventListener("click", async () => {
+        const confirmed = window.confirm(
+          "این کار اختیار mandate را فوراً در TOMAN لغو می‌کند و callbackهای بعدی را رد می‌کند؛ اما الزاماً اجرای جاری را در سرویس مقصد متوقف نمی‌کند. آیا لغو اختیار را امضا و ثبت می‌کنید؟"
+        );
+        if (!confirmed) return;
+        revokeMandate.disabled = true;
+        try {
+          const keyStatus = await request<LocalA2AOwnerSigningKeyStatus>(
+            "/v1/integrations/a2a/mandate-keys/active"
+          );
+          if (!keyStatus.configured || !keyStatus.keyId || keyStatus.keyId !== task.mandateSignature!.keyId) {
+            throw new Error("کلید خصوصی متناظر با امضای این mandate در این مرورگر در دسترس نیست.");
+          }
+          const privateKey = await loadA2APrivateKey(keyStatus.keyId);
+          if (!privateKey) throw new Error("کلید خصوصی مالک در این مرورگر پیدا نشد.");
+          const revokedAt = new Date().toISOString();
+          const message = createA2ARevocationMessage({
+            tenantId: task.tenantId,
+            ownerId: task.ownerId,
+            delegationId: task.id,
+            mandateDigest: task.mandateDigest!,
+            revokedAt
+          });
+          const signature = await signA2AMessage(privateKey, message);
+          await request(
+            `/v1/integrations/a2a/tasks/${encodeURIComponent(task.id)}/revoke-mandate`,
+            {
+              method: "POST",
+              body: JSON.stringify({
+                keyId: keyStatus.keyId,
+                signature,
+                revokedAt,
+                confirmMandateRevocation: true
+              })
+            }
+          );
+          await refreshRemoteA2ATasks();
+        } catch (error) {
+          card.append(element("p", "approval-error", error instanceof Error ? error.message : "لغو اختیار امضاشده ناموفق بود."));
+          revokeMandate.disabled = false;
+        }
+      });
+      actions.append(revokeMandate);
+    }
     if (task.resourceType === "task") {
       const refresh = element("button", "notification-action", "دریافت آخرین وضعیت از مقصد");
       refresh.type = "button";
