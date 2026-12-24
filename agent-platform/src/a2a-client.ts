@@ -460,6 +460,7 @@ export class RemoteA2AService {
 
     const client = await this.createClient(agent);
     const remoteCard = await client.getAgentCard();
+    const callbackBaseUrl = this.callbackBaseUrl();
     const selectedSkill = input.skillId
       ? remoteCard.skills.find((skill) => skill.id === input.skillId)
       : undefined;
