@@ -112,15 +112,32 @@ export interface RemoteA2AAgent {
   allowedSkills: string[];
 }
 
-export interface A2ADelegationResult {
+export type A2ADelegationState =
+  | "submitted" | "working" | "input_required" | "completed"
+  | "canceled" | "failed" | "rejected" | "unknown" | "message";
+
+export interface A2ADelegatedTask {
+  id: string;
+  tenantId: string;
+  ownerId: string;
   integrationId: string;
   remoteAgentName: string;
   remoteTaskId: string;
   remoteContextId: string;
+  resourceType: "task" | "message";
   state: string;
+  stateCategory: A2ADelegationState;
+  taskDigest: string;
   outputText: string[];
   trust: "untrusted_external_agent_content";
   sharingConsent: "explicitly_confirmed";
+  createdAt: string;
+  updatedAt: string;
+  lastSyncedAt?: string;
+}
+
+export interface A2ADelegationResult extends A2ADelegatedTask {
+  delegationId: string;
 }
 
 export type AgentWorkflowStatus = "draft" | "active" | "paused" | "completed_reported" | "cancelled";
