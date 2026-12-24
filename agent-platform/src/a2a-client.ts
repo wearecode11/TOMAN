@@ -849,21 +849,28 @@ export class RemoteA2AService {
     };
   }
 
-  async preflight(actor: Principal, integrationId: string): Promise<{
-    integrationId: string;
-    checkedAt: string;
-    ready: boolean;
-    remoteCardRetrieved: boolean;
-    agentCardSignature: "verified" | "not_configured" | "invalid" | "unreachable";
-    mandateAcceptance: "required_and_pinned" | "not_required" | "missing_key";
-    pushNotifications: "supported" | "unsupported" | "unknown";
-    callbackIngress: "https_configured" | "not_configured" | "invalid";
-    publishedSkills: string[];
-    blockers: string[];
-    warnings: string[];
-  }> {
+  async preflight(actor: Principal, integrationId: string) {
     if (!actor.scopes.includes("a2a:read")) throw new Error("INSUFFICIENT_SCOPE:a2a:read");
     const agent = await this.findAgent(actor, integrationId);
+    return this.preflightAgent(agent);
+  }
+
+  async preflightRegistered(actor: Principal, integrationId: string) {
+    if (!actor.scopes.includes("a2a:admin") && !actor.roles.includes("tenant_admin")) {
+      throw new Error("A2A_TENANT_ADMIN_REQUIRED");
+    }
+    const record = await this.store.get<TenantA2ARegistrationRecord>(
+      actor.tenantId, "__tenant_a2a_registry__", "tenant-a2a-registration", integrationId
+    );
+    if (!record || record.tenantId !== actor.tenantId || record.id !== integrationId ||
+        record.status === "removed") {
+      throw new Error("A2A_REGISTRY_ENTRY_NOT_FOUND");
+    }
+    // Preflight is read-only: it deliberately does not change enabled/status.
+    return this.preflightAgent(this.parseDynamicAgent(record));
+  }
+
+  private async preflightAgent(agent: RemoteAgent) {
     const checkedAt = new Date().toISOString();
     const blockers: string[] = [];
     const warnings: string[] = [];
