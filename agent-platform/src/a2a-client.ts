@@ -891,7 +891,7 @@ export class RemoteA2AService {
 
     if (!tokenConfigured) {
       return {
-        integrationId, checkedAt, ready: false, remoteCardRetrieved: false,
+        integrationId: agent.id, checkedAt, ready: false, remoteCardRetrieved: false,
         agentCardSignature: "unreachable",
         mandateAcceptance: agent.mandateAcceptanceRequired ? "missing_key" : "not_required",
         pushNotifications: "unknown", callbackIngress, publishedSkills: [], blockers, warnings
@@ -924,7 +924,7 @@ export class RemoteA2AService {
     }
     if (pushNotifications === "unsupported") warnings.push("REMOTE_AGENT_PUSH_UNSUPPORTED_POLLING_ONLY");
     return {
-      integrationId, checkedAt, ready: blockers.length === 0, remoteCardRetrieved,
+      integrationId: agent.id, checkedAt, ready: blockers.length === 0, remoteCardRetrieved,
       agentCardSignature,
       mandateAcceptance: acceptanceConfigured ? "required_and_pinned" :
         agent.mandateAcceptanceRequired ? "missing_key" : "not_required",
