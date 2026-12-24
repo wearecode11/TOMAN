@@ -932,6 +932,7 @@ export class RemoteA2AService {
         record.resourceType !== "task") {
       throw new Error("REMOTE_A2A_CALLBACK_BINDING_NOT_FOUND");
     }
+    if (record.mandateStatus === "revoked") throw new Error("REMOTE_A2A_MANDATE_REVOKED");
 
     const parsed = parseA2APushEvent(body, record.mandate.maxOutputCharacters);
     if (parsed.taskId !== record.remoteTaskId) throw new Error("REMOTE_A2A_CALLBACK_TASK_ID_MISMATCH");
