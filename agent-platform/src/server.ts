@@ -15,6 +15,8 @@ import { createRemoteMcpService } from "./mcp-client.ts";
 import { createRemoteA2AService } from "./a2a-client.ts";
 import { AttachmentService } from "./attachments.ts";
 import { WorkflowService } from "./workflows.ts";
+import { createAgentJobQueue, type AgentJobQueue } from "./jobs.ts";
+import { AgentWorkerPool, ExecutionGateway, type ActionExecutor } from "./execution.ts";
 import type { Principal, AgentArtifactRecord, ConversationRecord, PendingApproval } from "./types.ts";
 
 type AuthenticatedRequest = Request & { principal?: Principal };
@@ -49,10 +51,14 @@ function addSecurityHeaders(res: Response): void {
 export interface AgentPlatformRuntime {
   app: Express;
   store: AgentStore;
+  jobs: AgentJobQueue;
   close(): Promise<void>;
 }
 
-export async function createAgentPlatform(env: NodeJS.ProcessEnv = process.env): Promise<AgentPlatformRuntime> {
+export async function createAgentPlatform(
+  env: NodeJS.ProcessEnv = process.env,
+  executors: readonly ActionExecutor[] = []
+): Promise<AgentPlatformRuntime> {
   const store = await createAgentStore(env);
   const authConfig = readAuthConfig(env);
   const authenticator = new TokenAuthenticator(authConfig);
@@ -61,6 +67,23 @@ export async function createAgentPlatform(env: NodeJS.ProcessEnv = process.env):
   const remoteMcp = createRemoteMcpService(env, store);
   const remoteA2A = createRemoteA2AService(env, store);
   const workflows = new WorkflowService(store);
+  const jobs = await createAgentJobQueue(env);
+  const execution = new ExecutionGateway(store, jobs, executors);
+  const workerEnabled = env.AGENT_WORKER_ENABLED === "true";
+  if (workerEnabled && executors.length === 0) {
+    await jobs.close();
+    await store.close();
+    throw new Error("AGENT_WORKER_ENABLED requires at least one server-registered execution adapter");
+  }
+  const workers = workerEnabled
+    ? new AgentWorkerPool(
+        jobs,
+        execution,
+        Number(env.AGENT_WORKER_CONCURRENCY ?? "2"),
+        Number(env.AGENT_WORKER_LEASE_MS ?? "30000"),
+        Number(env.AGENT_WORKER_POLL_MS ?? "1000")
+      )
+    : undefined;
   const tools = new ToolRegistry(store, legal, remoteMcp, workflows);
   const provider = createModelProvider(env);
   const orchestrator = new AgentOrchestrator(store, provider, tools);
@@ -113,7 +136,10 @@ export async function createAgentPlatform(env: NodeJS.ProcessEnv = process.env):
       a2aEnabled: Boolean(env.AGENT_PUBLIC_BASE_URL),
       inboundMcpEnabled: Boolean(env.AGENT_MCP_RESOURCE_URL && env.AGENT_OAUTH_METADATA_JSON),
       outboundMcpConfigured: Boolean(env.AGENT_REMOTE_MCP_REGISTRY_JSON),
-      outboundA2AConfigured: Boolean(env.AGENT_REMOTE_A2A_REGISTRY_JSON)
+      outboundA2AConfigured: Boolean(env.AGENT_REMOTE_A2A_REGISTRY_JSON),
+      durableJobQueue: env.AGENT_DATABASE_URL ? "postgresql" : "development-memory-only",
+      executionWorkerEnabled: workerEnabled,
+      registeredExecutionAdapters: executors.length
     });
   });
 
@@ -387,6 +413,36 @@ export async function createAgentPlatform(env: NodeJS.ProcessEnv = process.env):
     res.json({ approval });
   }));
 
+  app.get("/v1/execution/capabilities", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["execution:read"]);
+    res.json({
+      workerEnabled,
+      queue: env.AGENT_DATABASE_URL ? "postgresql" : "development-memory-only",
+      registeredExecutors: execution.configuredExecutors()
+    });
+  }));
+
+  app.post("/v1/approvals/:id/dispatch", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["actions:execute"]);
+    const job = await execution.dispatch(req.principal!, routeParam(req, "id"));
+    res.status(202).json({
+      job: {
+        id: job.id,
+        status: job.status,
+        attempts: job.attempts,
+        maxAttempts: job.maxAttempts,
+        createdAt: job.createdAt
+      },
+      execution: "queued_for_registered_server_executor"
+    });
+  }));
+
+  app.get("/v1/execution/jobs/:id", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["execution:read"]);
+    const job = await execution.getJob(req.principal!, routeParam(req, "id"));
+    res.json({ job });
+  }));
+
   app.get("/v1/legal/sources/search", authenticated, asyncRoute(async (req, res) => {
     requireScopes(req, ["legal:read"]);
     const q = typeof req.query.q === "string" ? req.query.q : "";
@@ -464,8 +520,8 @@ export async function createAgentPlatform(env: NodeJS.ProcessEnv = process.env):
     const message = error instanceof Error ? error.message : "INTERNAL_ERROR";
     const status = error instanceof AuthenticationError ? 401 :
       message.startsWith("INSUFFICIENT_SCOPE") ? 403 :
-      message === "MODEL_PROVIDER_NOT_CONFIGURED" ? 503 :
-      message === "CONVERSATION_NOT_FOUND" || message === "WORKFLOW_NOT_FOUND" ? 404 : 422;
+      message === "MODEL_PROVIDER_NOT_CONFIGURED" || message === "EXECUTOR_NOT_CONFIGURED" ? 503 :
+      message === "CONVERSATION_NOT_FOUND" || message === "WORKFLOW_NOT_FOUND" || message === "APPROVAL_NOT_FOUND" || message === "EXECUTION_JOB_NOT_FOUND" ? 404 : 422;
     if (status >= 500) {
       res.status(status).json({ error: status === 503 ? message : "INTERNAL_ERROR" });
     } else {
@@ -473,10 +529,17 @@ export async function createAgentPlatform(env: NodeJS.ProcessEnv = process.env):
     }
   });
 
+  workers?.start();
+
   return {
     app,
     store,
-    async close() { await store.close(); }
+    jobs,
+    async close() {
+      await workers?.close();
+      await jobs.close();
+      await store.close();
+    }
   };
 }
 
