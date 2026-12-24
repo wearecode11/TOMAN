@@ -3,9 +3,10 @@ import { z } from "zod";
 import {
   ClientFactory,
   ClientFactoryOptions,
-  JsonRpcTransportFactory
-} from "@a2a-js/sdk/client";
-import { Role, type SendMessageRequest } from "@a2a-js/sdk";
+  JsonRpcTransportFactory,
+  Role,
+  type SendMessageRequest
+} from "@a2a-js/sdk";
 import type { AgentStore } from "./store.ts";
 import type { Principal } from "./types.ts";
 
@@ -28,6 +29,16 @@ const remoteAgentSchema = z.object({
 });
 
 type RemoteAgent = z.infer<typeof remoteAgentSchema>;
+type DelegationState =
+  | "submitted" | "working" | "input_required" | "completed"
+  | "canceled" | "failed" | "rejected" | "unknown" | "message";
+
+interface RemoteA2AClientLike {
+  getAgentCard(): Promise<{ skills: Array<{ id: string; name: string }> }>;
+  sendMessage(request: SendMessageRequest): Promise<unknown>;
+  getTask(request: { id: string; historyLength?: number }): Promise<unknown>;
+  cancelTask(request: { id: string }): Promise<unknown>;
+}
 
 export interface RemoteAgentSummary {
   id: string;
@@ -37,37 +48,108 @@ export interface RemoteAgentSummary {
   allowedSkills: string[];
 }
 
-export interface DelegationResult {
+export interface RemoteA2ADelegationRecord {
+  id: string;
+  tenantId: string;
+  ownerId: string;
   integrationId: string;
   remoteAgentName: string;
   remoteTaskId: string;
   remoteContextId: string;
+  resourceType: "task" | "message";
   state: string;
+  stateCategory: DelegationState;
+  taskDigest: string;
   outputText: string[];
   trust: "untrusted_external_agent_content";
   sharingConsent: "explicitly_confirmed";
+  createdAt: string;
+  updatedAt: string;
+  lastSyncedAt?: string;
+}
+
+export interface DelegationResult extends RemoteA2ADelegationRecord {
+  delegationId: string;
+}
+
+type RemoteA2AClientBuilder = (
+  agent: RemoteAgent,
+  token: string
+) => Promise<RemoteA2AClientLike>;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object";
 }
 
 function collectText(result: unknown): string[] {
-  if (!result || typeof result !== "object") return [];
+  if (!isRecord(result)) return [];
+  const collections: Array<{ parts?: Array<{ content?: { $case?: string; value?: string } }> }> = [];
   if ("messageId" in result && "parts" in result) {
-    const parts = (result as { parts?: Array<{ content?: { $case?: string; value?: string } }> }).parts ?? [];
-    return parts.flatMap((part) => part.content?.$case === "text" && typeof part.content.value === "string" ? [part.content.value] : []);
+    collections.push(result as { parts?: Array<{ content?: { $case?: string; value?: string } }> });
   }
-  const record = result as {
-    artifacts?: Array<{ parts?: Array<{ content?: { $case?: string; value?: string } }> }>;
-    history?: Array<{ parts?: Array<{ content?: { $case?: string; value?: string } }> }>;
-  };
-  const collections = [...(record.artifacts ?? []), ...(record.history ?? [])];
-  return collections.flatMap((item) => (item.parts ?? []).flatMap((part) =>
-    part.content?.$case === "text" && typeof part.content.value === "string" ? [part.content.value] : []
-  ));
+  if (Array.isArray(result.artifacts)) collections.push(...result.artifacts as Array<{ parts?: Array<{ content?: { $case?: string; value?: string } }> }>);
+  if (Array.isArray(result.history)) collections.push(...result.history as Array<{ parts?: Array<{ content?: { $case?: string; value?: string } }> }>);
+  const output: string[] = [];
+  let remaining = 32_000;
+  for (const item of collections) {
+    for (const part of item.parts ?? []) {
+      if (part.content?.$case !== "text" || typeof part.content.value !== "string" || remaining <= 0) continue;
+      const value = part.content.value.slice(0, Math.min(8_000, remaining));
+      if (value) output.push(value);
+      remaining -= value.length;
+    }
+  }
+  return output;
 }
 
 function stateName(result: unknown): string {
-  if (!result || typeof result !== "object" || !("status" in result)) return "message";
-  const status = (result as { status?: { state?: unknown } }).status;
-  return status && typeof status.state === "number" ? String(status.state) : "unknown";
+  if (!isRecord(result) || !isRecord(result.status) || typeof result.status.state !== "number") {
+    return "message";
+  }
+  const found = Object.entries(TaskState).find(([key, value]) =>
+    key.startsWith("TASK_STATE_") && value === result.status!.state
+  );
+  return found?.[0] ?? String(result.status.state);
+}
+
+function stateCategory(state: string): DelegationState {
+  const normalized = state.toUpperCase();
+  if (normalized.includes("SUBMITTED")) return "submitted";
+  if (normalized.includes("WORKING")) return "working";
+  if (normalized.includes("INPUT_REQUIRED") || normalized.includes("AUTH_REQUIRED")) return "input_required";
+  if (normalized.includes("COMPLETED")) return "completed";
+  if (normalized.includes("CANCELED") || normalized.includes("CANCELLED")) return "canceled";
+  if (normalized.includes("FAILED")) return "failed";
+  if (normalized.includes("REJECTED")) return "rejected";
+  if (normalized === "MESSAGE") return "message";
+  return "unknown";
+}
+
+function taskResource(result: unknown): { id: string; contextId: string; resourceType: "task" | "message" } {
+  if (!isRecord(result)) throw new Error("REMOTE_A2A_INVALID_RESPONSE");
+  if (typeof result.id === "string" && isRecord(result.status)) {
+    return {
+      id: result.id,
+      contextId: typeof result.contextId === "string" ? result.contextId : "",
+      resourceType: "task"
+    };
+  }
+  if (typeof result.messageId === "string") {
+    return {
+      id: result.messageId,
+      contextId: typeof result.contextId === "string" ? result.contextId : "",
+      resourceType: "message"
+    };
+  }
+  throw new Error("REMOTE_A2A_RESPONSE_HAS_NO_TASK_OR_MESSAGE_ID");
+}
+
+function taskDigest(value: { integrationId: string; skillId?: string; task: string }): string {
+  return createHash("sha256").update(JSON.stringify({
+    integrationId: value.integrationId,
+    skillId: value.skillId ?? null,
+    task: value.task
+  })).digest("hex");
 }
 
 export class RemoteA2AService {
@@ -76,7 +158,8 @@ export class RemoteA2AService {
   constructor(
     rawRegistry: string,
     private readonly env: NodeJS.ProcessEnv,
-    private readonly store: AgentStore
+    private readonly store: AgentStore,
+    private readonly clientBuilder?: RemoteA2AClientBuilder
   ) {
     if (!rawRegistry.trim()) {
       this.agents = [];
@@ -95,34 +178,24 @@ export class RemoteA2AService {
   }
 
   list(actor: Principal): RemoteAgentSummary[] {
+    if (!actor.scopes.includes("a2a:read")) throw new Error("INSUFFICIENT_SCOPE:a2a:read");
     return this.agents
       .filter((agent) => agent.tenantId === actor.tenantId)
       .map(({ id, name, baseUrl, enabled, allowedSkills }) => ({ id, name, baseUrl, enabled, allowedSkills }));
   }
 
-  async delegate(
-    actor: Principal,
-    input: {
-      integrationId: string;
-      task: string;
-      confirmExternalDataSharing: boolean;
-      skillId?: string;
-    }
-  ): Promise<DelegationResult> {
-    if (!actor.scopes.includes("a2a:delegate")) throw new Error("INSUFFICIENT_SCOPE:a2a:delegate");
-    if (input.confirmExternalDataSharing !== true) throw new Error("A2A_EXTERNAL_SHARING_CONSENT_REQUIRED");
-    if (input.task.trim().length < 2 || input.task.length > 12_000) throw new Error("INVALID_A2A_TASK_LENGTH");
-
+  private findAgent(actor: Principal, integrationId: string): RemoteAgent {
     const agent = this.agents.find((candidate) =>
-      candidate.id === input.integrationId && candidate.tenantId === actor.tenantId && candidate.enabled
+      candidate.id === integrationId && candidate.tenantId === actor.tenantId && candidate.enabled
     );
     if (!agent) throw new Error("REMOTE_A2A_AGENT_NOT_FOUND_OR_DISABLED");
-    if (input.skillId && !agent.allowedSkills.includes(input.skillId)) {
-      throw new Error("REMOTE_A2A_SKILL_NOT_ALLOWLISTED");
-    }
+    return agent;
+  }
 
+  private async createClient(agent: RemoteAgent): Promise<RemoteA2AClientLike> {
     const token = this.env[agent.tokenEnv] ?? "";
     if (!token) throw new Error("REMOTE_A2A_TOKEN_NOT_CONFIGURED");
+    if (this.clientBuilder) return this.clientBuilder(agent, token);
 
     const expectedOrigin = new URL(agent.baseUrl).origin;
     const authenticatedFetch: typeof fetch = async (request, init = {}) => {
@@ -139,65 +212,195 @@ export class RemoteA2AService {
     const factory = new ClientFactory(ClientFactoryOptions.createFrom(ClientFactoryOptions.default, {
       transports: [new JsonRpcTransportFactory({ fetchImpl: authenticatedFetch })]
     }));
-    const client = await factory.createFromUrl(agent.baseUrl);
+    return factory.createFromUrl(agent.baseUrl);
+  }
+
+  private async ownedRecord(actor: Principal, id: string): Promise<RemoteA2ADelegationRecord> {
+    const record = await this.store.get<RemoteA2ADelegationRecord>(
+      actor.tenantId, actor.subject, "remote-a2a-delegation", id
+    );
+    if (!record || record.tenantId !== actor.tenantId || record.ownerId !== actor.subject) {
+      throw new Error("REMOTE_A2A_DELEGATION_NOT_FOUND");
+    }
+    return record;
+  }
+
+  async listTasks(actor: Principal, limit = 30): Promise<{ tasks: RemoteA2ADelegationRecord[] }> {
+    if (!actor.scopes.includes("a2a:read")) throw new Error("INSUFFICIENT_SCOPE:a2a:read");
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error("INVALID_A2A_TASK_LIMIT");
+    const records = await this.store.list<RemoteA2ADelegationRecord>(
+      actor.tenantId, actor.subject, "remote-a2a-delegation"
+    );
+    records.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+    return { tasks: records.slice(0, limit) };
+  }
+
+  async getTask(actor: Principal, id: string): Promise<RemoteA2ADelegationRecord> {
+    if (!actor.scopes.includes("a2a:read")) throw new Error("INSUFFICIENT_SCOPE:a2a:read");
+    return this.ownedRecord(actor, id);
+  }
+
+  async delegate(
+    actor: Principal,
+    input: {
+      integrationId: string;
+      task: string;
+      confirmExternalDataSharing: boolean;
+      skillId?: string;
+    }
+  ): Promise<DelegationResult> {
+    if (!actor.scopes.includes("a2a:delegate")) throw new Error("INSUFFICIENT_SCOPE:a2a:delegate");
+    if (input.confirmExternalDataSharing !== true) throw new Error("A2A_EXTERNAL_SHARING_CONSENT_REQUIRED");
+    if (input.task.trim().length < 2 || input.task.length > 12_000) throw new Error("INVALID_A2A_TASK_LENGTH");
+
+    const agent = this.findAgent(actor, input.integrationId);
+    if (input.skillId && !agent.allowedSkills.includes(input.skillId)) {
+      throw new Error("REMOTE_A2A_SKILL_NOT_ALLOWLISTED");
+    }
+
+    const client = await this.createClient(agent);
     const remoteCard = await client.getAgentCard();
-      const selectedSkill = input.skillId
-        ? remoteCard.skills.find((skill) => skill.id === input.skillId)
-        : undefined;
-      if (input.skillId && !selectedSkill) throw new Error("REMOTE_A2A_SKILL_NOT_PUBLISHED");
-      const delegatedText = input.skillId
-        ? `Requested published skill: ${selectedSkill!.name} (id: ${selectedSkill!.id})\n\n${input.task}`
-        : input.task;
+    const selectedSkill = input.skillId
+      ? remoteCard.skills.find((skill) => skill.id === input.skillId)
+      : undefined;
+    if (input.skillId && !selectedSkill) throw new Error("REMOTE_A2A_SKILL_NOT_PUBLISHED");
+    const delegatedText = input.skillId
+      ? `Requested published skill: ${selectedSkill!.name} (id: ${selectedSkill!.id})\n\n${input.task}`
+      : input.task;
     const message: SendMessageRequest = {
-        tenant: "",
+      tenant: "",
+      metadata: {},
+      message: {
+        messageId: randomUUID(),
+        role: Role.ROLE_USER,
+        parts: [{
+          content: { $case: "text", value: delegatedText },
+          metadata: undefined,
+          filename: "",
+          mediaType: "text/plain"
+        }],
+        taskId: "",
+        contextId: "",
+        extensions: [],
         metadata: {},
-        message: {
-          messageId: randomUUID(),
-          role: Role.ROLE_USER,
-          parts: [{
-            content: { $case: "text", value: delegatedText },
-            metadata: undefined,
-            filename: "",
-            mediaType: "text/plain"
-          }],
-          taskId: "",
-          contextId: "",
-          extensions: [],
-          metadata: {},
-          referenceTaskIds: []
-        },
-        configuration: undefined
-      };
+        referenceTaskIds: []
+      },
+      configuration: undefined
+    };
     const result = await client.sendMessage(message);
-    const remoteTaskId = "id" in result ? result.id : result.messageId;
-    const remoteContextId = "contextId" in result ? result.contextId : "";
-    const outputText = collectText(result);
-    const digest = createHash("sha256").update(JSON.stringify({
+    const resource = taskResource(result);
+    const now = new Date().toISOString();
+    const record: RemoteA2ADelegationRecord = {
+      id: randomUUID(),
+      tenantId: actor.tenantId,
+      ownerId: actor.subject,
       integrationId: agent.id,
-      skillId: input.skillId ?? null,
-      task: input.task
-    })).digest("hex");
+      remoteAgentName: agent.name,
+      remoteTaskId: resource.id,
+      remoteContextId: resource.contextId,
+      resourceType: resource.resourceType,
+      state: stateName(result),
+      stateCategory: stateCategory(stateName(result)),
+      taskDigest: taskDigest(input),
+      outputText: collectText(result),
+      trust: "untrusted_external_agent_content",
+      sharingConsent: "explicitly_confirmed",
+      createdAt: now,
+      updatedAt: now,
+      ...(resource.resourceType === "task" ? { lastSyncedAt: now } : {})
+    };
+    await this.store.put(actor.tenantId, actor.subject, "remote-a2a-delegation", record.id, record);
     await this.store.appendAudit({
       id: randomUUID(),
       tenantId: actor.tenantId,
       actorId: actor.subject,
       agentId: "remote-a2a",
       eventType: "a2a.remote_task.delegated",
-      targetId: `${agent.id}:${remoteTaskId}`,
-      inputDigest: digest,
+      targetId: record.id,
+      inputDigest: record.taskDigest,
       outcome: "success",
-      createdAt: new Date().toISOString()
+      createdAt: now
     });
-    return {
-      integrationId: agent.id,
-      remoteAgentName: agent.name,
-      remoteTaskId,
-      remoteContextId,
-      state: stateName(result),
-      outputText,
-      trust: "untrusted_external_agent_content",
-      sharingConsent: "explicitly_confirmed"
+    return { ...record, delegationId: record.id };
+  }
+
+  async refreshTask(actor: Principal, id: string): Promise<RemoteA2ADelegationRecord> {
+    if (!actor.scopes.includes("a2a:read")) throw new Error("INSUFFICIENT_SCOPE:a2a:read");
+    const record = await this.ownedRecord(actor, id);
+    if (record.resourceType !== "task") throw new Error("REMOTE_A2A_RESPONSE_IS_NOT_A_TASK");
+    const agent = this.findAgent(actor, record.integrationId);
+    const client = await this.createClient(agent);
+    const remoteTask = await client.getTask({ id: record.remoteTaskId, historyLength: 10 });
+    const now = new Date().toISOString();
+    const state = stateName(remoteTask);
+    const updated: RemoteA2ADelegationRecord = {
+      ...record,
+      state,
+      stateCategory: stateCategory(state),
+      outputText: collectText(remoteTask),
+      updatedAt: now,
+      lastSyncedAt: now
     };
+    await this.store.put(actor.tenantId, actor.subject, "remote-a2a-delegation", id, updated);
+    await this.store.appendAudit({
+      id: randomUUID(),
+      tenantId: actor.tenantId,
+      actorId: actor.subject,
+      agentId: "remote-a2a",
+      eventType: "a2a.remote_task.refreshed",
+      targetId: id,
+      inputDigest: createHash("sha256").update(JSON.stringify({
+        integrationId: record.integrationId,
+        remoteTaskId: record.remoteTaskId,
+        state: updated.state
+      })).digest("hex"),
+      outcome: "success",
+      createdAt: now
+    });
+    return updated;
+  }
+
+  async cancelTask(
+    actor: Principal,
+    id: string,
+    confirmRemoteCancellation: boolean
+  ): Promise<RemoteA2ADelegationRecord> {
+    if (!actor.scopes.includes("a2a:cancel")) throw new Error("INSUFFICIENT_SCOPE:a2a:cancel");
+    if (confirmRemoteCancellation !== true) throw new Error("A2A_REMOTE_CANCELLATION_CONFIRMATION_REQUIRED");
+    const record = await this.ownedRecord(actor, id);
+    if (record.resourceType !== "task") throw new Error("REMOTE_A2A_RESPONSE_IS_NOT_A_TASK");
+    if (!["submitted", "working", "input_required"].includes(record.stateCategory)) {
+      throw new Error("REMOTE_A2A_TASK_NOT_CANCELLABLE");
+    }
+    const agent = this.findAgent(actor, record.integrationId);
+    const client = await this.createClient(agent);
+    const result = await client.cancelTask({ id: record.remoteTaskId });
+    const now = new Date().toISOString();
+    const state = stateName(result);
+    const updated: RemoteA2ADelegationRecord = {
+      ...record,
+      state,
+      stateCategory: stateCategory(state),
+      outputText: collectText(result),
+      updatedAt: now,
+      lastSyncedAt: now
+    };
+    await this.store.put(actor.tenantId, actor.subject, "remote-a2a-delegation", id, updated);
+    await this.store.appendAudit({
+      id: randomUUID(),
+      tenantId: actor.tenantId,
+      actorId: actor.subject,
+      agentId: "remote-a2a",
+      eventType: "a2a.remote_task.cancel_requested",
+      targetId: id,
+      inputDigest: createHash("sha256").update(JSON.stringify({
+        integrationId: record.integrationId,
+        remoteTaskId: record.remoteTaskId
+      })).digest("hex"),
+      outcome: "success",
+      createdAt: now
+    });
+    return updated;
   }
 }
 
