@@ -19,6 +19,7 @@ import { createAgentJobQueue, type AgentJobQueue } from "./jobs.ts";
 import { AgentWorkerPool, ExecutionGateway, type ActionExecutor } from "./execution.ts";
 import { AgentNotificationService } from "./notifications.ts";
 import type { Principal, AgentArtifactRecord, ConversationRecord, PendingApproval } from "./types.ts";
+import { pendingApprovalDigest } from "./approvals.ts";
 
 type AuthenticatedRequest = Request & { principal?: Principal };
 
@@ -457,21 +458,25 @@ export async function createAgentPlatform(
     const id = routeParam(req, "id");
     const approval = await store.get<PendingApproval>(actor.tenantId, actor.subject, "approval", id);
     if (!approval) { res.status(404).json({ error: "APPROVAL_NOT_FOUND" }); return; }
-    if (approval.status !== "pending" || Date.parse(approval.expiresAt) <= Date.now()) {
-      res.status(409).json({ error: "APPROVAL_NOT_PENDING_OR_EXPIRED" }); return;
-    }
-    approval.status = "approved";
-    approval.decidedAt = new Date().toISOString();
-    approval.decisionBy = actor.subject;
-    await store.put(actor.tenantId, actor.subject, "approval", id, approval);
-    await store.appendAudit({
-      id: crypto.randomUUID(), tenantId: actor.tenantId, actorId: actor.subject, agentId: "approval-gate",
-      eventType: "approval.accepted", targetId: id, outcome: "success", createdAt: new Date().toISOString()
+    const decidedAt = new Date().toISOString();
+    const digest = pendingApprovalDigest(approval);
+    const status = await store.decideApproval({
+      tenantId: actor.tenantId, ownerId: actor.subject, approvalId: id,
+      expectedApprovalDigest: digest, decision: "approved", decidedAt,
+      audit: {
+        id: crypto.randomUUID(), tenantId: actor.tenantId, actorId: actor.subject, agentId: "approval-gate",
+        eventType: "approval.accepted", targetId: id,
+        inputDigest: digest, outcome: "success", createdAt: decidedAt
+      }
     });
+    if (status === "not_found") { res.status(404).json({ error: "APPROVAL_NOT_FOUND" }); return; }
+    if (status === "expired") { res.status(410).json({ error: "APPROVAL_EXPIRED" }); return; }
+    if (status !== "approved") { res.status(409).json({ error: "APPROVAL_DECISION_CONFLICT" }); return; }
+    const updated = await store.get<PendingApproval>(actor.tenantId, actor.subject, "approval", id);
     res.json({
-      approval,
+      approval: updated,
       execution: "not_executed",
-      nextStep: "A separate authorized service or connected wallet must execute the approved operation after validating the exact parameters."
+      nextStep: "Approval records consent only. A separately registered server-side executor must validate any live quote, recipient, amount and idempotency key before execution."
     });
   }));
 
@@ -482,13 +487,23 @@ export async function createAgentPlatform(
     const body = approvalDecision.parse(req.body ?? {});
     const approval = await store.get<PendingApproval>(actor.tenantId, actor.subject, "approval", id);
     if (!approval) { res.status(404).json({ error: "APPROVAL_NOT_FOUND" }); return; }
-    if (approval.status !== "pending") { res.status(409).json({ error: "APPROVAL_NOT_PENDING" }); return; }
-    approval.status = "rejected";
-    approval.decidedAt = new Date().toISOString();
-    approval.decisionBy = actor.subject;
-    if (body.reason) approval.input = { ...approval.input, rejectionReason: body.reason };
-    await store.put(actor.tenantId, actor.subject, "approval", id, approval);
-    res.json({ approval });
+    const decidedAt = new Date().toISOString();
+    const digest = pendingApprovalDigest(approval);
+    const status = await store.decideApproval({
+      tenantId: actor.tenantId, ownerId: actor.subject, approvalId: id,
+      expectedApprovalDigest: digest, decision: "rejected", decidedAt,
+      ...(body.reason ? { decisionReason: body.reason } : {}),
+      audit: {
+        id: crypto.randomUUID(), tenantId: actor.tenantId, actorId: actor.subject, agentId: "approval-gate",
+        eventType: "approval.rejected", targetId: id,
+        inputDigest: digest, outcome: "denied", createdAt: decidedAt
+      }
+    });
+    if (status === "not_found") { res.status(404).json({ error: "APPROVAL_NOT_FOUND" }); return; }
+    if (status === "expired") { res.status(410).json({ error: "APPROVAL_EXPIRED" }); return; }
+    if (status !== "rejected") { res.status(409).json({ error: "APPROVAL_DECISION_CONFLICT" }); return; }
+    const updated = await store.get<PendingApproval>(actor.tenantId, actor.subject, "approval", id);
+    res.json({ approval: updated });
   }));
 
   app.get("/v1/execution/capabilities", authenticated, asyncRoute(async (req, res) => {

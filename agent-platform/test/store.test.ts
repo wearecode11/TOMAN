@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { MemoryAgentStore } from "../src/store.ts";
+import { randomUUID } from "node:crypto";
+import { pendingApprovalDigest } from "../src/approvals.ts";
+import type { PendingApproval } from "../src/types.ts";
 
 test("records are isolated by tenant and owner", async () => {
   const store = new MemoryAgentStore();
@@ -22,4 +25,71 @@ test("stored values are returned as copies rather than mutable references", asyn
   if (loaded) loaded.nested.value = "also changed";
   const reloaded = await store.get<typeof original>("tenant", "user", "draft", "id");
   assert.equal(reloaded?.nested.value, "kept");
+});
+
+test("approval decisions are owner-scoped, digest-bound and single-winner under concurrency", async () => {
+  const store = new MemoryAgentStore();
+  const approval: PendingApproval = {
+    id: randomUUID(), tenantId: "tenant-approval", ownerId: "owner-approval",
+    toolName: "commerce.purchase", risk: "external",
+    summary: "Purchase 2 items, maximum 40 TOMAN",
+    input: { productRef: "SKU-1", quantity: 2, asset: "TOMAN", maxTotal: "40" },
+    status: "pending", createdAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 60_000).toISOString()
+  };
+  await store.put(approval.tenantId, approval.ownerId, "approval", approval.id, approval);
+  const digest = pendingApprovalDigest(approval);
+  const makeInput = (decision: "approved" | "rejected") => {
+    const decidedAt = new Date().toISOString();
+    return {
+      tenantId: approval.tenantId, ownerId: approval.ownerId, approvalId: approval.id,
+      expectedApprovalDigest: digest, decision, decidedAt,
+      audit: {
+        id: randomUUID(), tenantId: approval.tenantId, actorId: approval.ownerId,
+        agentId: "approval-gate", eventType: decision === "approved" ? "approval.accepted" : "approval.rejected",
+        targetId: approval.id, inputDigest: digest,
+        outcome: decision === "approved" ? "success" as const : "denied" as const,
+        createdAt: decidedAt
+      }
+    };
+  };
+  const results = await Promise.all([
+    store.decideApproval(makeInput("approved")),
+    store.decideApproval(makeInput("rejected"))
+  ]);
+  assert.equal(results.filter((value) => value === "approved" || value === "rejected").length, 1);
+  assert.equal(results.filter((value) => value === "conflict").length, 1);
+  const saved = await store.get<PendingApproval>(
+    approval.tenantId, approval.ownerId, "approval", approval.id
+  );
+  assert.ok(saved?.status === "approved" || saved?.status === "rejected");
+  assert.equal(saved?.decisionBy, approval.ownerId);
+  assert.ok(saved?.decidedAt);
+  assert.equal(await store.decideApproval(makeInput("approved")), "conflict");
+});
+
+test("approval decisions expire stale requests instead of approving them", async () => {
+  const store = new MemoryAgentStore();
+  const approval: PendingApproval = {
+    id: randomUUID(), tenantId: "tenant-expired", ownerId: "owner-expired",
+    toolName: "commerce.purchase", risk: "external", summary: "Expired purchase",
+    input: { productRef: "SKU-OLD" }, status: "pending",
+    createdAt: new Date(Date.now() - 120_000).toISOString(),
+    expiresAt: new Date(Date.now() - 60_000).toISOString()
+  };
+  await store.put(approval.tenantId, approval.ownerId, "approval", approval.id, approval);
+  const decidedAt = new Date().toISOString();
+  const digest = pendingApprovalDigest(approval);
+  const result = await store.decideApproval({
+    tenantId: approval.tenantId, ownerId: approval.ownerId, approvalId: approval.id,
+    expectedApprovalDigest: digest, decision: "approved", decidedAt,
+    audit: {
+      id: randomUUID(), tenantId: approval.tenantId, actorId: approval.ownerId,
+      agentId: "approval-gate", eventType: "approval.accepted", targetId: approval.id,
+      inputDigest: digest, outcome: "success", createdAt: decidedAt
+    }
+  });
+  assert.equal(result, "expired");
+  const saved = await store.get<PendingApproval>(approval.tenantId,approval.ownerId,"approval",approval.id);
+  assert.equal(saved?.status, "expired");
 });

@@ -239,6 +239,69 @@ export class ToolRegistry {
         }
       },
       {
+        name: "commerce_purchase_request",
+        description: "Create a user-reviewable purchase intent for a specific merchant/product reference, quantity and maximum total in TOMAN, USDT or DAI. This records a pending approval only: it does not verify a merchant, inventory, live quote, tax, shipping, place an order, transfer assets or charge a wallet. A future executor must revalidate a live seller quote and the exact maximum before execution.",
+        risk: "external",
+        requiredScopes: ["commerce:request"],
+        parameters: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            merchantRef: { type: "string", minLength: 2, maxLength: 128 },
+            productRef: { type: "string", minLength: 2, maxLength: 128 },
+            quantity: { type: "integer", minimum: 1, maximum: 100000 },
+            asset: { type: "string", enum: ["TOMAN", "USDT", "DAI"] },
+            maxTotal: { type: "string", pattern: "^[0-9]{1,18}(\\.[0-9]{1,18})?$", maxLength: 37 },
+            quoteRef: { type: "string", minLength: 2, maxLength: 200 },
+            deliveryRef: { type: "string", minLength: 2, maxLength: 200 }
+          },
+          required: ["merchantRef", "productRef", "quantity", "asset", "maxTotal"]
+        },
+        execute: async (actor, input) => {
+          const args = z.object({
+            merchantRef: z.string().trim().min(2).max(128),
+            productRef: z.string().trim().min(2).max(128),
+            quantity: z.number().int().min(1).max(100000),
+            asset: z.enum(["TOMAN", "USDT", "DAI"]),
+            maxTotal: z.string().regex(/^[0-9]{1,18}(\\.[0-9]{1,18})?$/).max(37),
+            quoteRef: z.string().trim().min(2).max(200).optional(),
+            deliveryRef: z.string().trim().min(2).max(200).optional()
+          }).strict().parse(input);
+          const createdAt = new Date();
+          const approval: PendingApproval = {
+            id: randomUUID(),
+            tenantId: actor.tenantId,
+            ownerId: actor.subject,
+            toolName: "commerce.purchase",
+            risk: "external",
+            summary: `Purchase intent: ${args.quantity} × ${args.productRef} from ${args.merchantRef}; maximum ${args.maxTotal} ${args.asset}. Pending live quote and user review.`,
+            input: {
+              schemaVersion: 1,
+              actionClass: "purchase_intent",
+              merchantRef: args.merchantRef,
+              productRef: args.productRef,
+              quantity: args.quantity,
+              asset: args.asset,
+              maxTotal: args.maxTotal,
+              quoteRef: args.quoteRef ?? null,
+              deliveryRef: args.deliveryRef ?? null,
+              liveQuoteValidated: false,
+              executionRequiresFreshQuote: true
+            },
+            status: "pending",
+            createdAt: createdAt.toISOString(),
+            expiresAt: new Date(createdAt.getTime() + 15 * 60_000).toISOString()
+          };
+          await store.put(actor.tenantId, actor.subject, "approval", approval.id, approval);
+          return {
+            status: "approval_required",
+            approval,
+            execution: "not_started",
+            limitation: "No merchant, inventory, price, shipping or payment provider is connected."
+          };
+        }
+      },
+      {
         name: "request_external_action",
         description: "Create a reviewable approval request for a future external or legally/financially binding action. It never performs the external action.",
         risk: "external",

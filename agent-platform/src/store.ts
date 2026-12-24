@@ -1,9 +1,21 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { Pool } from "pg";
-import type { AgentAuditEvent } from "./types.ts";
+import type { AgentAuditEvent, PendingApproval } from "./types.ts";
+import { pendingApprovalDigest } from "./approvals.ts";
 
 export interface AgentStoreCommitOptions {
   linkedRecords?: Array<{ kind: "approval" | "notification"; id: string; value: unknown }>;
+}
+
+export interface ApprovalDecisionCommitInput {
+  tenantId: string;
+  ownerId: string;
+  approvalId: string;
+  expectedApprovalDigest: string;
+  decision: "approved" | "rejected";
+  decidedAt: string;
+  decisionReason?: string;
+  audit: AgentAuditEvent;
 }
 
 export interface RemoteA2AMandateRevocationCommitInput {
@@ -104,6 +116,7 @@ export interface AgentStore {
     options?: AgentStoreCommitOptions
   ): Promise<boolean>;
   list<T>(tenantId: string, ownerId: string, kind: string): Promise<T[]>;
+  decideApproval(input: ApprovalDecisionCommitInput): Promise<"approved" | "rejected" | "conflict" | "expired" | "not_found">;
   commitRemoteA2ACallback(input: RemoteA2ACallbackCommitInput): Promise<"applied" | "stale" | "duplicate" | "revoked" | "credential_rotated">;
   rotateRemoteA2ACallbackCredential(input: RemoteA2ACallbackCredentialRotationCommitInput): Promise<
     { status: "rotated"; credentialVersion: number } | { status: "conflict" | "revoked" | "not_found" }
@@ -193,6 +206,41 @@ export class MemoryAgentStore implements AgentStore {
     return [...this.records.entries()]
       .filter(([key]) => key.startsWith(prefix))
       .map(([, value]) => structuredClone(value as T));
+  }
+
+  async decideApproval(
+    input: ApprovalDecisionCommitInput
+  ): Promise<"approved" | "rejected" | "conflict" | "expired" | "not_found"> {
+    if (!/^[0-9a-f]{64}$/.test(input.expectedApprovalDigest) ||
+        input.audit.tenantId !== input.tenantId || input.audit.actorId !== input.ownerId ||
+        input.audit.targetId !== input.approvalId) {
+      throw new Error("INVALID_APPROVAL_DECISION");
+    }
+    const key = recordKey(input.tenantId, input.ownerId, "approval", input.approvalId);
+    const current = this.records.get(key) as PendingApproval | undefined;
+    if (!current || current.id !== input.approvalId || current.tenantId !== input.tenantId ||
+        current.ownerId !== input.ownerId) return "not_found";
+    if (current.status !== "pending" || pendingApprovalDigest(current) !== input.expectedApprovalDigest) {
+      return "conflict";
+    }
+    if (Date.parse(current.expiresAt) <= Date.parse(input.decidedAt)) {
+      const expired: PendingApproval = { ...current, status: "expired", decidedAt: input.decidedAt };
+      this.records.set(key, structuredClone(expired));
+      this.audit.push(structuredClone({
+        ...input.audit, eventType: "approval.expired", outcome: "failure"
+      }));
+      return "expired";
+    }
+    const updated: PendingApproval = {
+      ...current,
+      status: input.decision,
+      decidedAt: input.decidedAt,
+      decisionBy: input.ownerId,
+      ...(input.decisionReason ? { decisionReason: input.decisionReason } : {})
+    };
+    this.records.set(key, structuredClone(updated));
+    this.audit.push(structuredClone(input.audit));
+    return input.decision;
   }
 
   async commitRemoteA2ACallback(
@@ -590,6 +638,78 @@ export class PostgresAgentStore implements AgentStore {
       [tenantId, ownerId, kind]
     );
     return result.rows.map((row) => this.open<T>(row as { payload_ciphertext: Buffer; payload_iv: Buffer; payload_tag: Buffer }));
+  }
+
+  async decideApproval(
+    input: ApprovalDecisionCommitInput
+  ): Promise<"approved" | "rejected" | "conflict" | "expired" | "not_found"> {
+    if (!/^[0-9a-f]{64}$/.test(input.expectedApprovalDigest) ||
+        input.audit.tenantId !== input.tenantId || input.audit.actorId !== input.ownerId ||
+        input.audit.targetId !== input.approvalId) {
+      throw new Error("INVALID_APPROVAL_DECISION");
+    }
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const selected = await client.query(
+        `SELECT payload_ciphertext,payload_iv,payload_tag
+         FROM toman_agent_records
+         WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='approval' AND record_id=$3
+         FOR UPDATE`,
+        [input.tenantId, input.ownerId, input.approvalId]
+      );
+      const row = selected.rows[0] as {
+        payload_ciphertext: Buffer; payload_iv: Buffer; payload_tag: Buffer;
+      } | undefined;
+      if (!row) {
+        await client.query("ROLLBACK");
+        return "not_found";
+      }
+      const current = this.open<PendingApproval>(row);
+      if (current.id !== input.approvalId || current.tenantId !== input.tenantId ||
+          current.ownerId !== input.ownerId) {
+        await client.query("ROLLBACK");
+        return "not_found";
+      }
+      if (current.status !== "pending" || pendingApprovalDigest(current) !== input.expectedApprovalDigest) {
+        await client.query("ROLLBACK");
+        return "conflict";
+      }
+      const expired = Date.parse(current.expiresAt) <= Date.parse(input.decidedAt);
+      const updated: PendingApproval = expired
+        ? { ...current, status: "expired", decidedAt: input.decidedAt }
+        : {
+            ...current,
+            status: input.decision,
+            decidedAt: input.decidedAt,
+            decisionBy: input.ownerId,
+            ...(input.decisionReason ? { decisionReason: input.decisionReason } : {})
+          };
+      const sealed = this.seal(updated);
+      await client.query(
+        `UPDATE toman_agent_records
+         SET payload_ciphertext=$4,payload_iv=$5,payload_tag=$6,updated_at=now()
+         WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='approval' AND record_id=$3`,
+        [input.tenantId,input.ownerId,input.approvalId,sealed.ciphertext,sealed.iv,sealed.tag]
+      );
+      const audit = expired
+        ? { ...input.audit, eventType: "approval.expired", outcome: "failure" as const }
+        : input.audit;
+      await client.query(
+        `INSERT INTO toman_agent_audit
+         (event_id,tenant_id,actor_id,agent_id,event_type,target_id,input_digest,outcome,created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [audit.id,audit.tenantId,audit.actorId,audit.agentId,audit.eventType,
+          audit.targetId ?? null,audit.inputDigest ?? null,audit.outcome,audit.createdAt]
+      );
+      await client.query("COMMIT");
+      return expired ? "expired" : input.decision;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   async commitRemoteA2ACallback(

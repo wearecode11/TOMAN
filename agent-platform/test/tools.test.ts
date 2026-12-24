@@ -63,3 +63,34 @@ test("unknown tool names are rejected by the allowlist", async () => {
   const tools = new ToolRegistry(new MemoryAgentStore(), new LegalKnowledgeService(new MemoryAgentStore()));
   await assert.rejects(() => tools.execute(baseActor, "run-shell", {}), /TOOL_NOT_ALLOWED/);
 });
+
+test("commerce purchase request creates a scoped pending approval without placing an order or payment", async () => {
+  const store = new MemoryAgentStore();
+  const tools = new ToolRegistry(store, new LegalKnowledgeService(store));
+  const actor = { ...baseActor, scopes: [...baseActor.scopes, "commerce:request"] };
+  const result = await tools.execute(actor, "commerce_purchase_request", {
+    merchantRef: "merchant-demo",
+    productRef: "SKU-8842",
+    quantity: 3,
+    asset: "TOMAN",
+    maxTotal: "125000",
+    quoteRef: "quote-unverified-01"
+  });
+  assert.equal(result.risk, "external");
+  assert.equal(result.approval?.status, "pending");
+  assert.equal(result.approval?.toolName, "commerce.purchase");
+  assert.equal((result.approval?.input as Record<string, unknown>).liveQuoteValidated, false);
+  assert.equal((result.approval?.input as Record<string, unknown>).executionRequiresFreshQuote, true);
+  assert.equal((result.result as { execution: string }).execution, "not_started");
+  assert.match((result.result as { limitation: string }).limitation, /No merchant/);
+  const saved = await store.get<{status:string}>(
+    actor.tenantId, actor.subject, "approval", result.approval!.id
+  );
+  assert.equal(saved?.status, "pending");
+  await assert.rejects(() => tools.execute(
+    { ...actor, scopes: ["actions:request"] },
+    "commerce_purchase_request",
+    { merchantRef:"m",productRef:"p",quantity:1,asset:"DAI",maxTotal:"1" }
+  ), /INSUFFICIENT_TOOL_SCOPE/);
+});
+

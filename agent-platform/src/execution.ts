@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { PendingApproval, Principal } from "./types.ts";
 import type { AgentJob, AgentJobQueue } from "./jobs.ts";
 import type { AgentStore } from "./store.ts";
+import { approvalExecutionDigest } from "./approvals.ts";
 
 export interface ActionExecutionContext {
   tenantId: string;
@@ -98,22 +99,6 @@ function canonical(value: unknown): string {
   return "{" + Object.keys(record).sort().map((key) => JSON.stringify(key) + ":" + canonical(record[key])).join(",") + "}";
 }
 
-function approvalDigest(approval: PendingApproval): string {
-  return createHash("sha256").update(canonical({
-    id: approval.id,
-    tenantId: approval.tenantId,
-    ownerId: approval.ownerId,
-    toolName: approval.toolName,
-    risk: approval.risk,
-    input: approval.input,
-    status: approval.status,
-    decidedAt: approval.decidedAt ?? null,
-    decisionBy: approval.decisionBy ?? null,
-    expiresAt: approval.expiresAt,
-    context: approval.context ?? null
-  })).digest("hex");
-}
-
 function destinationIdempotencyKey(
   tenantId: string,
   ownerId: string,
@@ -172,7 +157,8 @@ export class ExecutionGateway {
     actor: Principal,
     approvalId: string,
     workflowBinding?: WorkflowExecutionBinding,
-    retryPolicy: ExecutionRetryPolicy = DEFAULT_RETRY_POLICY
+    retryPolicy: ExecutionRetryPolicy = DEFAULT_RETRY_POLICY,
+    expectedApprovalDigest?: string
   ): Promise<AgentJob<ApprovedActionPayload>> {
     if (!actor.scopes.includes("actions:execute")) throw new Error("INSUFFICIENT_SCOPE:actions:execute");
     const approval = await this.store.get<PendingApproval>(actor.tenantId, actor.subject, "approval", approvalId);
@@ -181,6 +167,9 @@ export class ExecutionGateway {
     }
     if (approval.status !== "approved" || !approval.decidedAt || !approval.decisionBy) {
       throw new Error("APPROVAL_NOT_APPROVED");
+    }
+    if (expectedApprovalDigest && approvalExecutionDigest(approval) !== expectedApprovalDigest) {
+      throw new Error("APPROVAL_DIGEST_CONFLICT");
     }
     if (Date.parse(approval.expiresAt) <= Date.now()) throw new Error("APPROVAL_EXPIRED_BEFORE_DISPATCH");
     const executor = this.executors.get(approval.toolName);
@@ -201,7 +190,7 @@ export class ExecutionGateway {
     validateRetryPolicy(retryPolicy);
     const payload: ApprovedActionPayload = {
       approvalId,
-      approvalDigest: approvalDigest(approval),
+      approvalDigest: approvalExecutionDigest(approval),
       idempotencyNamespace: executor.idempotency.namespace,
       destinationIdempotencyKey: destinationIdempotencyKey(
         actor.tenantId, actor.subject, approval, executor.idempotency.namespace

@@ -38,6 +38,7 @@ export interface PendingApproval {
   expiresAt: string;
   decidedAt?: string;
   decisionBy?: string;
+  decisionReason?: string;
   context?: {
     type: "workflow_compensation";
     workflowId: string;
