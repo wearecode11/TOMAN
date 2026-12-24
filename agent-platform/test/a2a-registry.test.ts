@@ -45,11 +45,11 @@ test("tenant registry stores a pinned, disabled-by-default registration without 
   assert.equal((await registry.list(admin)).length, 1);
 });
 
-test("tenant registry cannot activate outbound connections before SSRF-safe transport exists", async () => {
+test("tenant registry cannot activate outbound connections through registration payloads", async () => {
   const registry = new TenantA2ARegistry(new MemoryAgentStore());
   await assert.rejects(
     () => registry.register(admin, { ...input, enabled: true }),
-    /A2A_REGISTRY_ACTIVATION_REQUIRES_PINNED_TRANSPORT/
+    /A2A_REGISTRY_ACTIVATION_NOT_AVAILABLE_VIA_REGISTRATION/
   );
 });
 
@@ -67,7 +67,7 @@ test("tenant registry isolates tenants and supports update and removal", async (
   await assert.rejects(() => registry.get(otherTenant, input.id), /A2A_REGISTRY_ENTRY_NOT_FOUND/);
   await assert.rejects(
     () => registry.update(admin, input.id, { enabled: true }),
-    /A2A_REGISTRY_ACTIVATION_REQUIRES_PINNED_TRANSPORT/
+    /A2A_REGISTRY_ACTIVATION_NOT_AVAILABLE_VIA_REGISTRATION/
   );
   const updated = await registry.update(admin, input.id, { name: "Partner Agent Updated" });
   assert.equal(updated.name, "Partner Agent Updated");
