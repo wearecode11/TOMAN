@@ -148,9 +148,16 @@ export class MemoryAgentStore implements AgentStore {
     };
     this.records.set(receiptKey, structuredClone(receipt));
     if (!stale) {
+      const { appendOutputText, ...patch } = input.patch;
+      const nextOutput = input.patch.outputText === undefined
+        ? current.outputText
+        : appendOutputText && Array.isArray(current.outputText)
+          ? [...current.outputText as string[], ...input.patch.outputText].join("").slice(0, 32_000)
+          : input.patch.outputText;
       this.records.set(delegationKey, structuredClone({
         ...current,
-        ...input.patch,
+        ...patch,
+        ...(input.patch.outputText !== undefined ? { outputText: Array.isArray(nextOutput) ? nextOutput : [nextOutput] } : {}),
         ...(input.eventTimestamp ? { remoteEventTimestamp: input.eventTimestamp } : {}),
         updatedAt: input.receivedAt,
         lastSyncedAt: input.receivedAt,
