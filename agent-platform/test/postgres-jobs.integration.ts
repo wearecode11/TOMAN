@@ -281,6 +281,7 @@ test("PostgreSQL A2A callback inbox is encrypted, atomic, replay-safe and monoto
   const tenantId = "pg-a2a-tenant";
   const ownerId = "pg-a2a-owner";
   const delegationId = randomUUID();
+  const callbackRouteId = randomUUID();
   const eventTimestamp = new Date().toISOString();
   const eventId = createHash("sha256").update("callback-event-one").digest("hex");
   const staleEventId = createHash("sha256").update("callback-event-stale").digest("hex");
@@ -303,6 +304,10 @@ test("PostgreSQL A2A callback inbox is encrypted, atomic, replay-safe and monoto
     await admin.query(
       "DELETE FROM toman_agent_records WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='remote-a2a-callback' AND record_id=ANY($3::text[])",
       [tenantId, ownerId, [eventId, staleEventId, artifactAId, artifactBId, postRevocationEventId]]
+    );
+    await admin.query(
+      "DELETE FROM toman_agent_records WHERE tenant_id='__system__' AND owner_id='__system__' AND record_kind='remote-a2a-callback-route' AND record_id=$1",
+      [callbackRouteId]
     );
     await admin.end();
   });
@@ -467,6 +472,11 @@ test("PostgreSQL A2A callback inbox is encrypted, atomic, replay-safe and monoto
   );
   assert.equal(revokedRecord?.mandateStatus, "revoked");
   assert.equal(revokedRecord?.revokedAt, revokedAt);
+  assert.equal(revokedRecord?.callbackConfigured, false);
+  assert.equal(revokedRecord?.pushNotifications, "failed");
+  assert.equal(await secondStore.get(
+    "__system__", "__system__", "remote-a2a-callback-route", callbackRouteId
+  ), undefined, "revocation must delete its task-scoped callback route");
   assert.equal(revokedRecord?.callbackConfigured, false);
   assert.equal(revokedRecord?.pushNotifications, "failed");
   assert.equal(await secondStore.get(
