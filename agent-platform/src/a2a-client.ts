@@ -1714,9 +1714,14 @@ export class RemoteA2AService {
         revokedTime > serverNow + 60_000) {
       throw new Error("INVALID_A2A_MANDATE_REVOCATION_TIMESTAMP");
     }
-    const key = await this.store.get<A2AOwnerSigningKeyRecord>(
+    const activeKey = await this.store.get<A2AOwnerSigningKeyRecord>(
       actor.tenantId, actor.subject, "a2a-owner-signing-key", "active"
     );
+    const key = activeKey?.keyId === input.keyId
+      ? activeKey
+      : await this.store.get<A2AOwnerSigningKeyRecord>(
+          actor.tenantId, actor.subject, "a2a-owner-signing-key-history", input.keyId
+        );
     if (!key || key.keyId !== input.keyId || key.tenantId !== actor.tenantId || key.ownerId !== actor.subject) {
       throw new Error("A2A_OWNER_SIGNING_KEY_MISMATCH");
     }
