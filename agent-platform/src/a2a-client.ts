@@ -18,6 +18,13 @@ import type {
 } from "./store.ts";
 import type { Principal } from "./types.ts";
 
+const remoteAcceptancePublicKeySchema = z.object({
+  kty: z.literal("EC"),
+  crv: z.literal("P-256"),
+  x: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  y: z.string().regex(/^[A-Za-z0-9_-]{43}$/)
+}).strict();
+
 const remoteAgentSchema = z.object({
   id: z.string().regex(/^[a-zA-Z0-9._-]{3,80}$/),
   tenantId: z.string().min(1).max(128),
@@ -25,8 +32,13 @@ const remoteAgentSchema = z.object({
   baseUrl: z.string().url(),
   tokenEnv: z.string().regex(/^AGENT_REMOTE_A2A_TOKEN_[A-Z0-9_]{2,80}$/),
   enabled: z.boolean().default(true),
-  allowedSkills: z.array(z.string().min(1).max(128)).max(50).default([])
+  allowedSkills: z.array(z.string().min(1).max(128)).max(50).default([]),
+  mandateAcceptancePublicKeyJwk: remoteAcceptancePublicKeySchema.optional(),
+  mandateAcceptanceRequired: z.boolean().default(false)
 }).superRefine((entry, context) => {
+  if (entry.mandateAcceptanceRequired && !entry.mandateAcceptancePublicKeyJwk) {
+    context.addIssue({ code: "custom", message: "Required A2A mandate acceptance needs a pinned counterparty public key" });
+  }
   const url = new URL(entry.baseUrl);
   if (url.username || url.password || url.hash) {
     context.addIssue({ code: "custom", message: "A2A URL must not include credentials or a fragment" });
