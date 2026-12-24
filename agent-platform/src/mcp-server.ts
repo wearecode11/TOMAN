@@ -720,6 +720,7 @@ export function mountMcp(
         portal.hash = "a2a?handoff=" + encodeURIComponent(handoff.handoffToken);
         return {
           ownerPortalUrl: portal.toString(),
+          handoffId: handoff.handoffId,
           expiresAt: handoff.expiresAt,
           securityBoundary: "one_time_owner_bound_handoff_no_signature_no_remote_dispatch",
           nextStep: "Open the TOMAN URL while signed in. TOMAN consumes the one-time handoff, shows the exact task and mandate for review, and requires a separate owner action to sign and send. The handoff token expires in three minutes and can be consumed once."
@@ -733,11 +734,46 @@ export function mountMcp(
         type: "object",
         properties: {
           ownerPortalUrl: { type: "string", format: "uri" },
+          handoffId: { type: "string", pattern: "^[0-9a-f]{64}$" },
           expiresAt: { type: "string" },
           securityBoundary: { type: "string" },
           nextStep: { type: "string" }
         },
-        required: ["ownerPortalUrl", "expiresAt", "securityBoundary", "nextStep"],
+        required: ["ownerPortalUrl", "handoffId", "expiresAt", "securityBoundary", "nextStep"],
+        additionalProperties: false
+      }
+    );
+
+    register(
+      "toman_a2a_handoff_status",
+      "Check the result of a TOMAN A2A browser handoff",
+      "Check whether the owner has opened/reviewed a one-time A2A handoff and whether a delegation was submitted. When submitted, return the task status and external output as untrusted content. This tool does not approve, sign, submit, refresh or cancel any task.",
+      {
+        type: "object",
+        properties: { handoffId: { type: "string", pattern: "^[0-9a-f]{64}$" } },
+        required: ["handoffId"],
+        additionalProperties: false
+      },
+      z.object({ handoffId: z.string().regex(/^[0-9a-f]{64}$/) }).strict(),
+      ["a2a:read"],
+      { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
+      async ({ handoffId }) => {
+        const status = await remoteA2A.getOwnerSigningHandoffStatus(actor, String(handoffId));
+        if (!status.delegationId) return status;
+        const task = await remoteA2A.getTask(actor, status.delegationId);
+        return { ...status, task: safeA2ATaskView(task), trust: "untrusted_external_agent_content" };
+      },
+      { "openai/toolInvocation/invoking": "Checking TOMAN handoff status", "openai/toolInvocation/invoked": "TOMAN handoff status retrieved" },
+      {
+        type: "object",
+        properties: {
+          status: { type: "string", enum: ["awaiting_owner_review", "awaiting_delegation", "submitted", "expired"] },
+          expiresAt: { type: "string" },
+          delegationId: { type: "string" },
+          task: { type: "object" },
+          trust: { type: "string" }
+        },
+        required: ["status", "expiresAt"],
         additionalProperties: false
       }
     );
