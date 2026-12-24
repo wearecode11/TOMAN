@@ -1406,3 +1406,73 @@ async function signA2ATest(privateKey: CryptoKey, message: string): Promise<stri
     { name: "ECDSA", hash: "SHA-256" }, privateKey, new TextEncoder().encode(message)
   )).toString("base64url");
 }
+
+
+test("tenant A2A registry is visible per tenant but only active records are delegable", async () => {
+  const store = new MemoryAgentStore();
+  const keyPair = await webcrypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]
+  ) as CryptoKeyPair;
+  const exported = await webcrypto.subtle.exportKey("jwk", keyPair.publicKey);
+  const pinnedKey = {
+    kty: "EC" as const, crv: "P-256" as const, x: exported.x!, y: exported.y!
+  };
+  const registration = {
+    id: "dynamic-partner",
+    tenantId: actor.tenantId,
+    name: "Dynamic Partner",
+    baseUrl: "https://dynamic-agent.example.com",
+    tokenEnv: "AGENT_REMOTE_A2A_TOKEN_DYNAMIC",
+    allowedSkills: ["contract-review"],
+    mandateAcceptancePublicKeyJwk: pinnedKey,
+    mandateAcceptanceRequired: true as const,
+    agentCardVerificationPublicKeyJwk: pinnedKey,
+    agentCardSignatureRequired: true as const,
+    enabled: false,
+    status: "registered_not_activated" as const
+  };
+  await store.put(
+    actor.tenantId, "__tenant_a2a_registry__", "tenant-a2a-registration",
+    registration.id, registration
+  );
+  const service = new RemoteA2AService("[]", {}, store);
+  const catalog = await service.list(actor);
+  assert.equal(catalog.length, 1);
+  assert.equal(catalog[0]?.id, registration.id);
+  assert.equal(catalog[0]?.enabled, false);
+  await assert.rejects(
+    () => service.createOwnerSigningHandoff(actor, {
+      integrationId: registration.id,
+      task: "Review a contract",
+      mandate: testMandate()
+    }),
+    /REMOTE_A2A_AGENT_NOT_FOUND_OR_DISABLED/
+  );
+
+  const active = { ...registration, enabled: true, status: "active" as const };
+  await store.put(
+    actor.tenantId, "__tenant_a2a_registry__", "tenant-a2a-registration",
+    registration.id, active
+  );
+  const handoff = await service.createOwnerSigningHandoff(actor, {
+    integrationId: registration.id,
+    task: "Review a contract",
+    mandate: testMandate()
+  });
+  assert.equal(handoff.handoffToken.length > 20, true);
+  assert.equal((await service.list(actor))[0]?.enabled, true);
+
+  const otherTenant: Principal = {
+    ...actor,
+    tenantId: "tenant-b"
+  };
+  assert.deepEqual(await service.list(otherTenant), []);
+  await assert.rejects(
+    () => service.createOwnerSigningHandoff(otherTenant, {
+      integrationId: registration.id,
+      task: "Review a contract",
+      mandate: testMandate()
+    }),
+    /REMOTE_A2A_AGENT_NOT_FOUND_OR_DISABLED/
+  );
+});
