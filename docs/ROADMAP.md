@@ -162,6 +162,9 @@ Workflow execution safety invariant: a queued action may start only after the Wo
 - [x] Add standard A2A push callback registration when the remote Agent Card advertises support; use a per-task Bearer credential, encrypted tenant/owner route binding, task-ID validation, event-digest deduplication, monotonic timestamp checks and atomic PostgreSQL callback receipt/task/audit commits. Callback content remains untrusted.
 - [ ] Add provider-signed callback identity or mTLS, callback secret rotation/revocation and a separately verified remote-agent identity trust store.
 - [x] Add UI history for remote delegation records and manual refresh/cancel controls; live automatic polling remains disabled.- [x] Add UI history for remote delegation records and manual refresh/cancel controls; live automatic polling remains disabled.
-- [ ] Add policy/mandate exchange for agent-to-agent delegation, including permitted data classes, maximum task scope, expiry and principal-controlled acceptance.
+- [x] Add an owner-confirmed local A2A mandate envelope covering purpose, data classes, allowed output types, expiry, output cap and fixed non-delegable actions; bind its digest to the delegation record and transmit it in A2A message metadata.
+- [ ] Add cryptographic owner signing, bilateral counterpart acceptance/revocation and verifiable enforcement/attestation of the remote agent's mandate. The local envelope alone cannot force an external agent to obey it.
+
+
 
 The new task API is an explicit polling implementation only. It does not claim delivery guarantees for remote side effects. An initial submission whose HTTP outcome is ambiguous must be reconciled with the remote provider before the user attempts another delegation.
