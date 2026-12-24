@@ -67,13 +67,14 @@ export function isPublicRemoteAddress(address: string): boolean {
     ];
     return !blocked.some(([network, prefix]) => inV4(value, network, prefix));
   }
-  if (family !== 6) return false;
+  if (family !== 6 || address.includes(".")) return false;
   const words = ipv6Words(address);
   // Permit only global-unicast 2000::/3. Exclude documentation, protocol
   // assignments, 6to4, and the newer documentation allocation.
   if ((words[0]! & 0xe000) !== 0x2000) return false;
   if (inV6(words, [0x2001, 0x0db8]) ||
       inV6(words, [0x2001, 0x0000]) ||
+      inV6(words, [0x2001, 0x0020]) ||
       inV6(words, [0x2002]) ||
       inV6(words, [0x3fff])) return false;
   return true;
@@ -178,11 +179,17 @@ export async function safeRemoteA2AFetch(
           incoming.destroy();
           throw new Error("REMOTE_A2A_REDIRECT_BLOCKED");
         }
+        const declaredLength = Number(incoming.headers["content-length"] ?? 0);
+        if (Number.isFinite(declaredLength) && declaredLength > MAX_RESPONSE_BYTES) {
+          incoming.destroy();
+          throw new Error("REMOTE_A2A_RESPONSE_TOO_LARGE");
+        }
         const responseBody = await readResponse(incoming);
         if (settled) return;
         settled = true;
-        resolve(new Response(responseBody, {
-          status: incoming.statusCode ?? 502,
+        const status = incoming.statusCode ?? 502;
+        resolve(new Response([204, 205, 304].includes(status) ? null : responseBody, {
+          status,
           statusText: incoming.statusMessage,
           headers: incoming.headers as HeadersInit
         }));
