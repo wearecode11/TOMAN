@@ -373,7 +373,8 @@ export class MemoryAgentStore implements AgentStore {
       revokedAt: input.revokedAt,
       updatedAt: input.revokedAt,
       pushNotifications: current.callbackId ? "revoked" : current.pushNotifications,
-      callbackConfigured: current.callbackId ? false : current.callbackConfigured
+      callbackConfigured: current.callbackId ? false : current.callbackConfigured,
+      ...(current.callbackId ? { callbackCredentialStatus: "revoked" } : {})
     }));
     // Revoke the task-scoped callback credential atomically with the mandate.
     if (typeof current.callbackId === "string") {
@@ -976,7 +977,6 @@ export class PostgresAgentStore implements AgentStore {
         updatedAt: input.revokedAt,
         pushNotifications: current.callbackId ? "revoked" : current.pushNotifications,
         callbackConfigured: current.callbackId ? false : current.callbackConfigured,
-        ...(current.callbackId ? { callbackCredentialStatus: "revoked" } : {}),
         ...(current.callbackId ? { callbackCredentialStatus: "revoked" } : {})
       };
       // Delete the exact callback route in the same PostgreSQL transaction.

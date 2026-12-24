@@ -457,6 +457,93 @@ test("required A2A mandate records a signed rejection and never ingests output",
   assert.equal(cancelCalls, 1);
 });
 
+test("MemoryAgentStore rotates callback credentials with a version CAS and rejects old callbacks", async () => {
+  const store = new MemoryAgentStore();
+  const tenantId = "tenant-callback-rotation";
+  const ownerId = "owner-callback-rotation";
+  const delegationId = randomUUID();
+  const callbackId = randomUUID();
+  const remoteTaskId = "remote-task-rotation";
+  const mandateDigest = createHash("sha256").update("mandate").digest("hex");
+  await store.put(tenantId, ownerId, "remote-a2a-delegation", delegationId, {
+    id: delegationId, tenantId, ownerId, remoteTaskId, callbackId, mandateDigest,
+    mandateStatus: "owner_signed", callbackCredentialVersion: 1,
+    callbackCredentialStatus: "active", callbackConfigured: true,
+    pushNotifications: "configured", outputText: []
+  });
+  await store.put("__system__", "__system__", "remote-a2a-callback-route", callbackId, {
+    id: callbackId, tenantId, ownerId, delegationId, remoteTaskId,
+    tokenHash: "aa".repeat(32), credentialVersion: 1, credentialStatus: "active"
+  });
+  const audit = (eventType: string, value: string) => ({
+    id: randomUUID(), tenantId, actorId: ownerId, agentId: "remote-a2a",
+    eventType, targetId: delegationId,
+    inputDigest: createHash("sha256").update(value).digest("hex"),
+    outcome: "success" as const, createdAt: new Date().toISOString()
+  });
+  const rotationInput = (value: string) => ({
+    tenantId, ownerId, delegationId, callbackId, expectedRemoteTaskId: remoteTaskId,
+    expectedCredentialVersion: 1,
+    nextTokenHash: createHash("sha256").update(value).digest("hex"),
+    rotatedAt: new Date().toISOString(),
+    audit: audit("a2a.callback_credential.rotated", value)
+  });
+  const rotations = await Promise.all([
+    store.rotateRemoteA2ACallbackCredential(rotationInput("first new callback secret")),
+    store.rotateRemoteA2ACallbackCredential(rotationInput("second new callback secret"))
+  ]);
+  assert.equal(rotations.filter((value) => value.status === "rotated").length, 1);
+  assert.equal(rotations.filter((value) => value.status === "conflict").length, 1);
+  const route = await store.get<Record<string, unknown>>(
+    "__system__", "__system__", "remote-a2a-callback-route", callbackId
+  );
+  const delegation = await store.get<Record<string, unknown>>(
+    tenantId, ownerId, "remote-a2a-delegation", delegationId
+  );
+  assert.equal(route?.credentialVersion, 2);
+  assert.equal(route?.credentialStatus, "active");
+  assert.notEqual(route?.tokenHash, "aa".repeat(32));
+  assert.equal(delegation?.callbackCredentialVersion, 2);
+  assert.equal(delegation?.callbackCredentialStatus, "active");
+
+  const callbackInput = (version: number, event: string) => ({
+    tenantId, ownerId, delegationId, expectedRemoteTaskId: remoteTaskId,
+    eventId: createHash("sha256").update(event).digest("hex"),
+    eventDigest: createHash("sha256").update(event).digest("hex"),
+    eventType: "statusUpdate", credentialVersion: version,
+    receivedAt: new Date().toISOString(),
+    patch: { state: "TASK_STATE_WORKING", stateCategory: "working" },
+    audit: audit("a2a.remote_task.callback_received", event)
+  });
+  assert.equal(
+    await store.commitRemoteA2ACallback(callbackInput(1, "old-version-callback")),
+    "credential_rotated"
+  );
+  assert.equal(
+    await store.commitRemoteA2ACallback(callbackInput(2, "current-version-callback")),
+    "applied"
+  );
+
+  const revokedAt = new Date().toISOString();
+  assert.equal(await store.revokeRemoteA2AMandate({
+    tenantId, ownerId, delegationId, expectedMandateDigest: mandateDigest, revokedAt,
+    revocation: {
+      keyId: createHash("sha256").update("owner-key").digest("hex"),
+      signature: "A".repeat(86),
+      signedPayloadDigest: createHash("sha256").update("revocation").digest("hex")
+    },
+    audit: audit("a2a.mandate.revoked", "revoke")
+  }), "revoked");
+  const revoked = await store.get<Record<string, unknown>>(
+    tenantId, ownerId, "remote-a2a-delegation", delegationId
+  );
+  assert.equal(revoked?.callbackCredentialStatus, "revoked");
+  assert.equal(revoked?.pushNotifications, "revoked");
+  assert.equal(await store.get(
+    "__system__", "__system__", "remote-a2a-callback-route", callbackId
+  ), undefined);
+});
+
 test("remote A2A agent registry is tenant-scoped and does not expose token references", () => {
   const service = new RemoteA2AService(JSON.stringify([
     entry,
