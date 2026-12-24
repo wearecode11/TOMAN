@@ -11,14 +11,34 @@ export interface ActionExecutionContext {
   signal: AbortSignal;
 }
 
+export type ActionIdempotencyLookup =
+  | { state: "not_found" }
+  | { state: "pending" }
+  | { state: "completed"; result: unknown }
+  | { state: "unknown" };
+
 export interface ActionExecutor {
   readonly toolName: string;
+  /**
+   * A destination-enforced idempotency contract. Namespace identifies the
+   * stable upstream account/operation scope and must never contain credentials.
+   */
+  readonly idempotency: {
+    readonly strategy: "destination-enforced";
+    readonly namespace: string;
+    /** Guaranteed destination key retention, measured conservatively from dispatch. */
+    readonly retentionMs: number;
+  };
+  /** Read-only reconciliation by the exact key that execute() will submit. */
+  lookup(context: ActionExecutionContext): Promise<ActionIdempotencyLookup>;
   execute(input: Readonly<Record<string, unknown>>, context: ActionExecutionContext): Promise<unknown>;
 }
 
 interface ApprovedActionPayload {
   approvalId: string;
   approvalDigest: string;
+  idempotencyNamespace: string;
+  destinationIdempotencyKey: string;
 }
 
 export class RetryableExecutionError extends Error {
@@ -61,6 +81,22 @@ function approvalDigest(approval: PendingApproval): string {
   })).digest("hex");
 }
 
+function destinationIdempotencyKey(
+  tenantId: string,
+  ownerId: string,
+  approval: PendingApproval,
+  namespace: string
+): string {
+  return createHash("sha256").update(canonical({
+    version: 1,
+    namespace,
+    tenantId,
+    ownerId,
+    approvalId: approval.id,
+    toolName: approval.toolName
+  })).digest("hex");
+}
+
 function safeExecutorError(error: unknown): string {
   const code = error instanceof RetryableExecutionError || error instanceof PermanentExecutionError
     ? error.code
@@ -82,6 +118,13 @@ export class ExecutionGateway {
   ) {
     for (const executor of executors) {
       if (!/^[a-zA-Z0-9._:-]{3,100}$/.test(executor.toolName)) throw new Error("INVALID_EXECUTOR_TOOL_NAME");
+      if (!executor.idempotency || executor.idempotency.strategy !== "destination-enforced" ||
+          !/^[a-zA-Z0-9._:-]{3,100}$/.test(executor.idempotency.namespace) ||
+          !Number.isSafeInteger(executor.idempotency.retentionMs) ||
+          executor.idempotency.retentionMs < 5 * 60_000 ||
+          typeof executor.lookup !== "function") {
+        throw new Error("EXECUTOR_IDEMPOTENCY_NOT_VERIFIABLE");
+      }
       if (this.executors.has(executor.toolName)) throw new Error("DUPLICATE_EXECUTOR_TOOL_NAME");
       this.executors.set(executor.toolName, executor);
     }
@@ -101,10 +144,15 @@ export class ExecutionGateway {
       throw new Error("APPROVAL_NOT_APPROVED");
     }
     if (Date.parse(approval.expiresAt) <= Date.now()) throw new Error("APPROVAL_EXPIRED_BEFORE_DISPATCH");
-    if (!this.executors.has(approval.toolName)) throw new Error("EXECUTOR_NOT_CONFIGURED");
+    const executor = this.executors.get(approval.toolName);
+    if (!executor) throw new Error("EXECUTOR_NOT_CONFIGURED");
     const payload: ApprovedActionPayload = {
       approvalId,
-      approvalDigest: approvalDigest(approval)
+      approvalDigest: approvalDigest(approval),
+      idempotencyNamespace: executor.idempotency.namespace,
+      destinationIdempotencyKey: destinationIdempotencyKey(
+        actor.tenantId, actor.subject, approval, executor.idempotency.namespace
+      )
     };
     const job = await this.queue.enqueue({
       tenantId: actor.tenantId,
@@ -152,7 +200,10 @@ export class ExecutionGateway {
   async execute(job: AgentJob, signal: AbortSignal): Promise<unknown> {
     if (job.jobType !== "approved_action") throw new PermanentExecutionError("UNSUPPORTED_JOB_TYPE");
     const payload = job.payload as Partial<ApprovedActionPayload>;
-    if (typeof payload.approvalId !== "string" || typeof payload.approvalDigest !== "string") {
+    if (typeof payload.approvalId !== "string" || typeof payload.approvalDigest !== "string" ||
+        typeof payload.idempotencyNamespace !== "string" ||
+        typeof payload.destinationIdempotencyKey !== "string" ||
+        !/^[0-9a-f]{64}$/.test(payload.destinationIdempotencyKey)) {
       throw new PermanentExecutionError("INVALID_APPROVED_ACTION_PAYLOAD");
     }
     const approval = await this.store.get<PendingApproval>(job.tenantId, job.ownerId, "approval", payload.approvalId);
@@ -167,14 +218,44 @@ export class ExecutionGateway {
     }
     const executor = this.executors.get(approval.toolName);
     if (!executor) throw new PermanentExecutionError("EXECUTOR_NOT_CONFIGURED");
+    const expectedDestinationKey = destinationIdempotencyKey(
+      job.tenantId, job.ownerId, approval, executor.idempotency.namespace
+    );
+    if (payload.idempotencyNamespace !== executor.idempotency.namespace ||
+        payload.destinationIdempotencyKey !== expectedDestinationKey) {
+      throw new PermanentExecutionError("EXECUTOR_IDEMPOTENCY_NAMESPACE_CHANGED");
+    }
     if (signal.aborted) throw new PermanentExecutionError("EXECUTION_CANCELLED");
-    return executor.execute(Object.freeze(structuredClone(approval.input)), {
+    const context: ActionExecutionContext = {
       tenantId: job.tenantId,
       ownerId: job.ownerId,
       approvalId: approval.id,
-      idempotencyKey: job.idempotencyKey,
+      idempotencyKey: payload.destinationIdempotencyKey,
       signal
-    });
+    };
+
+    let destination: ActionIdempotencyLookup;
+    try {
+      destination = await executor.lookup(context);
+    } catch {
+      // A lookup outage must never be treated as proof that no side effect occurred.
+      throw new RetryableExecutionError("DESTINATION_LOOKUP_UNAVAILABLE");
+    }
+    if (destination.state === "completed") return destination.result;
+    if (destination.state === "pending") {
+      throw new RetryableExecutionError("DESTINATION_OPERATION_PENDING");
+    }
+    if (destination.state === "unknown") {
+      throw new PermanentExecutionError("DESTINATION_OUTCOME_UNKNOWN");
+    }
+    if (destination.state !== "not_found") {
+      throw new PermanentExecutionError("DESTINATION_LOOKUP_INVALID");
+    }
+    if (Date.now() - Date.parse(job.createdAt) >= executor.idempotency.retentionMs) {
+      throw new PermanentExecutionError("DESTINATION_IDEMPOTENCY_WINDOW_EXPIRED");
+    }
+    if (signal.aborted) throw new PermanentExecutionError("EXECUTION_CANCELLED");
+    return executor.execute(Object.freeze(structuredClone(approval.input)), context);
   }
 }
 

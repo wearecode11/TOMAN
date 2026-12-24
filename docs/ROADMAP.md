@@ -123,3 +123,11 @@ RedemptionController now requires a 3-of-5 request-bound EIP-712 approval before
 ### Supported dollar-market assets
 
 The intended initial primary market is TOMAN/USDT. TOMAN/DAI is an additional supported market after the official DotOne-side DAI token mapping, bridge route, contract behavior, and pool liquidity are verified. Do not divide a small launch budget among several shallow pools. Keep future compatibility for Sky USDS. USDT, DAI, USDS and DOTO in pools are trading/liquidity assets, not fiat reserve backing; only verified, haircut-adjusted eligible reserve value under the approved multi-asset policy supports issuance; TOMAN liability is 1,000 IRR per token.
+
+
+### Stage 8 execution hardening — completed foundation, provider gates remain
+
+- **PostgreSQL integration:** the Queue now has a dedicated PostgreSQL 16 integration suite in CI covering encrypted payload/result persistence, duplicate enqueue and conflicting payloads, tenant/owner isolation, concurrent `SKIP LOCKED` claims, lease recovery and stale-worker fencing. The in-memory queue remains test/development-only.
+- **Destination idempotency contract:** server-side executors must declare a stable destination namespace and key-retention window, and implement authoritative `lookup()` reconciliation by the same destination key used by `execute()`. Confirmed/pending/unknown/not-found states are treated distinctly; uncertain states never fall through to a fresh send. Namespace changes on an already-dispatched operation fail closed.
+- **External adapters:** no real bank, government, tax, carrier, arbitration or blockchain executor is registered or connected. Each requires official provider/chain interfaces, credentials, legal basis/consent, sandbox and replay/reconciliation evidence, operational runbooks and independent review. This item is not marked complete merely because the generic adapter contract exists.
+- **Delivery semantics:** the Queue remains at-least-once. Safe replay depends on genuine destination-side key enforcement and authoritative status lookup; a worker-side database cannot independently guarantee exactly-once external side effects.

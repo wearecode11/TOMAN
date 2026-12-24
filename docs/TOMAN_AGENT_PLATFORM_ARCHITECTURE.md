@@ -257,3 +257,17 @@ The initial release is not a production-ready public agent network. The model en
 - [A2A project](https://github.com/a2aproject/A2A) — protocol specification and SDKs.
 
 These standards describe interoperability interfaces; adopting a protocol does not by itself make an external tool, agent, model provider or legal action trustworthy or authorized. TOMAN's own consent, identity, policy, auditing and legal controls remain mandatory.
+
+
+## PostgreSQL execution validation and adapter idempotency hardening
+
+The durable queue now has a dedicated integration test that runs against PostgreSQL 16 in CI, rather than relying only on the in-memory development adapter. It checks AES-256-GCM ciphertext persistence for both payloads and results, unique enqueue behavior and conflicting-payload rejection, tenant/owner read isolation, two concurrent `SKIP LOCKED` claims, lease recovery and stale-worker fencing.
+
+The Execution Gateway's server-side `ActionExecutor` contract requires:
+- a stable destination idempotency namespace and a declared minimum key-retention window;
+- a read-only `lookup()` function that reconciles the exact stable SHA-256 destination key;
+- `execute()` to submit the exact approved operation using that same key.
+
+Before any attempt, the worker queries the destination. A confirmed completion is returned locally; pending operations do not trigger resubmission; an unknown outcome fails closed; only an authoritative `not_found` within the destination retention window permits submission. A lookup failure may be retried, but never falls through to a new external send. The namespace is captured at dispatch and revalidated by the worker, so changing provider/account configuration cannot silently redirect an already-approved job.
+
+This does not create distributed exactly-once semantics by itself. A future adapter must prove that its bank/government/tax/carrier/arbitration provider or blockchain destination enforces uniqueness for the supplied key (or equivalent unique transaction reference/nonce) and exposes authoritative reconciliation. If it cannot, automated execution must remain disabled for that operation. No live provider adapter is currently registered. See [AGENT_EXECUTOR_IDEMPOTENCY.md](AGENT_EXECUTOR_IDEMPOTENCY.md).

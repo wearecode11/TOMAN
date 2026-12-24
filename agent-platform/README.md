@@ -131,6 +131,7 @@ Apply `migrations/001_agent_platform.sql` and `migrations/002_agent_execution.sq
 cd agent-platform
 npm install
 npm test
+npm run test:postgres # requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database
 npm run typecheck
 npm start
 ```
@@ -168,7 +169,7 @@ The streaming endpoint sends actual provider text deltas as they arrive. If a co
 
 The approval path has three separate operations: (1) a principal creates an approval request, (2) a principal with `approval:decide` approves the exact persisted request, and (3) a principal with `actions:execute` explicitly dispatches it. Dispatch is rejected if the approval is pending/rejected/expired or if no matching server-registered executor exists. The approval digest binds its tenant, owner, tool name, risk, parameters, decision and expiry; the worker recomputes this digest immediately before calling the adapter.
 
-The queue uses PostgreSQL in production and encrypts job payload/result JSON with AES-256-GCM. Unique `(tenant, owner, job type, idempotency key)` constraints prevent duplicate enqueue; `SKIP LOCKED` claims, worker leases, heartbeats and lease expiry support multi-worker processing/recovery. Delivery is **at least once**, not exactly once: any external adapter must use the supplied idempotency key with the destination system and must be designed for safe replays. Only explicitly typed `RetryableExecutionError` failures are retried with bounded exponential delay; unknown errors fail closed. Exhausted retries enter `dead` state. Job/audit APIs expose status without exposing secrets.
+The queue uses PostgreSQL in production and encrypts job payload/result JSON with AES-256-GCM. Unique `(tenant, owner, job type, idempotency key)` constraints prevent duplicate enqueue; `SKIP LOCKED` claims, worker leases, heartbeats and lease expiry support multi-worker processing/recovery. Delivery remains **at least once**, not exactly once. Every `ActionExecutor` must declare a destination-enforced idempotency namespace/retention window and implement a read-only `lookup()` by the exact stable SHA-256 destination key that `execute()` receives. A confirmed destination completion is returned without resubmission; pending operations are retried without resubmission; unknown outcomes fail closed; a new submission is allowed only after an authoritative `not_found` within the destination's guaranteed key-retention window. A lookup outage is retried without sending the operation. This protects the crash-after-provider-commit/before-database-commit boundary only when the destination actually honors its idempotency key and lookup semantics. Only explicitly typed `RetryableExecutionError` failures are retried with bounded exponential delay; unknown execution errors fail closed. Exhausted retries enter `dead` state. Job/audit APIs expose status without exposing secrets. See [the adapter idempotency contract](../docs/AGENT_EXECUTOR_IDEMPOTENCY.md).
 
 Worker execution is off by default. `AGENT_WORKER_ENABLED=true` requires at least one executor registered in code using `createAgentPlatform(env, executors)`; the stock main entrypoint intentionally registers none. The repository currently ships no real bank, government, tax, carrier, arbitration or blockchain executor. Until an audited adapter is registered and its required signature/consent checks are implemented, dispatch is blocked: with the stock server the Worker is disabled (`EXECUTION_WORKER_DISABLED`), and if a Worker is enabled without a matching adapter the gateway returns `EXECUTOR_NOT_CONFIGURED`. Nothing external is sent.
 
@@ -197,3 +198,10 @@ Contract and document draft tools return draft-only Markdown. The orchestrator v
 - In-memory A2A tasks are not durable. Production A2A task persistence and push-notification storage need to be implemented before relying on long-running delegated tasks.
 - Add a production KMS/key rotation, TLS ingress, WAF, shared rate limiter, immutable audit export, backups, retention/deletion workflow, malware scanning for future uploads, SSO integration and threat-model review before handling real legal/evidence material. Add reviewed idempotent adapters and incident/reconciliation runbooks before enabling live execution.
 - Independent security audit and qualified jurisdictional legal review remain required.
+
+
+### PostgreSQL integration and destination-side idempotency
+
+GitHub Actions runs the PostgreSQL Queue integration suite against a real PostgreSQL 16 service. It exercises encrypted payload/result persistence, enqueue deduplication and payload-conflict rejection, owner/tenant isolation, concurrent `SKIP LOCKED` claims, lease expiry/reclaim and stale-worker rejection. Set `TEST_DATABASE_URL` to an isolated test database to run it locally.
+
+The Execution Gateway now refuses adapters that do not declare a destination-enforced idempotency contract and a reconciliation lookup. This is a mandatory adapter interface, not proof that a future provider implements its promise: each bank, government, tax, carrier, arbitration and blockchain adapter still requires a provider-specific review, sandbox/evidence tests and operational approval. No real external executor is registered or connected in this repository.

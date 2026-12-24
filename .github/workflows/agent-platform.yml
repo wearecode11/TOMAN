@@ -21,6 +21,22 @@ permissions:
 jobs:
   agent-platform:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: toman_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d toman_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/toman_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -32,6 +48,9 @@ jobs:
       - name: Test Agent Platform
         working-directory: agent-platform
         run: npm test
+      - name: Test PostgreSQL execution queue
+        working-directory: agent-platform
+        run: npm run test:postgres
       - name: Type-check Agent Platform
         working-directory: agent-platform
         run: npm run typecheck
