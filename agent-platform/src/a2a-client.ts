@@ -385,7 +385,7 @@ export class RemoteA2AService {
     }
     const agent = this.findAgent(actor, record.integrationId);
     const client = await this.createClient(agent);
-    const result = await client.cancelTask({ tenant: "", id: record.remoteTaskId });
+    const result = await client.cancelTask({ tenant: "", id: record.remoteTaskId, metadata: {} });
     assertRemoteTaskIdentity(result, record.remoteTaskId);
     const now = new Date().toISOString();
     const state = stateName(result);
