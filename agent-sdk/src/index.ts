@@ -221,14 +221,14 @@ export class TomanAgentClient {
     const parseFrame = (frame: string): AgentChatStreamEvent | { type: "error"; code: string } | null => {
       let event = "message";
       const data: string[] = [];
-      for (const line of frame.split(/\\r?\\n/)) {
+      for (const line of frame.split(/\r?\n/)) {
         if (line.startsWith("event:")) event = line.slice(6).trim();
         else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
       }
       if (!data.length) return null;
       let payload: unknown;
       try {
-        payload = JSON.parse(data.join("\\n"));
+        payload = JSON.parse(data.join("\n"));
       } catch {
         throw new TomanAgentApiError(502, "AGENT_STREAM_INVALID_EVENT");
       }
@@ -251,14 +251,14 @@ export class TomanAgentClient {
         receivedBytes += chunk.value.byteLength;
         if (receivedBytes > maxBytes) throw new TomanAgentApiError(502, "AGENT_STREAM_TOO_LARGE");
         buffer += decoder.decode(chunk.value, { stream: true });
-        let boundary = buffer.indexOf("\\n\\n");
+        let boundary = buffer.indexOf("\n\n");
         while (boundary >= 0) {
           const event = parseFrame(buffer.slice(0, boundary));
           buffer = buffer.slice(boundary + 2);
           if (event?.type === "error") throw new TomanAgentApiError(502, event.code);
           if (event?.type === "complete") completed = true;
           if (event) yield event;
-          boundary = buffer.indexOf("\\n\\n");
+          boundary = buffer.indexOf("\n\n");
         }
       }
       buffer += decoder.decode();
