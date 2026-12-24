@@ -4,7 +4,9 @@
 **Owner-key API:** `/v1/integrations/a2a/mandate-keys`  
 **MCP challenge tool:** `toman_a2a_owner_key_challenge`  
 **MCP delegation handoff tool:** `toman_a2a_handoff_create`  
-**Handoff consume API:** `POST /v1/integrations/a2a/handoffs/consume`
+**Handoff consume API:** `POST /v1/integrations/a2a/handoffs/consume`  
+**Handoff result API:** `POST /v1/integrations/a2a/handoffs/:handoffId/result`  
+**MCP status tool:** `toman_a2a_handoff_status`
 
 ## Security objective
 
@@ -29,7 +31,7 @@ ChatGPT and other MCP clients may help prepare and explain an A2A delegation, bu
 - The opaque token contains 256 bits of randomness, is stored only as a SHA-256 digest, expires after three minutes, is bound to the authenticated tenant and owner, and is consumable exactly once. The task and mandate are never placed in the URL.
 - The Agent UI removes the fragment token from browser history before sending it in an authenticated POST to \`/v1/integrations/a2a/handoffs/consume\`. The API verifies owner binding and expiry, then atomically records consumption with \`putIfAbsent\`. A second consume or a different owner is rejected.
 - The browser fills the review form from the returned payload, but it does not sign or dispatch automatically. The owner must inspect the exact task and mandate and click through the separate review and signing step.
-- The URL is a navigation handoff, not a callback channel. ChatGPT can query task status through the authenticated A2A list/status tools after the owner submits the reviewed task. A signed callback/deep-link return channel is not implemented.
+- After a successful remote submission, the browser links the TOMAN delegation ID to the handoff through the authenticated result API. The server verifies that the delegation belongs to the same owner, destination and exact task digest before recording the correlation. ChatGPT can poll `toman_a2a_handoff_status` using the non-secret `handoffId`; after submission it returns the TOMAN delegation ID and task view, with remote content explicitly marked untrusted. This is an authenticated polling result channel, not a signed asynchronous callback or unsolicited push into the ChatGPT conversation.
 ## MCP boundary
 
 The `toman_a2a_owner_key_challenge` MCP tool is deliberately limited to challenge creation. The `toman_a2a_handoff_create` tool only prepares a one-time browser handoff; it cannot sign, approve or dispatch. It does not:
@@ -43,7 +45,7 @@ MCP does not receive a signature request that it can silently approve. The MCP-t
 
 ## Operational limitations
 
-- The first-party browser review/signing flow and single-use, owner-bound MCP handoff are implemented. A signed callback/deep-link return to ChatGPT is not implemented; the client must read the result through the authenticated A2A task status/list tools. Production domain configuration and deployment are still required.
+- The first-party browser review/signing flow, single-use owner-bound MCP handoff, and authenticated MCP handoff-status polling are implemented. A signed asynchronous callback/deep-link return or unsolicited push into the ChatGPT conversation is not implemented. Production domain configuration and deployment are still required.
 - The currently enrolled key is P-256 Web Crypto based. Browser storage persistence, device migration, backup/recovery, hardware-wallet support, key rotation and revocation policy need separate implementation and review. Do not promise recovery if browser storage is cleared.
 - The first-party browser client must use a non-extractable private key where supported, store it only in an origin-scoped secure browser store, and never log key material. Existing enrollment tests use generated test keys and do not prove production browser storage security.
 - The signed mandate is scoped consent for A2A task delegation only. It does not authorize payments, TOMAN transfers, contract signatures, government filings, blockchain transactions or binding legal decisions.
@@ -56,5 +58,7 @@ MCP does not receive a signature request that it can silently approve. The MCP-t
 - Browser signs the exact canonical bytes shown to the user; changing any task, recipient, skill, mandate field, consent flag or nonce invalidates the signature.
 - The server rejects a replayed mandate nonce and a signature from a key other than the currently enrolled owner key.
 - A direct MCP call cannot create a delegation or bypass the browser's explicit confirmation.
+- A handoff token can be consumed once only, is not accepted by another tenant/owner, and its result correlation rejects a task with a different destination or task digest.
+- The MCP handoff-status tool exposes only the matching owner's correlated delegation and marks remote task content as untrusted.
 - Private-key bytes never appear in HTTP requests, MCP messages, logs, telemetry, server storage or test snapshots.
 - A remote counterparty rejection, invalid signature or missing required acceptance blocks output and does not imply cancellation succeeded.
