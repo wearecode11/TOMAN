@@ -8,14 +8,14 @@ import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 /// @dev All returned values are 18-decimal fixed-point. Prices are IRR (18 decimals) per one whole asset.
 library TomanPricing {
     uint256 internal constant WAD = 1e18;
-    uint256 internal constant RIAL_PER_TOMAN = 10;
+    uint256 internal constant RIAL_PER_TOMAN = 1_000;
     uint256 internal constant BPS = 10_000;
 
     error ZeroPrice();
     error InvalidHaircut(uint256 haircutBps);
     error UnsupportedAssetDecimals(uint8 assetDecimals);
 
-    /// @notice Indicative USDT value of one TOMAN, given IRR per USDT in 18-decimal fixed-point.
+    /// @notice Indicative USDT value of one project TOMAN (1,000 IRR), given IRR per USDT in 18-decimal fixed-point.
     /// @param irrPerUsdtWad IRR per one whole USDT, scaled by 1e18.
     /// @return usdtPerTomanWad USDT per one TOMAN, scaled by 1e18.
     /// @dev This is a conversion calculation, not an oracle and not a guaranteed market quote.

@@ -17,9 +17,9 @@ contract TomanPricingTest is Test {
         return TomanPricing.eligibleReserveValueIrrWad(quantity, decimals_, price, haircut);
     }
 
-    function testOneMillionRialPerUsdtQuotesOneTomanAt000001Usdt() external pure {
+    function testOneMillionRialPerUsdtQuotesOneTomanAt0001Usdt() external pure {
         uint256 irrPerUsdtWad = 1_000_000e18;
-        assert(TomanPricing.usdtPerTomanWad(irrPerUsdtWad) == 1e13);
+        assert(TomanPricing.usdtPerTomanWad(irrPerUsdtWad) == 1e15);
     }
 
     function testOneUsdtReserveValueAfterOnePercentHaircut() external pure {

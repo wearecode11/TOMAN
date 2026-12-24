@@ -36,7 +36,7 @@ contract ReserveRegistry is AccessControl {
 
     uint256 public constant BPS = 10_000;
     uint8 public constant MAX_ASSETS = 16;
-    uint256 public constant IRR_PER_TOMAN = 10;
+    uint256 public constant IRR_PER_TOMAN = 1_000;
     uint256 private constant WAD = 1e18;
 
     enum AssetKind {
@@ -325,7 +325,7 @@ contract ReserveRegistry is AccessControl {
             : config.maxEligibleValueIrrWad;
     }
 
-    /// @notice Issuance capacity expressed in TOMAN token base units (1 TOMAN = 10 IRR).
+    /// @notice Issuance capacity expressed in TOMAN token base units (1 TOMAN = 1,000 IRR).
     function availableBacking() public view returns (uint256) {
         uint256 backingToman = verifiedBacking();
         uint256 supply = token.totalSupply();

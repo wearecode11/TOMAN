@@ -9,18 +9,18 @@ contract TomanUnitsTest is Test {
         return TomanUnits.rialToToman(amount);
     }
 
-    function testOneTomanEqualsTenRial() external pure {
+    function testOneTomanEqualsOneThousandRial() external pure {
         uint256 oneToman = 1e18;
-        assert(TomanUnits.tomanToRial(oneToman) == 10e18);
+        assert(TomanUnits.tomanToRial(oneToman) == 1_000e18);
     }
 
-    function testOneThousandTomanEqualsTenThousandRial() external pure {
+    function testOneThousandTomanEqualsOneMillionRial() external pure {
         uint256 oneThousandToman = 1_000e18;
-        assert(TomanUnits.tomanToRial(oneThousandToman) == 10_000e18);
+        assert(TomanUnits.tomanToRial(oneThousandToman) == 1_000_000e18);
     }
 
     function testRialToTomanRoundTrip() external pure {
-        uint256 rialAmount = 123_450e18;
+        uint256 rialAmount = 123_000e18;
         uint256 tomanAmount = TomanUnits.rialToToman(rialAmount);
         assert(TomanUnits.tomanToRial(tomanAmount) == rialAmount);
     }
@@ -33,8 +33,8 @@ contract TomanUnitsTest is Test {
 
     function testRialToTomanRejectsNonDivisibleAmount() external {
         vm.expectRevert(
-            abi.encodeWithSelector(TomanUnits.RialAmountNotExactlyConvertible.selector, uint256(11))
+            abi.encodeWithSelector(TomanUnits.RialAmountNotExactlyConvertible.selector, uint256(1_001))
         );
-        this.callRialToToman(11);
+        this.callRialToToman(1_001);
     }
 }

@@ -129,8 +129,8 @@ contract MultiAssetReserveRegistryTest is Test {
         reserves.recordAssetIncrease(keccak256("usdt-report"), USDT_ID, 1e6, keccak256("usdt-evidence"));
 
         assertEq(reserves.aggregateEligibleBackingIrrWad(), 992_000 ether);
-        assertEq(reserves.verifiedBacking(), 99_200 ether);
-        assertEq(reserves.availableBacking(), 99_200 ether);
+        assertEq(reserves.verifiedBacking(), 992 ether);
+        assertEq(reserves.availableBacking(), 992 ether);
     }
 
     function testDaiUsesItsIndependentIRRPerDAIPair() public {
@@ -152,7 +152,7 @@ contract MultiAssetReserveRegistryTest is Test {
         reserves.recordAssetIncrease(keccak256("dai-report"), DAI_ID, 1 ether, keccak256("dai-evidence"));
 
         assertEq(reserves.aggregateEligibleBackingIrrWad(), 999_600 ether);
-        assertEq(reserves.verifiedBacking(), 99_960 ether);
+        assertEq(reserves.verifiedBacking(), 999.6 ether);
     }
 
     function testDotoValueComposesUSDTPerDOTOAndIRRPerUSDT() public {
@@ -178,7 +178,7 @@ contract MultiAssetReserveRegistryTest is Test {
         assertEq(gross, 20_000 ether);
         assertEq(eligible, 10_000 ether);
         assertEq(observedAt, uint64(block.timestamp));
-        assertEq(reserves.verifiedBacking(), 1_000 ether);
+        assertEq(reserves.verifiedBacking(), 10 ether);
     }
 
     function testPerAssetValueCapLimitsEligibleBacking() public {
@@ -187,7 +187,7 @@ contract MultiAssetReserveRegistryTest is Test {
 
         (,, uint256 eligible,) = reserves.assetValuation(IRR_ID);
         assertEq(eligible, 800 ether);
-        assertEq(reserves.verifiedBacking(), 80 ether);
+        assertEq(reserves.verifiedBacking(), 0.8 ether);
     }
 
     function testAggregateReserveCapLimitsIssuanceCapacity() public {
@@ -197,7 +197,7 @@ contract MultiAssetReserveRegistryTest is Test {
 
         assertEq(reserves.aggregateEligibleBackingIrrWad(), 1_000 ether);
         assertEq(reserves.eligibleBackingIrrWad(), 500 ether);
-        assertEq(reserves.verifiedBacking(), 50 ether);
+        assertEq(reserves.verifiedBacking(), 0.5 ether);
     }
 
     function testConcentrationLimitRejectsExcessiveSingleAssetExposure() public {
@@ -257,8 +257,8 @@ contract MultiAssetReserveRegistryTest is Test {
         vm.expectRevert(
             abi.encodeWithSelector(
                 ReserveRegistry.InsufficientBackingAfterReduction.selector,
-                89 ether,
-                90 ether
+                0.89 ether,
+                0.9 ether
             )
         );
         reserves.recordAssetDecrease(keccak256("irr-reduction"), IRR_ID, 110, keccak256("reduction-evidence"));
@@ -316,24 +316,24 @@ contract MultiAssetReserveRegistryTest is Test {
 
         (uint256 payoutAmount, uint256 price, uint64 observedAt) =
             reserves.quoteRedemptionPayout(USDT_ID, 1 ether);
-        assertEq(payoutAmount, 10);
+        assertEq(payoutAmount, 1_000);
         assertEq(price, 1_000_000 ether);
         assertEq(observedAt, uint64(block.timestamp));
 
         bytes32 redemptionId = keccak256("usdt-redemption");
         reserves.reserveRedemptionBacking(redemptionId, USDT_ID, payoutAmount);
-        assertEq(reserves.reservedRedemptionQuantity(USDT_ID), 10);
-        assertEq(reserves.availableAssetQuantity(USDT_ID), 1e6 - 10);
+        assertEq(reserves.reservedRedemptionQuantity(USDT_ID), 1_000);
+        assertEq(reserves.availableAssetQuantity(USDT_ID), 1e6 - 1_000);
 
         vm.expectRevert(
             abi.encodeWithSelector(
                 ReserveRegistry.InsufficientRedemptionLiquidity.selector,
                 USDT_ID,
-                1e6 - 9,
-                1e6 - 10
+                999_001,
+                999_000
             )
         );
-        reserves.quoteRedemptionPayout(USDT_ID, (1e6 - 9) * 1e17);
+        reserves.quoteRedemptionPayout(USDT_ID, 999_001 * 1e15);
     }
 
     function testRedemptionQuoteUsesDAIIndependentPriceAndRoundsDown() public {
@@ -357,7 +357,7 @@ contract MultiAssetReserveRegistryTest is Test {
         (uint256 payoutAmount, uint256 price,) =
             reserves.quoteRedemptionPayout(DAI_ID, 1 ether);
         assertEq(price, 1_020_000 ether);
-        assertEq(payoutAmount, 9_803_921_568_627);
+        assertEq(payoutAmount, 980_392_156_862_745);
     }
 
     function testRedemptionQuoteComposesDOTOAndUSDTPrices() public {
@@ -380,7 +380,7 @@ contract MultiAssetReserveRegistryTest is Test {
         (uint256 payoutAmount, uint256 price, uint64 observedAt) =
             reserves.quoteRedemptionPayout(DOTO_ID, 1 ether);
         assertEq(price, 20_000 ether);
-        assertEq(payoutAmount, 0.0005 ether);
+        assertEq(payoutAmount, 0.05 ether);
         assertEq(observedAt, uint64(block.timestamp));
     }
 

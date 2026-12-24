@@ -3,10 +3,10 @@ pragma solidity ^0.8.27;
 
 /// @title TomanUnits
 /// @notice Canonical denomination helpers. Both arguments use 18-decimal fixed-point units.
-/// @dev 1 TOMAN is defined as exactly 10 IRR. This is a denomination, not a live FX quote.
+/// @dev The TOMAN token unit is defined as exactly 1,000 IRR. This is a denomination, not a live FX quote.
 library TomanUnits {
     uint256 internal constant TOKEN_DECIMALS = 18;
-    uint256 internal constant RIAL_PER_TOMAN = 10;
+    uint256 internal constant RIAL_PER_TOMAN = 1_000;
     uint256 internal constant ONE_TOMAN = 10 ** TOKEN_DECIMALS;
 
     error RialAmountNotExactlyConvertible(uint256 rialAmount);
