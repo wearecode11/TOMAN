@@ -105,7 +105,6 @@ test("MCP HTTP endpoint publishes OAuth resource metadata, ChatGPT tool scopes a
     ownerId: "user-mcp-test",
     integrationId: "partner-reviewer",
     remoteTaskId: "remote-task-mcp-test",
-    contextId: "context-mcp-test",
     resourceType: "task" as const,
     state: "TASK_STATE_WORKING",
     stateCategory: "working" as const,

@@ -232,7 +232,6 @@ function safeA2ATaskView(record: RemoteA2ADelegationRecord): Record<string, unkn
     id: record.id,
     integrationId: record.integrationId,
     remoteTaskId: record.remoteTaskId,
-    contextId: record.contextId,
     resourceType: record.resourceType,
     state: record.state,
     stateCategory: record.stateCategory,
