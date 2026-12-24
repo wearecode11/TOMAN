@@ -1235,6 +1235,21 @@ test("A2A outbound address policy rejects private, reserved and non-global desti
     { address: "8.8.8.8", family: 4 }
   ]);
   assert.deepEqual(pinned, { address: "8.8.8.8", family: 4 });
+  for (const address of ["2001:1::1", "2001:100::1"]) {
+    assert.equal(isPublicRemoteAddress(address), false, address);
+  }
+  assert.equal(isPublicRemoteAddress("2001:4860:4860::8888"), true);
+
+  await assert.rejects(
+    () => resolvePinnedPublicAddress("slow.example.com", () =>
+      new Promise(() => undefined), { timeoutMs: 5 }),
+    /REMOTE_A2A_DNS_TIMEOUT/
+  );
+  const controller = new AbortController();
+  const pending = resolvePinnedPublicAddress("abort.example.com", () =>
+    new Promise(() => undefined), { signal: controller.signal, timeoutMs: 1_000 });
+  controller.abort(new Error("REMOTE_A2A_REQUEST_ABORTED"));
+  await assert.rejects(() => pending, /REMOTE_A2A_REQUEST_ABORTED/);
 });
 
 
