@@ -65,7 +65,7 @@ contract RedemptionSettlementTest is Test {
         reserves.recordAssetIncrease(
             keccak256("initial-rial-custody"),
             IRR_ID,
-            1_000,
+            100_000,
             keccak256("initial-rial-evidence")
         );
         issuance.issue(keccak256("initial-issuance"), alice, 100 ether);
@@ -79,7 +79,7 @@ contract RedemptionSettlementTest is Test {
             10 ether,
             IRR_ID,
             keccak256("private-beneficiary-commitment"),
-            100,
+            10_000,
             uint64(block.timestamp + 1 days)
         );
         vm.stopPrank();
@@ -146,11 +146,11 @@ contract RedemptionSettlementTest is Test {
         uint256 first = _request10Toman();
         assertEq(token.balanceOf(alice), 90 ether);
         assertEq(token.balanceOf(address(redemption)), 10 ether);
-        assertEq(reserves.reservedRedemptionQuantity(IRR_ID), 100);
-        assertEq(reserves.availableAssetQuantity(IRR_ID), 900);
+        assertEq(reserves.reservedRedemptionQuantity(IRR_ID), 10_000);
+        assertEq(reserves.availableAssetQuantity(IRR_ID), 90_000);
 
         (,,, uint256 payoutAmount,,,,,, RedemptionController.Status status) = redemption.requests(first);
-        assertEq(payoutAmount, 100);
+        assertEq(payoutAmount, 10_000);
         assertEq(uint256(status), uint256(RedemptionController.Status.Pending));
 
         vm.startPrank(alice);
@@ -159,15 +159,15 @@ contract RedemptionSettlementTest is Test {
             abi.encodeWithSelector(
                 ReserveRegistry.InsufficientRedemptionLiquidity.selector,
                 IRR_ID,
-                910,
-                900
+                91_000,
+                90_000
             )
         );
         redemption.requestRedemption(
             91 ether,
             IRR_ID,
             keccak256("another-beneficiary"),
-            910,
+            91_000,
             uint64(block.timestamp + 1 days)
         );
         vm.stopPrank();
@@ -209,7 +209,7 @@ contract RedemptionSettlementTest is Test {
         assertEq(token.totalSupply(), 90 ether);
         assertEq(token.balanceOf(address(redemption)), 0);
         (uint256 remainingReserveQuantity,,) = reserves.assetBalances(IRR_ID);
-        assertEq(remainingReserveQuantity, 900);
+        assertEq(remainingReserveQuantity, 90_000);
         assertEq(reserves.reservedRedemptionQuantity(IRR_ID), 0);
         assertEq(reserves.availableBacking(), 0);
         assertEq(redemption.payoutReferences(requestId), payoutHash);
@@ -313,7 +313,7 @@ contract RedemptionSettlementTest is Test {
             5 ether,
             IRR_ID,
             keccak256("second-beneficiary"),
-            50,
+            5_000,
             uint64(block.timestamp + 1 days)
         );
         vm.stopPrank();
@@ -360,7 +360,7 @@ contract RedemptionSettlementTest is Test {
         assertEq(token.balanceOf(alice), 100 ether);
         assertEq(token.balanceOf(address(redemption)), 0);
         assertEq(reserves.reservedRedemptionQuantity(IRR_ID), 0);
-        assertEq(reserves.availableAssetQuantity(IRR_ID), 1_000);
+        assertEq(reserves.availableAssetQuantity(IRR_ID), 100_000);
         (,,,,,,,,, RedemptionController.Status status) = redemption.requests(requestId);
         assertEq(uint256(status), uint256(RedemptionController.Status.Rejected));
     }
@@ -411,7 +411,7 @@ contract RedemptionSettlementTest is Test {
 
         assertEq(token.balanceOf(alice), 100 ether);
         assertEq(reserves.reservedRedemptionQuantity(IRR_ID), 0);
-        assertEq(reserves.availableAssetQuantity(IRR_ID), 1_000);
+        assertEq(reserves.availableAssetQuantity(IRR_ID), 100_000);
         (,,,,,,,,, RedemptionController.Status status) = redemption.requests(requestId);
         assertEq(uint256(status), uint256(RedemptionController.Status.Cancelled));
     }
@@ -439,7 +439,7 @@ contract RedemptionSettlementTest is Test {
         assertEq(token.balanceOf(alice), 100 ether);
         assertEq(token.balanceOf(address(redemption)), 0);
         assertEq(reserves.reservedRedemptionQuantity(IRR_ID), 0);
-        assertEq(reserves.availableAssetQuantity(IRR_ID), 1_000);
+        assertEq(reserves.availableAssetQuantity(IRR_ID), 100_000);
         (,,,,,,,,, RedemptionController.Status status) = redemption.requests(requestId);
         assertEq(uint256(status), uint256(RedemptionController.Status.Rejected));
     }
@@ -504,8 +504,8 @@ contract RedemptionSettlementTest is Test {
             abi.encodeWithSelector(
                 ReserveRegistry.InsufficientAssetQuantity.selector,
                 IRR_ID,
-                901,
-                900
+                90_001,
+                90_000
             )
         );
         reserves.recordAssetDecrease(

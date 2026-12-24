@@ -65,7 +65,7 @@ contract TomanCoreTest is Test {
     }
 
     function _addBacking(uint256 amount, bytes32 reportId) internal {
-        uint256 rialQuantity = (amount / 1 ether) * 10;
+        uint256 rialQuantity = (amount / 1 ether) * 1_000;
         reserves.recordAssetIncrease(
             reportId,
             IRR_ID,
@@ -117,7 +117,7 @@ contract TomanCoreTest is Test {
         vm.expectRevert(
             abi.encodeWithSelector(
                 ReserveRegistry.InsufficientBackingAfterReduction.selector,
-                99 ether,
+                99.99 ether,
                 100 ether
             )
         );

@@ -252,7 +252,7 @@ contract MultiAssetReserveRegistryTest is Test {
     function testReserveDecreaseCannotUndercollateralizeOutstandingSupply() public {
         _configureIrr(10_000, type(uint256).max);
         reserves.recordAssetIncrease(keccak256("irr-backing"), IRR_ID, 1_000, keccak256("evidence"));
-        token.setSupply(90 ether);
+        token.setSupply(0.9 ether);
 
         vm.expectRevert(
             abi.encodeWithSelector(
