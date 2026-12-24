@@ -342,6 +342,8 @@ export class RemoteA2AService {
       integrationId: string;
       task: string;
       confirmExternalDataSharing: boolean;
+      confirmMandate: boolean;
+      mandate: unknown;
       skillId?: string;
     }
   ): Promise<DelegationResult> {
