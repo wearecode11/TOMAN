@@ -600,7 +600,15 @@ export function mountMcp(
       z.object({}).strict(),
       ["a2a:read"],
       { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
-      async () => remoteA2A.getOwnerSigningKey(actor),
+      async () => {
+        const status = await remoteA2A.getOwnerSigningKey(actor);
+        return {
+          configured: status.configured,
+          ...(status.keyId ? { keyId: status.keyId } : {}),
+          ...(status.algorithm ? { algorithm: status.algorithm } : {}),
+          ...(status.createdAt ? { createdAt: status.createdAt } : {})
+        };
+      },
       {},
       {
         type: "object",
@@ -608,7 +616,7 @@ export function mountMcp(
           configured: { type: "boolean" }, keyId: { type: "string" },
           algorithm: { type: "string" }, createdAt: { type: "string" }
         },
-        required: ["configured", "tenantId", "ownerId"], additionalProperties: false
+        required: ["configured"], additionalProperties: false
       }
     );
 

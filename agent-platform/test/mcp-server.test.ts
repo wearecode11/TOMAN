@@ -340,12 +340,17 @@ test("MCP HTTP endpoint publishes OAuth resource metadata, ChatGPT tool scopes a
     assert.match(draftResult.structuredContent?.result.content ?? "", /Test services agreement/);
 
     const a2aAgentListTool = toolListResult.tools.find((tool) => tool.name === "toman_a2a_agents_list");
+    const a2aOwnerKeyTool = toolListResult.tools.find((tool) => tool.name === "toman_a2a_owner_key_status");
     const a2aTasksListTool = toolListResult.tools.find((tool) => tool.name === "toman_a2a_tasks_list");
+    const a2aTaskStatusTool = toolListResult.tools.find((tool) => tool.name === "toman_a2a_task_status");
+    const a2aTaskRefreshTool = toolListResult.tools.find((tool) => tool.name === "toman_a2a_task_refresh");
     const a2aTaskStatusTool = toolListResult.tools.find((tool) => tool.name === "toman_a2a_task_status");
     const a2aTaskCancelTool = toolListResult.tools.find((tool) => tool.name === "toman_a2a_task_cancel");
     assert.ok(a2aAgentListTool);
+    assert.ok(a2aOwnerKeyTool);
     assert.ok(a2aTasksListTool);
     assert.ok(a2aTaskStatusTool);
+    assert.ok(a2aTaskRefreshTool);
     assert.ok(a2aTaskCancelTool);
     assert.equal((((a2aTaskCancelTool._meta as Record<string, unknown>).securitySchemes as Array<{scopes:string[]}>)[0]?.scopes[0]), "a2a:cancel");
 
@@ -369,6 +374,37 @@ test("MCP HTTP endpoint publishes OAuth resource metadata, ChatGPT tool scopes a
     assert.equal(tasksResult.structuredContent?.trust, "untrusted_external_agent_content");
     assert.equal(tasksResult.structuredContent?.tasks[0]?.id, "delegation-mcp-test");
     assert.equal(tasksResult.structuredContent?.tasks[0]?.callbackId, undefined);
+
+    const ownerKey = await send({
+      jsonrpc: "2.0", id: 12, method: "tools/call",
+      params: { name: "toman_a2a_owner_key_status", arguments: {} }
+    }, true);
+    const ownerKeyResult = ownerKey.json.result as {
+      structuredContent?: { configured: boolean; keyId: string };
+    };
+    assert.equal(ownerKeyResult.structuredContent?.configured, true);
+    assert.equal(ownerKeyResult.structuredContent?.keyId, "b".repeat(64));
+    assert.equal("tenantId" in (ownerKeyResult.structuredContent ?? {}), false);
+
+    const taskStatus = await send({
+      jsonrpc: "2.0", id: 13, method: "tools/call",
+      params: { name: "toman_a2a_task_status", arguments: { delegationId: "delegation-mcp-test" } }
+    }, true);
+    const taskStatusResult = taskStatus.json.result as {
+      structuredContent?: { task: { stateCategory: string; trust: string }; trust: string };
+    };
+    assert.equal(taskStatusResult.structuredContent?.task.stateCategory, "working");
+    assert.equal(taskStatusResult.structuredContent?.task.trust, "untrusted_external_agent_content");
+
+    const taskRefresh = await send({
+      jsonrpc: "2.0", id: 14, method: "tools/call",
+      params: { name: "toman_a2a_task_refresh", arguments: { delegationId: "delegation-mcp-test" } }
+    }, true);
+    const taskRefreshResult = taskRefresh.json.result as {
+      structuredContent?: { task: { id: string; trust: string }; trust: string };
+    };
+    assert.equal(taskRefreshResult.structuredContent?.task.id, "delegation-mcp-test");
+    assert.equal(taskRefreshResult.structuredContent?.trust, "untrusted_external_agent_content");
 
     const canceled = await send({
       jsonrpc: "2.0", id: 11, method: "tools/call",
