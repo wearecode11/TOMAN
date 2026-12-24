@@ -773,7 +773,7 @@ export class RemoteA2AService {
       task: string;
       mandate: unknown;
     }
-  ): Promise<{ handoffToken: string; expiresAt: string }> {
+  ): Promise<{ handoffToken: string; handoffId: string; expiresAt: string }> {
     if (!actor.scopes.includes("a2a:delegate")) throw new Error("INSUFFICIENT_SCOPE:a2a:delegate");
     const agent = this.findAgent(actor, input.integrationId);
     if (input.task.trim().length < 2 || input.task.length > 12_000) {
@@ -817,7 +817,7 @@ export class RemoteA2AService {
       outcome: "success",
       createdAt: now.toISOString()
     });
-    return { handoffToken, expiresAt };
+    return { handoffToken, handoffId: tokenDigest, expiresAt };
   }
 
   async consumeOwnerSigningHandoff(
@@ -870,10 +870,90 @@ export class RemoteA2AService {
       createdAt: consumedAt
     });
     return {
+      handoffId: tokenDigest,
       integrationId: record.integrationId,
       task: record.task,
       mandate: record.mandate,
       expiresAt: record.expiresAt
+    };
+  }
+
+  async recordOwnerSigningHandoffResult(
+    actor: Principal,
+    handoffId: string,
+    delegationId: string
+  ): Promise<{ recorded: true; delegationId: string }> {
+    if (!actor.scopes.includes("a2a:delegate")) throw new Error("INSUFFICIENT_SCOPE:a2a:delegate");
+    if (!/^[0-9a-f]{64}$/.test(handoffId)) throw new Error("A2A_HANDOFF_INVALID");
+    const handoff = await this.store.get<{
+      id: string; tenantId: string; ownerId: string; integrationId: string; task: string;
+      expiresAt: string;
+    }>(actor.tenantId, actor.subject, "a2a-delegation-handoff", handoffId);
+    if (!handoff || handoff.id !== handoffId ||
+        handoff.tenantId !== actor.tenantId || handoff.ownerId !== actor.subject) {
+      throw new Error("A2A_HANDOFF_NOT_FOUND");
+    }
+    const consumed = await this.store.get<{ id: string }>(
+      actor.tenantId, actor.subject, "a2a-delegation-handoff-consumed", handoffId
+    );
+    if (!consumed) throw new Error("A2A_HANDOFF_NOT_CONSUMED");
+    const delegation = await this.getTask(actor, delegationId);
+    const expectedTaskDigest = createHash("sha256").update(JSON.stringify({
+      integrationId: handoff.integrationId,
+      skillId: null,
+      task: handoff.task
+    })).digest("hex");
+    if (delegation.integrationId !== handoff.integrationId || delegation.taskDigest !== expectedTaskDigest) {
+      throw new Error("A2A_HANDOFF_DELEGATION_MISMATCH");
+    }
+    const recordedAt = new Date().toISOString();
+    const created = await this.store.putIfAbsent(
+      actor.tenantId, actor.subject, "a2a-delegation-handoff-result", handoffId,
+      { id: handoffId, tenantId: actor.tenantId, ownerId: actor.subject, delegationId, recordedAt }
+    );
+    if (!created) throw new Error("A2A_HANDOFF_RESULT_ALREADY_RECORDED");
+    await this.store.appendAudit({
+      id: randomUUID(),
+      tenantId: actor.tenantId,
+      actorId: actor.subject,
+      agentId: "remote-a2a",
+      eventType: "a2a.delegation_handoff.result_recorded",
+      targetId: handoffId,
+      inputDigest: createHash("sha256").update(delegationId).digest("hex"),
+      outcome: "success",
+      createdAt: recordedAt
+    });
+    return { recorded: true, delegationId };
+  }
+
+  async getOwnerSigningHandoffStatus(
+    actor: Principal,
+    handoffId: string
+  ): Promise<{ status: "awaiting_owner_review" | "awaiting_delegation" | "submitted" | "expired"; expiresAt: string; delegationId?: string }> {
+    if (!actor.scopes.includes("a2a:read")) throw new Error("INSUFFICIENT_SCOPE:a2a:read");
+    if (!/^[0-9a-f]{64}$/.test(handoffId)) throw new Error("A2A_HANDOFF_INVALID");
+    const handoff = await this.store.get<{ id: string; tenantId: string; ownerId: string; expiresAt: string }>(
+      actor.tenantId, actor.subject, "a2a-delegation-handoff", handoffId
+    );
+    if (!handoff || handoff.id !== handoffId ||
+        handoff.tenantId !== actor.tenantId || handoff.ownerId !== actor.subject) {
+      throw new Error("A2A_HANDOFF_NOT_FOUND");
+    }
+    const result = await this.store.get<{ delegationId: string }>(
+      actor.tenantId, actor.subject, "a2a-delegation-handoff-result", handoffId
+    );
+    if (result?.delegationId) {
+      return { status: "submitted", expiresAt: handoff.expiresAt, delegationId: result.delegationId };
+    }
+    const consumed = await this.store.get<{ id: string }>(
+      actor.tenantId, actor.subject, "a2a-delegation-handoff-consumed", handoffId
+    );
+    if (Date.parse(handoff.expiresAt) <= Date.now()) {
+      return { status: "expired", expiresAt: handoff.expiresAt };
+    }
+    return {
+      status: consumed ? "awaiting_delegation" : "awaiting_owner_review",
+      expiresAt: handoff.expiresAt
     };
   }
 
