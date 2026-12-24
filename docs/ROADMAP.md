@@ -159,8 +159,9 @@ Workflow execution safety invariant: a queued action may start only after the Wo
 - [x] Add owner-scoped list/detail APIs and explicit A2A `GetTask` refresh, so task state can be recovered after the browser/session ends.
 - [x] Add remote cancellation behind a distinct `a2a:cancel` permission, explicit per-request confirmation, owner check and a non-terminal-state guard.
 - [x] Add corresponding SDK methods and lifecycle tests for persistence, polling, ownership isolation, permission denial, consent and terminal cancellation.
-- [ ] Add authenticated A2A push callback registration/verification, durable callback inbox and replay protection; callbacks must be tenant/owner-bound and treated as untrusted until their remote identity is verified.
-- [x] Add UI history for remote delegation records and manual refresh/cancel controls; live automatic polling remains disabled.
+- [x] Add standard A2A push callback registration when the remote Agent Card advertises support; use a per-task Bearer credential, encrypted tenant/owner route binding, task-ID validation, event-digest deduplication, monotonic timestamp checks and atomic PostgreSQL callback receipt/task/audit commits. Callback content remains untrusted.
+- [ ] Add provider-signed callback identity or mTLS, callback secret rotation/revocation and a separately verified remote-agent identity trust store.
+- [x] Add UI history for remote delegation records and manual refresh/cancel controls; live automatic polling remains disabled.- [x] Add UI history for remote delegation records and manual refresh/cancel controls; live automatic polling remains disabled.
 - [ ] Add policy/mandate exchange for agent-to-agent delegation, including permitted data classes, maximum task scope, expiry and principal-controlled acceptance.
 
 The new task API is an explicit polling implementation only. It does not claim delivery guarantees for remote side effects. An initial submission whose HTTP outcome is ambiguous must be reconciled with the remote provider before the user attempts another delegation.
