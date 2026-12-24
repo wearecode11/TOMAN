@@ -39,7 +39,7 @@ Do not split a small initial liquidity budget across three or four shallow pools
 
 **Accounting rule:** USDT, DAI, USDS, and DOTO held in a trading pool are market-liquidity assets and do not count as reserve backing. Separately held USDT, DAI, and DOTO may be considered reserve assets only under the multi-asset policy in [TOMAN_ECONOMIC_SPEC.md](TOMAN_ECONOMIC_SPEC.md), with verified quantity, independent valuation, haircuts, concentration caps, custody evidence, and freshness controls. Pool balances never increase issuance capacity.
 
-**Price reference:** the canonical denomination is **1 TOMAN = 10 IRR**. Its indicative dollar quote is calculated from a validated IRR-per-USDT reference (for example, if 1 USDT = 1,000,000 IRR, then 1 TOMAN is approximately 0.00001 USDT). USDT and DAI pools are market venues; they do not themselves guarantee this price. Redemption at the published denomination, reserve quality, and controlled issuance are mechanisms that may support convergence; they do not guarantee a market price.
+**Price reference:** the canonical denomination is **1 TOMAN = 1,000 IRR**. Its indicative dollar quote is calculated from a validated IRR-per-USDT reference (for example, if 1 USDT = 1,000,000 IRR, then 1 TOMAN is approximately 0.001 USDT). USDT and DAI pools are market venues; they do not themselves guarantee this price. Redemption at the published denomination, reserve quality, and controlled issuance are mechanisms that may support convergence; they do not guarantee a market price.
 
 ## 2. Initial liquidity: where each asset comes from
 
@@ -48,7 +48,7 @@ The initial position requires two independently funded assets:
 1. **TOMAN inventory:** may be minted only after eligible reserve assets have actually been received into approved custody, reconciled, valued, haircut-adjusted, and attested under the multi-asset reserve policy. A planned deposit, an investor commitment, a market LP position, or an unverified balance is not backing.
 2. **USDT quote inventory:** comes from a separately approved market-making budget and funds the initial TOMAN/USDT pool. TOMAN/DAI and TOMAN/W-DOTO require their own approved quote-asset budgets and are added later; market-pool balances never count as reserve backing.
 
-The initial TOMAN/USDT ratio must be derived from the canonical denomination (1 TOMAN = 10 IRR) and a validated IRR-per-USDT reference price, then independently reviewed before pool initialization. Do not choose an arbitrary starting ratio: the first V3 pool initialization fixes the initial on-chain exchange price and can be vulnerable to arbitrage if it differs from external markets.
+The initial TOMAN/USDT ratio must be derived from the canonical denomination (1 TOMAN = 1,000 IRR) and a validated IRR-per-USDT reference price, then independently reviewed before pool initialization. Do not choose an arbitrary starting ratio: the first V3 pool initialization fixes the initial on-chain exchange price and can be vulnerable to arbitrage if it differs from external markets.
 
 No fixed token quantity, USDT quantity, fee tier, or price range is pre-approved by this document. Those values must be generated from live, independently checked inputs and explicitly reviewed before signing.
 
@@ -89,7 +89,7 @@ Keep three ledgers separate:
 
 The invariant is measured in consistent IRR fixed-point units:
 
-`totalSupply(TOMAN) × 10 IRR <= aggregateEligibleBackingIRR`
+`totalSupply(TOMAN) × 1,000 IRR <= aggregateEligibleBackingIRR`
 
 Aggregate eligible backing is calculated asset-by-asset using verified quantity, validated IRR price, configured haircut, caps, and freshness. Pool balances, LP NFT estimated value, uncollected fees, expected future revenue, and market capitalization must never be counted as reserve backing. Trading fees are treasury income, not proof of reserve.
 
@@ -106,7 +106,7 @@ The required issuance sequence is:
 
 `ReserveRegistry` now implements per-asset quantity accounting, oracle-based price conversion, haircuts, quantity/value/concentration caps, freshness checks, and aggregate issuance limits. Its report hash still does **not** independently prove a bank balance or token custody. Production issuance therefore depends on genuine segregated custody, reconciled source records, independent attestations, live oracle operations, and an audit trail outside the chain.
 
-Before launch, publish the canonical denomination (**1 TOMAN = 10 IRR**), eligible reserve assets, fees, cutoff times, redemption limits, payout assets, and customer eligibility. Do not infer live market value or guaranteed redemption from the token ticker or decimals.
+Before launch, publish the canonical denomination (**1 TOMAN = 1,000 IRR**), eligible reserve assets, fees, cutoff times, redemption limits, payout assets, and customer eligibility. Do not infer live market value or guaranteed redemption from the token ticker or decimals.
 
 ## 6. Fiat redemption flow
 

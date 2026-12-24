@@ -5,27 +5,27 @@
 ## 1. Canonical denomination
 
 - Token: `TOMAN`, ERC-20 with 18 decimals.
-- **1 TOMAN = 10 Iranian rial (IRR)**, i.e. one commonly used toman.
-- **1,000 TOMAN = 10,000 IRR.**
+- **1 project TOMAN = 1,000 Iranian rial (IRR)**. This is the token's defined unit and is intentionally distinct from the colloquial toman used in everyday Iranian market quotes (10 IRR).
+- **1,000 TOMAN = 1,000,000 IRR.**
 - The token's 18 decimals are computational precision; they do not change the economic denomination.
 - All on-chain token amounts are expressed in TOMAN base units (`1 TOMAN = 10^18` base units).
 - IRR amounts used in software and oracle calculations must state whether they are whole rial or 18-decimal fixed-point amounts. Never mix whole units and base units implicitly.
 
-This denomination supersedes any older repository text that says 1 TOMAN = 1,000 IRR. Such text is incorrect and must not be used by contracts, interfaces, APIs, pricing, tests, or legal copy.
+This denomination supersedes older repository text that says 1 TOMAN = 10 IRR. Such text describes the colloquial toman, not the TOMAN token unit, and must not be used by contracts, interfaces, APIs, pricing, tests, or legal copy.
 
 ## 2. Price relationship to USDT
 
 Let `P_IRR_per_USDT` be the validated market reference price expressed as whole IRR for one USDT. The indicative price of one TOMAN in USDT is:
 
-`P_USDT_per_TOMAN = 10 / P_IRR_per_USDT`
+`P_USDT_per_TOMAN = 1,000 / P_IRR_per_USDT`
 
 The Solidity helper `TomanPricing.usdtPerTomanWad` implements this conversion using 18-decimal fixed-point values and full-precision multiplication/division. It does not fetch, validate, or attest to a live price.
 
 The inverse is:
 
-`P_IRR_per_TOMAN = 10`
+`P_IRR_per_TOMAN = 1,000`
 
-Example only: if 1 USDT = 1,000,000 IRR, then 1 TOMAN = 0.00001 USDT. This is a calculation example, not a live quote or a guaranteed market price.
+Example only: if 1 USDT = 1,000,000 IRR, then 1 TOMAN = 0.001 USDT. This is a calculation example, not a live quote or a guaranteed market price.
 
 The nominal IRR denomination does not guarantee a USDT exchange rate. Market price, redemption access, reserve quality, fees, liquidity, and legal/operational restrictions can cause deviations.
 
@@ -55,11 +55,11 @@ The implementation uses full-precision arithmetic, explicit asset decimals, chec
 
 The aggregate eligible backing is the sum of eligible values across approved reserve assets, after concentration limits and any asset-specific caps. The liability represented by circulating TOMAN is:
 
-`TOMAN liability in IRR = totalSupply(TOMAN) × 10 IRR`
+`TOMAN liability in IRR = totalSupply(TOMAN) × 1,000 IRR`
 
 Both sides must use consistent fixed-point units. The solvency invariant is:
 
-`aggregateEligibleBackingIRR >= totalSupply(TOMAN) × 10 IRR`
+`aggregateEligibleBackingIRR >= totalSupply(TOMAN) × 1,000 IRR`
 
 The contract now exposes the haircut, cap, concentration, price-age and asset-eligibility controls; their actual values must be approved and configured through the governance process before an asset is enabled. No default haircut or cap is silently hard-coded. DOTO is volatile and must have conservative haircut/caps and stress controls. USDT and DAI have depeg, issuer, bridge, custody, and chain risks. No asset is automatically eligible merely because it is accepted by a wallet or DEX.
 
@@ -112,7 +112,7 @@ Temporary source adapters for Nobitex USDT/IRR and Wallex USDT/common-toman exis
 
 ## 9. Implementation boundary
 
-The current `ReserveRegistry` now maintains independent IRR/USDT/DAI/DOTO quantities, uses `TomanPricing` and `TomanPriceOracle` reads for eligible valuation, applies configurable per-asset haircuts/caps/concentration limits and a global aggregate cap, and converts IRR backing to TOMAN base units by dividing by 10. `IssuanceController` consumes this computed `availableBacking`. External price pairs still need live oracle configuration and feeds; reserve quantities still depend on off-chain attestations and custody evidence. The old redemption callback without a payout-asset identifier is deliberately rejected; Stage 4 must implement asset-specific, request-bound redemption settlement. No bank, oracle feed, bridge, DEX, or custodian integration is represented as live.
+The current `ReserveRegistry` now maintains independent IRR/USDT/DAI/DOTO quantities, uses `TomanPricing` and `TomanPriceOracle` reads for eligible valuation, applies configurable per-asset haircuts/caps/concentration limits and a global aggregate cap, and converts IRR backing to TOMAN base units by dividing by 1,000. `IssuanceController` consumes this computed `availableBacking`. External price pairs still need live oracle configuration and feeds; reserve quantities still depend on off-chain attestations and custody evidence. The old redemption callback without a payout-asset identifier is deliberately rejected; Stage 4 must implement asset-specific, request-bound redemption settlement. No bank, oracle feed, bridge, DEX, or custodian integration is represented as live.
 
 ## 10. Required consistency rule
 

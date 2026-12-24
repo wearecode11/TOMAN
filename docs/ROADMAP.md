@@ -18,7 +18,7 @@ This roadmap follows the approved 11-stage delivery order. A phase is complete o
 
 ## Fixed architectural decisions
 
-- Canonical denomination: **1 TOMAN = 10 IRR**; 1,000 TOMAN = 10,000 IRR. See [TOMAN_ECONOMIC_SPEC.md](TOMAN_ECONOMIC_SPEC.md), which supersedes older 1,000-IRR-per-TOMAN text.
+- Canonical denomination: **1 TOMAN = 1,000 IRR**; 1,000 TOMAN = 1,000,000 IRR. See [TOMAN_ECONOMIC_SPEC.md](TOMAN_ECONOMIC_SPEC.md). The colloquial market toman remains 10 IRR and must be normalized separately.
 - Intended reserve asset classes are IRR, USDT, DAI, and DOTO, each with separate accounting, valuation, haircuts, caps, freshness rules, and eligibility. This is a target policy, not a claim that any reserve is currently held or verified.
 - Reserve backing, market liquidity, and per-trade escrow are three distinct ledgers. Only verified haircut-adjusted eligible reserve value can support issuance.
 
@@ -120,4 +120,4 @@ RedemptionController now requires a 3-of-5 request-bound EIP-712 approval before
 
 ### Supported dollar-market assets
 
-The intended initial primary market is TOMAN/USDT. TOMAN/DAI is an additional supported market after the official DotOne-side DAI token mapping, bridge route, contract behavior, and pool liquidity are verified. Do not divide a small launch budget among several shallow pools. Keep future compatibility for Sky USDS. USDT, DAI, USDS and DOTO in pools are trading/liquidity assets, not fiat reserve backing; only verified, haircut-adjusted eligible reserve value under the approved multi-asset policy supports issuance; TOMAN liability is 10 IRR per token.
+The intended initial primary market is TOMAN/USDT. TOMAN/DAI is an additional supported market after the official DotOne-side DAI token mapping, bridge route, contract behavior, and pool liquidity are verified. Do not divide a small launch budget among several shallow pools. Keep future compatibility for Sky USDS. USDT, DAI, USDS and DOTO in pools are trading/liquidity assets, not fiat reserve backing; only verified, haircut-adjusted eligible reserve value under the approved multi-asset policy supports issuance; TOMAN liability is 1,000 IRR per token.

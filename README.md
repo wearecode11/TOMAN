@@ -119,7 +119,7 @@ Cross-chain support must not be enabled until the canonical supply model and bri
 
 ## Phase 1 economic primitives
 
-- `TomanUnits` defines the canonical 1 TOMAN = 10 IRR denomination and exact fixed-point conversion.
+- `TomanUnits` defines the canonical 1 TOMAN = 1,000 IRR denomination and exact fixed-point conversion.
 - `TomanPricing` provides indicative TOMAN/USDT conversion and conservative per-asset reserve valuation arithmetic with configurable haircut input.
 - `TomanPricing` is used by `ReserveRegistry` to value each configured reserve asset in IRR WAD with full-precision base-unit normalization and conservative round-down. It does not provide a live price or custody proof.
 - Foundry tests are included in `test/TomanUnits.t.sol` and `test/TomanPricing.t.sol`.
@@ -165,7 +165,7 @@ Cross-chain support must not be enabled until the canonical supply model and bri
 ## Unit conventions
 
 - TOMAN uses 18 decimals: `1 TOMAN = 1e18` token base units.
-- Canonical denomination: **1 TOMAN = 10 IRR** (one commonly used toman); **1,000 TOMAN = 10,000 IRR**.
-- This denomination supersedes any older repository reference to 1 TOMAN = 1,000 IRR.
+- Canonical denomination: **1 TOMAN = 1,000 IRR**; **1,000 TOMAN = 1,000,000 IRR**. The colloquial market toman (10 IRR) is a separate quote convention.
+- Older repository references to 1 TOMAN = 10 IRR describe the colloquial toman and are incorrect for the TOMAN token unit.
 - The authoritative economic and accounting rules are in [docs/TOMAN_ECONOMIC_SPEC.md](docs/TOMAN_ECONOMIC_SPEC.md).
 - Token decimals are computational precision; they do not establish custody, a live FX rate, a legal redemption guarantee, or market price.
