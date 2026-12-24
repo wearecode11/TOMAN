@@ -1337,3 +1337,58 @@ test("A2A owner key rotation fails closed when either proof is invalid", async (
   const active = await service.getOwnerSigningKey(actor);
   assert.equal(active.keyId, enrolled.keyId);
 });
+
+test("A2A mandate signed by a historical owner key remains revocable after key rotation", async () => {
+  const store = new MemoryAgentStore();
+  const client = {
+    getAgentCard: async () => ({ skills: [{ id: "contract-review", name: "Contract review" }] }),
+    sendMessage: async () => remoteTask(TaskState.TASK_STATE_SUBMITTED, "accepted"),
+    getTask: async () => remoteTask(TaskState.TASK_STATE_WORKING, "working"),
+    cancelTask: async () => remoteTask(TaskState.TASK_STATE_CANCELED, "canceled")
+  };
+  const service = new RemoteA2AService(JSON.stringify([entry]), {
+    AGENT_REMOTE_A2A_TOKEN_PARTNER: "test-token"
+  }, store, async () => client);
+  const mandate = testMandate();
+  const enrolled = await signMandateForTest(service, actor, {
+    integrationId: "partner-agent", task: "Review an agreement", mandate
+  });
+  const delegated = await service.delegate(actor, {
+    integrationId: "partner-agent", task: "Review an agreement",
+    confirmExternalDataSharing: true, confirmMandate: true, mandate,
+    mandateNonce: enrolled.mandateNonce, ownerSignature: enrolled.ownerSignature
+  });
+  const proposedPair = await webcrypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]
+  ) as CryptoKeyPair;
+  const exported = await webcrypto.subtle.exportKey("jwk", proposedPair.publicKey);
+  const challenge = await service.createOwnerSigningKeyRotationChallenge(actor, {
+    kty: "EC", crv: "P-256", x: exported.x!, y: exported.y!
+  });
+  const sign = (key: CryptoKey) => signA2ATest(key, challenge.message);
+  await service.rotateOwnerSigningKey(actor, {
+    challengeId: challenge.challengeId,
+    currentKeySignature: await sign(enrolled.privateKey),
+    proposedKeySignature: await sign(proposedPair.privateKey)
+  });
+  const revokedAt = new Date().toISOString();
+  const revocationMessage = stableJson({
+    domain: "TOMAN-A2A-MANDATE-REVOCATION-V1",
+    tenantId: actor.tenantId,
+    ownerId: actor.subject,
+    delegationId: delegated.id,
+    mandateDigest: delegated.mandateDigest,
+    revokedAt
+  });
+  const signature = await signA2ATest(enrolled.privateKey, revocationMessage);
+  const revoked = await service.revokeMandate(actor, delegated.id, {
+    keyId: enrolled.keyId, signature, revokedAt
+  });
+  assert.equal(revoked.mandateStatus, "revoked");
+});
+
+async function signA2ATest(privateKey: CryptoKey, message: string): Promise<string> {
+  return Buffer.from(await webcrypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" }, privateKey, new TextEncoder().encode(message)
+  )).toString("base64url");
+}
