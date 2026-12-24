@@ -277,13 +277,21 @@ test("delegated A2A tasks persist, refresh and cancel with owner and consent con
     AGENT_REMOTE_A2A_TOKEN_PARTNER: "secret"
   }, store, async () => client);
 
+  const signed = await signMandateForTest(service, actor, {
+    integrationId: "partner-agent",
+    task: "Review this draft contract.",
+    skillId: "contract-review",
+    mandate: testMandate()
+  });
   const delegated = await service.delegate(actor, {
     integrationId: "partner-agent",
     task: "Review this draft contract.",
     skillId: "contract-review",
     confirmExternalDataSharing: true,
     confirmMandate: true,
-    mandate: testMandate()
+    mandate: testMandate(),
+    mandateNonce: signed.mandateNonce,
+    ownerSignature: signed.ownerSignature
   });
   assert.equal(sent, 1);
   assert.equal(delegated.resourceType, "task");
