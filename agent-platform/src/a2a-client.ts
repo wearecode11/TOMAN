@@ -349,7 +349,10 @@ export class RemoteA2AService {
   ): Promise<DelegationResult> {
     if (!actor.scopes.includes("a2a:delegate")) throw new Error("INSUFFICIENT_SCOPE:a2a:delegate");
     if (input.confirmExternalDataSharing !== true) throw new Error("A2A_EXTERNAL_SHARING_CONSENT_REQUIRED");
+    if (input.confirmMandate !== true) throw new Error("A2A_MANDATE_CONFIRMATION_REQUIRED");
     if (input.task.trim().length < 2 || input.task.length > 12_000) throw new Error("INVALID_A2A_TASK_LENGTH");
+    const mandate = normalizeMandate(input.mandate);
+    const mandateDigest = createHash("sha256").update(stableJson(mandate)).digest("hex");
 
     const agent = this.findAgent(actor, input.integrationId);
     if (input.skillId && !agent.allowedSkills.includes(input.skillId)) {
