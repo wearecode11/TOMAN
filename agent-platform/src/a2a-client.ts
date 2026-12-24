@@ -167,9 +167,92 @@ interface RemoteA2ACallbackRoute {
 }
 
 export interface RemoteA2ACallbackResult {
-  status: "applied" | "stale" | "duplicate";
+  status: "applied" | "stale" | "duplicate" | "revoked";
   delegationId: string;
   eventType: string;
+}
+
+interface A2AOwnerSigningKeyRecord {
+  id: "active";
+  tenantId: string;
+  ownerId: string;
+  keyId: string;
+  algorithm: "ECDSA-P256-SHA256";
+  publicKeyJwk: { kty: "EC"; crv: "P-256"; x: string; y: string };
+  createdAt: string;
+}
+
+interface A2AOwnerKeyChallengeRecord {
+  id: string;
+  tenantId: string;
+  ownerId: string;
+  nonce: string;
+  message: string;
+  createdAt: string;
+  expiresAt: string;
+  usedAt?: string;
+}
+
+const ownerPublicJwkSchema = z.object({
+  kty: z.literal("EC"),
+  crv: z.literal("P-256"),
+  x: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  y: z.string().regex(/^[A-Za-z0-9_-]{43}$/)
+});
+
+function ecdsaRawSignatureToDer(encoded: string): Buffer {
+  if (!/^[A-Za-z0-9_-]{80,100}$/.test(encoded)) throw new Error("INVALID_A2A_OWNER_SIGNATURE");
+  const raw = Buffer.from(encoded, "base64url");
+  if (raw.length !== 64) throw new Error("INVALID_A2A_OWNER_SIGNATURE");
+  const toInteger = (part: Buffer): Buffer => {
+    let offset = 0;
+    while (offset < part.length - 1 && part[offset] === 0) offset += 1;
+    let value = part.subarray(offset);
+    if ((value[0]! & 0x80) !== 0) value = Buffer.concat([Buffer.from([0]), value]);
+    return Buffer.concat([Buffer.from([0x02, value.length]), value]);
+  };
+  const r = toInteger(raw.subarray(0, 32));
+  const s = toInteger(raw.subarray(32, 64));
+  const body = Buffer.concat([r, s]);
+  return Buffer.concat([Buffer.from([0x30, body.length]), body]);
+}
+
+function verifyOwnerSignature(
+  publicKeyJwk: A2AOwnerSigningKeyRecord["publicKeyJwk"],
+  message: string,
+  signature: string
+): boolean {
+  try {
+    const key = createPublicKey({ key: publicKeyJwk as JsonWebKey, format: "jwk" });
+    if (key.asymmetricKeyType !== "ec" || key.asymmetricKeyDetails?.namedCurve !== "prime256v1") {
+      throw new Error("INVALID_A2A_OWNER_PUBLIC_KEY");
+    }
+    return verifySignature("sha256", Buffer.from(message, "utf8"), key, ecdsaRawSignatureToDer(signature));
+  } catch (error) {
+    if (error instanceof Error && error.message === "INVALID_A2A_OWNER_SIGNATURE") throw error;
+    if (error instanceof Error && error.message === "INVALID_A2A_OWNER_PUBLIC_KEY") throw error;
+    throw new Error("INVALID_A2A_OWNER_PUBLIC_KEY");
+  }
+}
+
+function ownerKeyId(publicKeyJwk: A2AOwnerSigningKeyRecord["publicKeyJwk"]): string {
+  return createHash("sha256").update(stableJson({
+    kty: publicKeyJwk.kty, crv: publicKeyJwk.crv, x: publicKeyJwk.x, y: publicKeyJwk.y
+  })).digest("hex");
+}
+
+function ownerKeyChallengeMessage(input: {
+  tenantId: string; ownerId: string; challengeId: string; nonce: string; expiresAt: string;
+}): string {
+  return [
+    "TOMAN-A2A-OWNER-KEY-REGISTRATION",
+    "v1",
+    input.tenantId,
+    input.ownerId,
+    input.challengeId,
+    input.nonce,
+    input.expiresAt
+  ].join("\n");
 }
 
 export interface DelegationResult extends RemoteA2ADelegationRecord {
