@@ -162,7 +162,7 @@ export class WorkflowService {
     actor: Principal,
     workflow: WorkflowRecord,
     type: string,
-    options: { stepId?: string; note?: string; outcome?: AgentAuditEvent["outcome"] } = {}
+    options: { stepId?: string; note?: string | undefined; outcome?: AgentAuditEvent["outcome"] } = {}
   ): Promise<WorkflowRecord> {
     const now = new Date().toISOString();
     workflow.revision += 1;
@@ -245,7 +245,7 @@ export class WorkflowService {
       if (!["pending", "waiting_for_user", "blocked"].includes(step.status)) {
         throw new Error("WORKFLOW_STEP_CANNOT_START");
       }
-      step.blockedReason = undefined;
+      delete step.blockedReason;
     } else if (request.status === "completed_reported") {
       if (!["in_progress", "waiting_for_user"].includes(step.status)) {
         throw new Error("WORKFLOW_STEP_CANNOT_BE_REPORTED_COMPLETE");
