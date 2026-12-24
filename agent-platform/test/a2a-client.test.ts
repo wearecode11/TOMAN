@@ -110,7 +110,12 @@ async function signMandateForTest(
     pair.privateKey,
     new TextEncoder().encode(message)
   )).toString("base64url");
-  return { mandateNonce, ownerSignature: { keyId: registered.keyId, signature } };
+  return {
+    mandateNonce,
+    ownerSignature: { keyId: registered.keyId, signature },
+    privateKey: pair.privateKey,
+    keyId: registered.keyId
+  };
 }
 
 function remoteTask(state: number, output: string) {
