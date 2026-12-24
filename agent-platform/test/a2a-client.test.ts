@@ -259,11 +259,7 @@ test("A2A delegation requires an owner-confirmed limited mandate and rejects uns
 
 test("A2A push callbacks use task-scoped Bearer auth, atomic replay protection and monotonic status", async () => {
   const store = new MemoryAgentStore();
-  let pushConfig: {
-    url?: string;
-    token?: string;
-    authentication?: { scheme?: string; credentials?: string };
-  } | undefined;
+  let pushConfig: TaskPushNotificationConfig | undefined;
   const client = {
     getAgentCard: async () => ({
       skills: [{ id: "contract-review", name: "Contract review" }],
