@@ -57,6 +57,23 @@ type AgentNotification = {
   readAt?: string;
 };
 type AgentNotificationList = { notifications: AgentNotification[]; unreadCount: number };
+type RemoteA2ATask = {
+  id: string;
+  integrationId: string;
+  remoteAgentName: string;
+  remoteTaskId: string;
+  remoteContextId: string;
+  resourceType: "task" | "message";
+  state: string;
+  stateCategory: "submitted" | "working" | "input_required" | "completed" | "canceled" | "failed" | "rejected" | "unknown" | "message";
+  outputText: string[];
+  trust: "untrusted_external_agent_content";
+  sharingConsent: "explicitly_confirmed";
+  createdAt: string;
+  updatedAt: string;
+  lastSyncedAt?: string;
+};
+type RemoteA2ATaskList = { tasks: RemoteA2ATask[] };
 type CompensationWorkflowStep = {
   id: string;
   title: string;
