@@ -284,16 +284,18 @@ test("PostgreSQL A2A callback inbox is encrypted, atomic, replay-safe and monoto
   const eventTimestamp = new Date().toISOString();
   const eventId = createHash("sha256").update("callback-event-one").digest("hex");
   const staleEventId = createHash("sha256").update("callback-event-stale").digest("hex");
+  const artifactAId = createHash("sha256").update("callback-artifact-a").digest("hex");
+  const artifactBId = createHash("sha256").update("callback-artifact-b").digest("hex");
   t.after(async () => {
     await Promise.allSettled([firstStore.close(), secondStore.close()]);
     await admin.query("DELETE FROM toman_agent_audit WHERE target_id=$1", [delegationId]);
     await admin.query(
-      "DELETE FROM toman_agent_records WHERE tenant_id=$1 AND owner_id=$2 AND record_id IN ($3,$4) AND record_kind IN ('remote-a2a-delegation','remote-a2a-callback')",
-      [tenantId, ownerId, delegationId, eventId]
+      "DELETE FROM toman_agent_records WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='remote-a2a-delegation' AND record_id=$3",
+      [tenantId, ownerId, delegationId]
     );
     await admin.query(
-      "DELETE FROM toman_agent_records WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='remote-a2a-callback' AND record_id=$3",
-      [tenantId, ownerId, staleEventId]
+      "DELETE FROM toman_agent_records WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='remote-a2a-callback' AND record_id=ANY($3::text[])",
+      [tenantId, ownerId, [eventId, staleEventId, artifactAId, artifactBId]]
     );
     await admin.end();
   });
@@ -375,10 +377,40 @@ test("PostgreSQL A2A callback inbox is encrypted, atomic, replay-safe and monoto
     tenantId, ownerId, "remote-a2a-delegation", delegationId
   );
   assert.equal(stillWorking?.stateCategory, "working");
+
+  const artifactInput = (
+    id: string, timestamp: string, content: string, digestSource: string
+  ) => {
+    const base = makeInput(id, timestamp, "TASK_STATE_WORKING", digestSource);
+    return {
+      ...base,
+      eventType: "artifactUpdate",
+      patch: {
+        ...base.patch,
+        outputText: [content],
+        appendOutputText: true,
+        outputLimit: 500
+      }
+    };
+  };
+  const artifactA = await firstStore.commitRemoteA2ACallback(artifactInput(
+    artifactAId, new Date(Date.parse(eventTimestamp) + 1_000).toISOString(), "A".repeat(300), "artifact chunk A"
+  ));
+  const artifactB = await firstStore.commitRemoteA2ACallback(artifactInput(
+    artifactBId, new Date(Date.parse(eventTimestamp) + 2_000).toISOString(), "B".repeat(300), "artifact chunk B"
+  ));
+  assert.equal(artifactA, "applied");
+  assert.equal(artifactB, "applied");
+  const bounded = await secondStore.get<Record<string, unknown>>(
+    tenantId, ownerId, "remote-a2a-delegation", delegationId
+  );
+  assert.equal(Array.isArray(bounded?.outputText), true);
+  assert.equal((bounded?.outputText as string[]).join(""), "A".repeat(300) + "B".repeat(200));
+  assert.equal((bounded?.outputText as string[]).join("").length, 500);
   const audit = await admin.query(
     "SELECT event_type FROM toman_agent_audit WHERE target_id=$1 AND event_type LIKE 'a2a.remote_task.callback%'",
     [delegationId]
   );
-  assert.equal(audit.rowCount, 2);
+  assert.equal(audit.rowCount, 4);
   assert.ok(audit.rows.some((row) => row.event_type === "a2a.remote_task.callback_stale"));
 });
