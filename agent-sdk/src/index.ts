@@ -191,6 +191,32 @@ export interface CreateAgentWorkflowInput {
   }>;
 }
 
+export type AgentExecutionJobStatus = "queued" | "running" | "succeeded" | "failed" | "dead";
+
+export interface AgentExecutionJob {
+  id: string;
+  tenantId: string;
+  ownerId: string;
+  jobType: string;
+  status: AgentExecutionJobStatus;
+  attempts: number;
+  maxAttempts: number;
+  idempotencyKey: string;
+  runAt: string;
+  createdAt: string;
+  updatedAt: string;
+  workerId?: string;
+  leaseExpiresAt?: string;
+  errorCode?: string;
+  result?: unknown;
+}
+
+export interface AgentExecutionCapabilities {
+  workerEnabled: boolean;
+  queue: "postgresql" | "development-memory-only";
+  registeredExecutors: string[];
+}
+
 export interface TomanAgentClientConfig {
   baseUrl: string;
   getAccessToken: () => Promise<string>;
@@ -389,6 +415,24 @@ export class TomanAgentClient {
       `/v1/workflows/${encodeURIComponent(workflowId)}/steps/${encodeURIComponent(stepId)}`,
       { method: "PATCH", body: JSON.stringify(input) }
     );
+  }
+
+  async getExecutionCapabilities(): Promise<AgentExecutionCapabilities> {
+    return this.request("/v1/execution/capabilities");
+  }
+
+  async dispatchApproval(approvalId: string): Promise<{
+    job: Pick<AgentExecutionJob, "id" | "status" | "attempts" | "maxAttempts" | "createdAt">;
+    execution: "queued_for_registered_server_executor";
+  }> {
+    return this.request(`/v1/approvals/${encodeURIComponent(approvalId)}/dispatch`, {
+      method: "POST",
+      body: JSON.stringify({})
+    });
+  }
+
+  async getExecutionJob(id: string): Promise<{ job: AgentExecutionJob }> {
+    return this.request(`/v1/execution/jobs/${encodeURIComponent(id)}`);
   }
 
   async getConversation(id: string): Promise<unknown> {
