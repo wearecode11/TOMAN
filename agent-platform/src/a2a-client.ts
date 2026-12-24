@@ -864,7 +864,9 @@ export class RemoteA2AService {
       throw new Error("A2A_SIGNED_MANDATE_NOT_FOUND");
     }
     const revokedTime = Date.parse(input.revokedAt);
-    if (!Number.isFinite(revokedTime) || Math.abs(Date.now() - revokedTime) > 5 * 60_000) {
+    const serverNow = Date.now();
+    if (!Number.isFinite(revokedTime) || revokedTime < serverNow - 5 * 60_000 ||
+        revokedTime > serverNow + 60_000) {
       throw new Error("INVALID_A2A_MANDATE_REVOCATION_TIMESTAMP");
     }
     const key = await this.store.get<A2AOwnerSigningKeyRecord>(
