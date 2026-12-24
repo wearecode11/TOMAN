@@ -38,8 +38,8 @@ type DelegationState =
 interface RemoteA2AClientLike {
   getAgentCard(): Promise<{ skills: Array<{ id: string; name: string }> }>;
   sendMessage(request: SendMessageRequest): Promise<unknown>;
-  getTask(request: { id: string; historyLength?: number }): Promise<unknown>;
-  cancelTask(request: { id: string }): Promise<unknown>;
+  getTask(request: GetTaskRequest): Promise<unknown>;
+  cancelTask(request: CancelTaskRequest): Promise<unknown>;
 }
 
 export interface RemoteAgentSummary {
