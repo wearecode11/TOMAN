@@ -272,12 +272,13 @@ function parseA2APushEvent(body: unknown, maximumCharacters: number): ParsedA2AP
     caseName = value.$case;
     value = value.value;
   } else {
+    const wireRecord = value;
     const wireCases = ["task", "message", "statusUpdate", "artifactUpdate"]
-      .filter((name) => name in value);
+      .filter((name) => Object.prototype.hasOwnProperty.call(wireRecord, name));
     if (wireCases.length > 1) throw new Error("A2A_CALLBACK_INVALID_ONEOF");
     if (wireCases.length === 1) {
       caseName = wireCases[0];
-      value = value[caseName!];
+      value = wireRecord[caseName!];
     }
   }
   if (!isRecord(value)) throw new Error("A2A_CALLBACK_INVALID_PAYLOAD");
