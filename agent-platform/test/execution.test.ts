@@ -287,3 +287,33 @@ test("unknown destination state fails closed without submitting an operation", a
   assert.equal(submissions, 0);
   await worker.close();
 });
+
+
+test("workflow retry policy controls attempts and bounded exponential scheduling", async () => {
+  const store = new MemoryAgentStore();
+  const queue = new MemoryAgentJobQueue();
+  const executor = testExecutor("carrier_booking", async () => {
+    throw new RetryableExecutionError("PROVIDER_TRANSIENT");
+  });
+  const gateway = new ExecutionGateway(store, queue, [executor]);
+  const approval = await addApprovedAction(store);
+  const retryPolicy = { maxAttempts: 2, initialDelayMs: 500, maxDelayMs: 1_500 };
+  const job = await gateway.dispatch(actor, approval.id, undefined, retryPolicy);
+  assert.equal(job.maxAttempts, 2);
+  assert.deepEqual(job.payload.retryPolicy, retryPolicy);
+
+  const worker = new AgentJobWorker(queue, gateway, {
+    workerId: "workflow-policy-worker",
+    leaseMs: 10_000,
+    pollIntervalMs: 100
+  });
+  const before = Date.now();
+  await worker.processOnce();
+  const saved = await gateway.getJob(actor, job.id);
+  assert.equal(saved.status, "queued");
+  assert.equal(saved.attempts, 1);
+  assert.equal(saved.maxAttempts, 2);
+  assert.ok(Date.parse(saved.runAt) - before >= 450);
+  assert.ok(Date.parse(saved.runAt) - before <= 2_000);
+  await worker.close();
+});

@@ -4,6 +4,7 @@ import { MemoryAgentStore } from "../src/store.ts";
 import { WorkflowService } from "../src/workflows.ts";
 import { MemoryAgentJobQueue } from "../src/jobs.ts";
 import { AgentJobWorker, ExecutionGateway, type ActionExecutor } from "../src/execution.ts";
+import { AgentNotificationService } from "../src/notifications.ts";
 import type { WorkflowRecord } from "../src/workflows.ts";
 import type { PendingApproval } from "../src/types.ts";
 import { randomUUID } from "node:crypto";
@@ -265,11 +266,11 @@ test("ExecutionGateway job result is bound to the workflow step and owner confir
     async (job) => workflows.syncExecutionJob(job, job.status === "running")
   );
   const approvalForStep = await workflows.approvalForDispatch(executionActor, workflow.id, "booking");
-  assert.equal(approvalForStep, approvalId);
-  const job = await gateway.dispatch(executionActor, approvalForStep, {
+  assert.equal(approvalForStep.approvalId, approvalId);
+  const job = await gateway.dispatch(executionActor, approvalForStep.approvalId, {
     workflowId: workflow.id,
     stepId: "booking"
-  });
+  }, approvalForStep.retryPolicy);
   await workflows.syncExecutionJob(job);
   assert.equal((await workflows.get(actor, workflow.id)).steps[0]?.execution?.status, "queued");
 
@@ -376,13 +377,13 @@ test("a paused workflow prevents a queued external job from reaching its adapter
     [executor],
     async (job) => fixture.workflows.syncExecutionJob(job, job.status === "running")
   );
-  const approvalId = await fixture.workflows.approvalForDispatch(
+  const approvedStep = await fixture.workflows.approvalForDispatch(
     fixture.executionActor, fixture.workflow.id, "booking"
   );
-  const job = await gateway.dispatch(fixture.executionActor, approvalId, {
+  const job = await gateway.dispatch(fixture.executionActor, approvedStep.approvalId, {
     workflowId: fixture.workflow.id,
     stepId: "booking"
-  });
+  }, approvedStep.retryPolicy);
   await fixture.workflows.syncExecutionJob(job);
   await fixture.workflows.pause(actor, fixture.workflow.id, "توقف پیش از شروع عملیات بیرونی.");
 
@@ -422,13 +423,13 @@ test("a running external operation cannot be falsely cancelled or returned to us
     [executor],
     async (job) => fixture.workflows.syncExecutionJob(job, job.status === "running")
   );
-  const approvalId = await fixture.workflows.approvalForDispatch(
+  const approvedStep = await fixture.workflows.approvalForDispatch(
     fixture.executionActor, fixture.workflow.id, "booking"
   );
-  const job = await gateway.dispatch(fixture.executionActor, approvalId, {
+  const job = await gateway.dispatch(fixture.executionActor, approvedStep.approvalId, {
     workflowId: fixture.workflow.id,
     stepId: "booking"
-  });
+  }, approvedStep.retryPolicy);
   await fixture.workflows.syncExecutionJob(job);
   const worker = new AgentJobWorker(fixture.queue, gateway, {
     workerId: "workflow-running-worker",
@@ -459,4 +460,194 @@ test("a running external operation cannot be falsely cancelled or returned to us
   assert.equal(afterExecution.steps[0]?.execution?.status, "succeeded");
   assert.equal(afterExecution.steps[0]?.status, "in_progress");
   await worker.close();
+});
+
+
+test("successful workflow step can request a separately approved compensation and notify its owner", async () => {
+  const fixture = await createDispatchableWorkflowFixture();
+  const actorWithScopes: Principal = {
+    ...fixture.executionActor,
+    scopes: [...fixture.executionActor.scopes, "actions:request", "notifications:read", "notifications:write"]
+  };
+  let primarySubmissions = 0;
+  let compensationSubmissions = 0;
+  const primaryExecutor = createWorkflowTestExecutor(async () => {
+    primarySubmissions += 1;
+    return { accepted: true, bookingReference: "COMPENSATION-BOOKING-1" };
+  });
+  const compensationExecutor: ActionExecutor = {
+    toolName: "carrier_cancel_booking",
+    idempotency: {
+      strategy: "destination-enforced",
+      namespace: "test.workflow-carrier-cancel",
+      retentionMs: 48 * 60 * 60 * 1000
+    },
+    async lookup() { return { state: "not_found" }; },
+    async execute(input) {
+      compensationSubmissions += 1;
+      assert.equal(input.bookingReference, "COMPENSATION-BOOKING-1");
+      return { cancelled: true, cancellationReference: "COMPENSATION-CANCEL-1" };
+    }
+  };
+  const gateway = new ExecutionGateway(
+    fixture.store,
+    fixture.queue,
+    [primaryExecutor, compensationExecutor],
+    async (job) => fixture.workflows.syncExecutionJob(job, job.status === "running")
+  );
+  await assert.rejects(
+    () => fixture.workflows.createCompensationApproval(actorWithScopes, fixture.workflow.id, "booking", {
+      toolName: "carrier_cancel_booking",
+      summary: "لغو رزرو حمل",
+      reason: "عملیات اصلی هنوز با موفقیت به مقصد نرسیده است.",
+      input: { bookingReference: "not-yet-created" }
+    }),
+    /COMPENSATION_REQUIRES_CONFIRMED_SUCCESSFUL_EXECUTION/
+  );
+
+  const primaryApproval = await fixture.workflows.approvalForDispatch(
+    fixture.executionActor, fixture.workflow.id, "booking"
+  );
+  const primaryJob = await gateway.dispatch(
+    fixture.executionActor,
+    primaryApproval.approvalId,
+    { workflowId: fixture.workflow.id, stepId: "booking", purpose: "primary" },
+    primaryApproval.retryPolicy
+  );
+  await fixture.workflows.syncExecutionJob(primaryJob);
+  const worker = new AgentJobWorker(fixture.queue, gateway, {
+    workerId: "workflow-compensation-worker",
+    leaseMs: 10_000,
+    pollIntervalMs: 100
+  });
+  await worker.processOnce();
+  const afterPrimary = await fixture.workflows.get(actor, fixture.workflow.id);
+  assert.equal(afterPrimary.steps[0]?.execution?.status, "succeeded");
+  assert.equal(primarySubmissions, 1);
+
+  const prepared = await fixture.workflows.createCompensationApproval(
+    actorWithScopes,
+    fixture.workflow.id,
+    "booking",
+    {
+      toolName: "carrier_cancel_booking",
+      summary: "درخواست مستقل لغو رزرو حمل",
+      reason: "مالک درخواست لغو رزروی را داده که قبلاً با موفقیت ثبت شده است.",
+      input: { bookingReference: "COMPENSATION-BOOKING-1" }
+    }
+  );
+  assert.equal(prepared.approval.status, "pending");
+  assert.equal(prepared.approval.input.bookingReference, "COMPENSATION-BOOKING-1");
+  assert.equal(prepared.approval.context?.type, "workflow_compensation");
+  assert.equal(prepared.workflow.steps[0]?.compensationApprovalId, prepared.approval.id);
+  assert.equal(compensationSubmissions, 0);
+  const persistedPendingApproval = await fixture.store.get<PendingApproval>(
+    actor.tenantId, actor.subject, "approval", prepared.approval.id
+  );
+  assert.equal(persistedPendingApproval?.status, "pending");
+  const inboxBeforeDecision = new AgentNotificationService(fixture.store);
+  const pendingNotices = await inboxBeforeDecision.list(actorWithScopes, { limit: 50 });
+  assert.ok(pendingNotices.notifications.some((item) =>
+    item.kind === "workflow.step.compensation_approval_created"
+  ));
+  await assert.rejects(
+    () => fixture.workflows.approvalForCompensationDispatch(
+      fixture.executionActor, fixture.workflow.id, "booking"
+    ),
+    /COMPENSATION_APPROVAL_NOT_GRANTED/
+  );
+
+  await fixture.store.put(actor.tenantId, actor.subject, "approval", prepared.approval.id, {
+    ...prepared.approval,
+    status: "approved",
+    decidedAt: new Date().toISOString(),
+    decisionBy: actor.subject
+  });
+  const compDispatch = await fixture.workflows.approvalForCompensationDispatch(
+    fixture.executionActor, fixture.workflow.id, "booking"
+  );
+  const compJob = await gateway.dispatch(
+    fixture.executionActor,
+    compDispatch.approvalId,
+    { workflowId: fixture.workflow.id, stepId: "booking", purpose: "compensation" },
+    compDispatch.retryPolicy
+  );
+  await fixture.workflows.syncExecutionJob(compJob);
+  await worker.processOnce();
+
+  const finalWorkflow = await fixture.workflows.get(actor, fixture.workflow.id);
+  assert.equal(finalWorkflow.steps[0]?.execution?.status, "succeeded");
+  assert.equal(finalWorkflow.steps[0]?.compensationExecution?.status, "succeeded");
+  assert.equal(finalWorkflow.steps[0]?.status, "in_progress");
+  assert.equal(compensationSubmissions, 1);
+
+  const inbox = new AgentNotificationService(fixture.store);
+  const notices = await inbox.list(actorWithScopes, { limit: 50 });
+  assert.ok(notices.unreadCount >= 3);
+  assert.ok(notices.notifications.some((item) => item.kind === "workflow.step.compensation_approval_created"));
+  assert.ok(notices.notifications.some((item) => item.kind === "workflow.step.compensation_execution_succeeded"));
+
+  const unreadCompensationNotice = notices.notifications.find((item) =>
+    item.kind === "workflow.step.compensation_approval_created"
+  )!;
+  await inbox.markRead(actorWithScopes, unreadCompensationNotice.id);
+  const afterRead = await inbox.list(actorWithScopes, { limit: 50, unreadOnly: true });
+  assert.ok(!afterRead.notifications.some((item) => item.id === unreadCompensationNotice.id));
+  await assert.rejects(
+    () => inbox.markRead({ ...actorWithScopes, subject: "different-owner" }, unreadCompensationNotice.id),
+    /NOTIFICATION_NOT_FOUND/
+  );
+  await worker.close();
+});
+
+
+test("workflow steps persist bounded retry policy defaults and owner overrides", async () => {
+  const store = new MemoryAgentStore();
+  const workflows = new WorkflowService(store);
+  const defaults = await workflows.create(actor, {
+    title: "سیاست پیش‌فرض تلاش مجدد",
+    goal: "اعتبارسنجی سیاست پیش‌فرض اجرای مرحله و زمان‌بندی محدود",
+    steps: [{
+      id: "read",
+      title: "دریافت اطلاعات",
+      description: "اطلاعات از منبع مجاز بازیابی شود.",
+      actionClass: "read_only"
+    }]
+  });
+  assert.deepEqual(defaults.steps[0]?.retryPolicy, {
+    maxAttempts: 5,
+    initialDelayMs: 1_000,
+    maxDelayMs: 300_000
+  });
+
+  const custom = await workflows.create(actor, {
+    title: "سیاست سفارشی تلاش مجدد",
+    goal: "اعتبارسنجی تنظیم تعداد تلاش و فاصله زمانی هر مرحله",
+    steps: [{
+      id: "read",
+      title: "دریافت اطلاعات",
+      description: "اطلاعات از منبع مجاز بازیابی شود.",
+      actionClass: "read_only",
+      retryPolicy: { maxAttempts: 2, initialDelayMs: 500, maxDelayMs: 1_500 }
+    }]
+  });
+  const persisted = await store.get<WorkflowRecord>(
+    actor.tenantId, actor.subject, "workflow", custom.id
+  );
+  assert.deepEqual(persisted?.steps[0]?.retryPolicy, {
+    maxAttempts: 2,
+    initialDelayMs: 500,
+    maxDelayMs: 1_500
+  });
+  await assert.rejects(() => workflows.create(actor, {
+    title: "سیاست نامعتبر",
+    goal: "تست رد شدن سقف کمتر از تأخیر اولیه",
+    steps: [{
+      id: "read",
+      title: "دریافت اطلاعات",
+      description: "اطلاعات از منبع مجاز بازیابی شود.",
+      actionClass: "read_only",
+      retryPolicy: { maxAttempts: 2, initialDelayMs: 2_000, maxDelayMs: 1_000 }
+    }]
+  }));
 });

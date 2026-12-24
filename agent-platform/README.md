@@ -149,6 +149,10 @@ Default development listener: `http://127.0.0.1:8790`.
 - `POST /v1/workflows/:id/activate`, `/pause`, `/resume`, `/cancel` — `workflow:write`.
 - `PATCH /v1/workflows/:id/steps/:stepId` — `workflow:write`, advances a step's tracking state after dependency checks.
 - `POST /v1/workflows/:id/steps/:stepId/dispatch` — `workflow:write` + `actions:execute`, binds an approved external-action Job to that step; Worker must be enabled.
+- `POST /v1/workflows/:id/steps/:stepId/compensation` — `workflow:write` + `actions:request`, creates a separate pending approval for a provider-specific compensating action after a successful original execution; it never sends the reversal.
+- `POST /v1/workflows/:id/steps/:stepId/compensation/dispatch` — `workflow:write` + `actions:execute`, queues that separately approved compensation; Worker and a matching audited executor are still required.
+- `GET /v1/notifications?limit=...&unreadOnly=true` — `notifications:read`, owner-scoped in-app workflow notification inbox.
+- `POST /v1/notifications/:id/read` — `notifications:write`, marks an owner-scoped notification read.
 - `GET /v1/conversations/:id` — `agent:read`
 - `GET /v1/artifacts/:id` — `artifacts:read`, private to the authenticated tenant/user
 - `POST /v1/conversations/:id/attachments?fileName=...` — `attachments:write`, raw `application/octet-stream` body and `x-file-mime` header
@@ -200,7 +204,7 @@ Contract and document draft tools return draft-only Markdown. The orchestrator v
 - External action requests create approval records. Approval does not itself execute an action. A durable PostgreSQL queue, lease-based Worker pool and approval-bound Execution Gateway now exist. No external executor is registered by default; dispatch fails closed until an audited server-side adapter exists. Adapters must re-check current permissions and exact immutable parameters, honor approval expiry, use job idempotency keys and require transaction-specific wallet/authorized-service signatures.
 - Conversation records are scoped by tenant and user. The curated legal corpus is shared within a tenant. Private counterparty evidence and strategy are not shared by the default conversation API.
 - The initial in-memory AgentStore and JobQueue modes are for development only; production startup requires PostgreSQL. Job delivery is at least once; adapter idempotency is mandatory.
-- In-memory A2A tasks are not durable. Production A2A task persistence and push-notification storage need to be implemented before relying on long-running delegated tasks.
+- In-memory A2A tasks are not durable. Production A2A task persistence, delegated-task callbacks and external push/email/webhook delivery still need implementation. The workflow notification inbox described below is durable and in-app only; it is not an external push channel.
 - Add a production KMS/key rotation, TLS ingress, WAF, shared rate limiter, immutable audit export, backups, retention/deletion workflow, malware scanning for future uploads, SSO integration and threat-model review before handling real legal/evidence material. Add reviewed idempotent adapters and incident/reconciliation runbooks before enabling live execution.
 - Independent security audit and qualified jurisdictional legal review remain required.
 
@@ -213,3 +217,12 @@ The Execution Gateway now refuses adapters that do not declare a destination-enf
 
 
 Workflow pause/cancel semantics are bounded by the execution start fence. A queued Job will not call its adapter if the workflow is paused or cancelled before the worker records its `running` snapshot. Once that CAS start fence has committed, the external operation is considered in flight and cannot be assumed cancellable; cancellation is rejected while a linked execution is running. Pause may be recorded during an in-flight operation, but it does not reverse or guarantee cancellation of that already-started destination action. Always reconcile the Job result before deciding the next workflow step.
+
+
+### Per-step retry policy, compensating actions and owner notification inbox
+
+Each WorkflowStep persists its own bounded retry policy: `maxAttempts` (1–10), `initialDelayMs` (250–60,000) and `maxDelayMs` (at least the initial delay and at most 300,000). The policy is copied into the encrypted Execution Job payload and sets the queue's maximum attempt count. Typed transient failures use exponential backoff capped by `maxDelayMs`; permanent/unknown errors fail closed. Existing workflows without this field receive the conservative default policy (5 attempts, 1 second initial delay, 5 minute cap) when read.
+
+A compensating operation is never inferred from the original action and is never executed automatically. The owner must first have a successful original Job, then request a new compensation approval with an explicit server-side executor tool name, exact provider parameters and reason. WorkflowRecord, the new pending approval and its in-app notification are committed in one revision-CAS transaction. A principal with `approval:decide` must separately approve that compensation; only then may a principal with `actions:execute` dispatch it to a registered server adapter. The compensation Job uses a distinct destination idempotency key and is bound to the original workflow step, original Job ID and original result digest. The adapter must independently verify that the requested reverse operation is supported by the destination. A refund, bank reversal, shipment cancellation or blockchain reversal is not assumed to be possible or successful merely because a compensation request exists.
+
+Workflow notifications are stored as owner/tenant-scoped encrypted AgentStore records and inserted in the same PostgreSQL transaction as the WorkflowRecord revision and audit event. The Persian Agent UI includes an in-app notification inbox, workflow deep-link/status view and read/unread controls. This does not send email, mobile push or webhooks. Notifications report adapter/job status, not independent proof of a real-world outcome.

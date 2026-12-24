@@ -2,6 +2,10 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { Pool } from "pg";
 import type { AgentAuditEvent } from "./types.ts";
 
+export interface AgentStoreCommitOptions {
+  linkedRecords?: Array<{ kind: "approval" | "notification"; id: string; value: unknown }>;
+}
+
 export interface AgentStore {
   get<T>(tenantId: string, ownerId: string, kind: string, id: string): Promise<T | undefined>;
   put<T>(tenantId: string, ownerId: string, kind: string, id: string, value: T): Promise<void>;
@@ -12,7 +16,8 @@ export interface AgentStore {
     id: string,
     expectedRevision: number,
     value: T,
-    event: AgentAuditEvent
+    event: AgentAuditEvent,
+    options?: AgentStoreCommitOptions
   ): Promise<boolean>;
   list<T>(tenantId: string, ownerId: string, kind: string): Promise<T[]>;
   appendAudit(event: AgentAuditEvent): Promise<void>;
@@ -44,7 +49,8 @@ export class MemoryAgentStore implements AgentStore {
     id: string,
     expectedRevision: number,
     value: T,
-    event: AgentAuditEvent
+    event: AgentAuditEvent,
+    options: AgentStoreCommitOptions = {}
   ): Promise<boolean> {
     if (kind !== "workflow" || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1) {
       throw new Error("INVALID_REVISIONED_RECORD");
@@ -58,9 +64,26 @@ export class MemoryAgentStore implements AgentStore {
     const current = this.records.get(key) as { revision?: unknown } | undefined;
     if (!current || current.revision !== expectedRevision) return false;
     if (candidate.revision !== expectedRevision + 1) throw new Error("INVALID_NEXT_WORKFLOW_REVISION");
-    // No await occurs between the compare and set: this critical section is atomic
-    // within the single JavaScript event loop used by the memory-only adapter.
+    for (const linked of options.linkedRecords ?? []) {
+      const row = linked.value as {
+        id?: unknown; tenantId?: unknown; ownerId?: unknown;
+        context?: { type?: unknown; workflowId?: unknown };
+        resource?: { type?: unknown; id?: unknown };
+      };
+      const correctBinding = linked.kind === "approval"
+        ? row.context?.type === "workflow_compensation" && row.context.workflowId === id
+        : row.resource?.type === "workflow" && row.resource.id === id;
+      if (!["approval", "notification"].includes(linked.kind) || row.id !== linked.id ||
+          row.tenantId !== tenantId || row.ownerId !== ownerId || !correctBinding ||
+          this.records.has(recordKey(tenantId, ownerId, linked.kind, linked.id))) {
+        throw new Error("LINKED_WORKFLOW_RECORD_INVALID");
+      }
+    }
+    // No await occurs between compare and all related writes in the memory adapter.
     this.records.set(key, structuredClone(value));
+    for (const linked of options.linkedRecords ?? []) {
+      this.records.set(recordKey(tenantId, ownerId, linked.kind, linked.id), structuredClone(linked.value));
+    }
     this.audit.push(structuredClone(event));
     return true;
   }
@@ -194,7 +217,8 @@ export class PostgresAgentStore implements AgentStore {
     id: string,
     expectedRevision: number,
     value: T,
-    event: AgentAuditEvent
+    event: AgentAuditEvent,
+    options: AgentStoreCommitOptions = {}
   ): Promise<boolean> {
     if (kind !== "workflow" || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1) {
       throw new Error("INVALID_REVISIONED_RECORD");
@@ -219,6 +243,28 @@ export class PostgresAgentStore implements AgentStore {
       if (updated.rowCount !== 1) {
         await client.query("ROLLBACK");
         return false;
+      }
+      for (const linked of options.linkedRecords ?? []) {
+        const row = linked.value as {
+          id?: unknown; tenantId?: unknown; ownerId?: unknown;
+          context?: { type?: unknown; workflowId?: unknown };
+          resource?: { type?: unknown; id?: unknown };
+        };
+        const correctBinding = linked.kind === "approval"
+          ? row.context?.type === "workflow_compensation" && row.context.workflowId === id
+          : row.resource?.type === "workflow" && row.resource.id === id;
+        if (!["approval", "notification"].includes(linked.kind) || row.id !== linked.id ||
+            row.tenantId !== tenantId || row.ownerId !== ownerId || !correctBinding) {
+          throw new Error("LINKED_WORKFLOW_RECORD_INVALID");
+        }
+        const linkedSealed = this.seal(linked.value);
+        await client.query(
+          `INSERT INTO toman_agent_records
+            (tenant_id, owner_id, record_kind, record_id, payload_ciphertext, payload_iv, payload_tag, record_revision)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,NULL)`,
+          [tenantId, ownerId, linked.kind, linked.id,
+            linkedSealed.ciphertext, linkedSealed.iv, linkedSealed.tag]
+        );
       }
       await client.query(
         `INSERT INTO toman_agent_audit

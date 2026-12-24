@@ -149,6 +149,29 @@ export interface AgentWorkflowExecution {
   errorCode?: string;
 }
 
+export interface AgentWorkflowRetryPolicy {
+  maxAttempts: number;
+  initialDelayMs: number;
+  maxDelayMs: number;
+}
+
+export interface AgentNotification {
+  id: string;
+  tenantId: string;
+  ownerId: string;
+  kind: string;
+  title: string;
+  message: string;
+  resource: { type: "workflow"; id: string; stepId?: string };
+  createdAt: string;
+  readAt?: string;
+}
+
+export interface AgentNotificationList {
+  notifications: AgentNotification[];
+  unreadCount: number;
+}
+
 export interface AgentWorkflowStep {
   id: string;
   order: number;
@@ -157,12 +180,15 @@ export interface AgentWorkflowStep {
   actionClass: AgentWorkflowActionClass;
   dependsOn: string[];
   requiredInputs: string[];
+  retryPolicy: AgentWorkflowRetryPolicy;
   status: AgentWorkflowStepStatus;
   createdAt: string;
   updatedAt: string;
   completionNote?: string;
   completionBasis?: "owner_reported";
   approvalId?: string;
+  compensationApprovalId?: string;
+  compensationExecution?: AgentWorkflowExecution;
   blockedReason?: string;
   execution?: AgentWorkflowExecution;
 }
@@ -201,6 +227,7 @@ export interface CreateAgentWorkflowInput {
     actionClass: AgentWorkflowActionClass;
     dependsOn?: string[];
     requiredInputs?: string[];
+    retryPolicy?: Partial<AgentWorkflowRetryPolicy>;
   }>;
 }
 
@@ -214,7 +241,8 @@ export interface AgentExecutionJob {
   payload: {
     approvalId: string;
     approvalDigest: string;
-    workflowBinding?: { workflowId: string; stepId: string };
+    workflowBinding?: { workflowId: string; stepId: string; purpose?: "primary" | "compensation" };
+    retryPolicy?: AgentWorkflowRetryPolicy;
   };
   status: AgentExecutionJobStatus;
   attempts: number;
@@ -386,6 +414,20 @@ export class TomanAgentClient {
     }
   }
 
+  async listNotifications(input: { limit?: number; unreadOnly?: boolean } = {}): Promise<AgentNotificationList> {
+    const params = new URLSearchParams();
+    if (input.limit !== undefined) params.set("limit", String(input.limit));
+    if (input.unreadOnly) params.set("unreadOnly", "true");
+    const suffix = params.size ? "?" + params.toString() : "";
+    return this.request("/v1/notifications" + suffix);
+  }
+
+  async markNotificationRead(id: string): Promise<{ notification: AgentNotification }> {
+    return this.request(`/v1/notifications/${encodeURIComponent(id)}/read`, {
+      method: "POST", body: JSON.stringify({})
+    });
+  }
+
   async createWorkflow(input: CreateAgentWorkflowInput): Promise<{ workflow: AgentWorkflow; execution: "not_started" }> {
     return this.request("/v1/workflows", { method: "POST", body: JSON.stringify(input) });
   }
@@ -437,11 +479,37 @@ export class TomanAgentClient {
 
   async dispatchWorkflowStep(workflowId: string, stepId: string): Promise<{
     workflow: AgentWorkflow;
-    job: Pick<AgentExecutionJob, "id" | "status" | "attempts" | "maxAttempts" | "createdAt">;
+    job: Pick<AgentExecutionJob, "id" | "status" | "attempts" | "maxAttempts" | "runAt" | "createdAt">;
     execution: "workflow_step_bound_to_execution_job";
   }> {
     return this.request(
       `/v1/workflows/${encodeURIComponent(workflowId)}/steps/${encodeURIComponent(stepId)}/dispatch`,
+      { method: "POST", body: JSON.stringify({}) }
+    );
+  }
+
+  async createWorkflowCompensation(
+    workflowId: string,
+    stepId: string,
+    input: { toolName: string; summary: string; reason: string; input: Record<string, unknown> }
+  ): Promise<{
+    workflow: AgentWorkflow;
+    approval: AgentApproval;
+    execution: "not_executed_waiting_for_separate_human_approval";
+  }> {
+    return this.request(
+      `/v1/workflows/${encodeURIComponent(workflowId)}/steps/${encodeURIComponent(stepId)}/compensation`,
+      { method: "POST", body: JSON.stringify(input) }
+    );
+  }
+
+  async dispatchWorkflowCompensation(workflowId: string, stepId: string): Promise<{
+    workflow: AgentWorkflow;
+    job: Pick<AgentExecutionJob, "id" | "status" | "attempts" | "maxAttempts" | "runAt" | "createdAt">;
+    execution: "compensation_job_bound_to_workflow_step";
+  }> {
+    return this.request(
+      `/v1/workflows/${encodeURIComponent(workflowId)}/steps/${encodeURIComponent(stepId)}/compensation/dispatch`,
       { method: "POST", body: JSON.stringify({}) }
     );
   }

@@ -47,6 +47,27 @@ type SpecialistReport = {
   summary: string;
   status: "completed" | "unavailable";
 };
+type AgentNotification = {
+  id: string;
+  kind: string;
+  title: string;
+  message: string;
+  resource: { type: "workflow"; id: string; stepId?: string };
+  createdAt: string;
+  readAt?: string;
+};
+type AgentNotificationList = { notifications: AgentNotification[]; unreadCount: number };
+type CompensationWorkflowStep = {
+  id: string;
+  title: string;
+  status: string;
+  actionClass: string;
+  approvalId?: string;
+  compensationApprovalId?: string;
+  execution?: { status: string; resultDigest?: string };
+  compensationExecution?: { status: string; errorCode?: string };
+};
+
 type AgentChatResponse = {
   conversationId: string;
   message: string;
@@ -125,7 +146,19 @@ const mobileBrand = element("div", "mobile-brand", productName);
 const modelPill = element("div", "model-pill");
 modelPill.append(element("span", "status-dot"), element("span", "", "دستیار چندعاملی"));
 const topRight = element("div", "top-right", "محیط کاری امن");
-topbar.append(mobileBrand, modelPill, topRight);
+const notificationButton = element("button", "notification-button", "اعلان‌ها (0)");
+notificationButton.type = "button";
+notificationButton.setAttribute("aria-expanded", "false");
+const notificationPanel = element("section", "notification-panel");
+notificationPanel.hidden = true;
+const notificationPanelHeader = element("div", "notification-panel-header");
+notificationPanelHeader.append(
+  element("strong", "", "صندوق اعلان‌ها"),
+  element("span", "notification-unread-count", "خوانده‌نشده: 0")
+);
+const notificationList = element("div", "notification-list");
+notificationPanel.append(notificationPanelHeader, notificationList);
+topbar.append(mobileBrand, modelPill, notificationButton, topRight);
 
 const content = element("div", "content");
 const welcome = element("section", "welcome");
@@ -187,7 +220,7 @@ composerArea.append(composer, composerNote);
 const connectionWarning = element("div", "connection-warning");
 connectionWarning.hidden = true;
 
-content.append(welcome, transcript);
+content.append(notificationPanel, welcome, transcript);
 main.append(topbar, content, connectionWarning, composerArea);
 shell.append(sidebar, main);
 root.replaceChildren(shell);
@@ -464,6 +497,324 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return result as T;
 }
 
+function appendCompensationControls(
+  host: HTMLElement,
+  workflowId: string,
+  step: CompensationWorkflowStep,
+  workflowActive: boolean
+): void {
+  if (step.compensationExecution) {
+    host.append(element("p", "notification-message",
+      `وضعیت جبران: ${step.compensationExecution.status}${step.compensationExecution.errorCode ? " · " + step.compensationExecution.errorCode : ""}`));
+    return;
+  }
+  if (step.execution?.status !== "succeeded" ||
+      !["external", "requires_human_approval"].includes(step.actionClass)) return;
+  if (!workflowActive) {
+    host.append(element("p", "notification-message",
+      "درخواست جبران فقط در گردش‌کار فعال قابل ایجاد یا ارسال است."));
+    return;
+  }
+
+  const start = element("button", "notification-action",
+    step.compensationApprovalId ? "بررسی درخواست جبران موجود" : "درخواست عملیات جبران");
+  start.type = "button";
+  start.addEventListener("click", async () => {
+    start.disabled = true;
+    try {
+      if (step.compensationApprovalId) {
+        const response = await request<{ approvals: AgentApproval[] }>("/v1/approvals");
+        const approval = response.approvals.find((item) => item.id === step.compensationApprovalId);
+        if (!approval) throw new Error("درخواست جبران در فهرست مجاز تأییدها پیدا نشد.");
+        appendCompensationApprovalControls(host, workflowId, step.id, approval);
+      } else {
+        appendCompensationForm(host, workflowId, step);
+      }
+    } catch (error) {
+      host.append(element("p", "approval-error",
+        error instanceof Error ? error.message : "بارگذاری درخواست جبران ناموفق بود."));
+    } finally {
+      start.disabled = false;
+    }
+  });
+  host.append(start);
+}
+
+function appendCompensationForm(
+  host: HTMLElement,
+  workflowId: string,
+  step: CompensationWorkflowStep
+): void {
+  const form = element("form", "compensation-form");
+  const toolName = element("input", "compensation-input");
+  toolName.type = "text";
+  toolName.required = true;
+  toolName.maxLength = 100;
+  toolName.placeholder = "شناسهٔ ابزار جبران ثبت‌شده در سرور";
+  const summary = element("input", "compensation-input");
+  summary.type = "text";
+  summary.required = true;
+  summary.maxLength = 500;
+  summary.placeholder = "شرح روشن عملیات جبران";
+  const reason = element("textarea", "compensation-input");
+  reason.required = true;
+  reason.rows = 2;
+  reason.maxLength = 1_000;
+  reason.placeholder = "چرا عملیات اصلی باید جبران شود؟";
+  const parameters = element("textarea", "compensation-input");
+  parameters.required = true;
+  parameters.rows = 4;
+  parameters.maxLength = 16_384;
+  parameters.placeholder = '{ "providerReference": "..." }';
+  const hint = element("small", "notification-date",
+    "پارامترها باید دقیقاً با قرارداد آداپتور جبران سرور سازگار باشند. این فرم فقط درخواست تأیید می‌سازد و هیچ عملیات بیرونی انجام نمی‌دهد.");
+  const submit = element("button", "notification-action", "ایجاد درخواست تأیید جبران");
+  submit.type = "submit";
+  const cancel = element("button", "notification-action", "بستن فرم");
+  cancel.type = "button";
+  cancel.addEventListener("click", () => form.remove());
+  form.append(
+    element("label", "compensation-label", "نام ابزار سروری"),
+    toolName,
+    element("label", "compensation-label", "خلاصه"),
+    summary,
+    element("label", "compensation-label", "دلیل"),
+    reason,
+    element("label", "compensation-label", "پارامترهای JSON"),
+    parameters,
+    hint,
+    submit,
+    cancel
+  );
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    let input: Record<string, unknown>;
+    try {
+      const parsed: unknown = JSON.parse(parameters.value);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("پارامترها باید یک شیء JSON باشند.");
+      }
+      input = parsed as Record<string, unknown>;
+    } catch (error) {
+      form.append(element("p", "approval-error",
+        error instanceof Error ? error.message : "JSON پارامترها معتبر نیست."));
+      return;
+    }
+    submit.disabled = true;
+    try {
+      const result = await request<{ approval: AgentApproval; execution: string }>(
+        `/v1/workflows/${encodeURIComponent(workflowId)}/steps/${encodeURIComponent(step.id)}/compensation`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            toolName: toolName.value.trim(),
+            summary: summary.value.trim(),
+            reason: reason.value.trim(),
+            input
+          })
+        }
+      );
+      form.remove();
+      host.append(element("p", "approval-result",
+        "درخواست جبران به‌صورت مستقل ذخیره شد؛ هنوز اجرا نشده و نیازمند تأیید انسانی است."));
+      appendCompensationApprovalControls(host, workflowId, step.id, result.approval);
+      void refreshNotifications().catch(() => undefined);
+    } catch (error) {
+      submit.disabled = false;
+      form.append(element("p", "approval-error",
+        error instanceof Error ? error.message : "ساخت درخواست جبران ناموفق بود."));
+    }
+  });
+  host.append(form);
+}
+
+function appendCompensationApprovalControls(
+  host: HTMLElement,
+  workflowId: string,
+  stepId: string,
+  approval: AgentApproval
+): void {
+  host.append(element("p", "notification-message",
+    `درخواست جبران: ${approval.summary} · وضعیت: ${approval.status}`));
+  if (approval.status === "pending") {
+    const approve = element("button", "notification-action", "تأیید مستقل درخواست جبران");
+    approve.type = "button";
+    const reject = element("button", "notification-action", "رد درخواست جبران");
+    reject.type = "button";
+    approve.addEventListener("click", async () => {
+      approve.disabled = reject.disabled = true;
+      try {
+        await request(`/v1/approvals/${encodeURIComponent(approval.id)}/approve`, {
+          method: "POST", body: JSON.stringify({})
+        });
+        host.append(element("p", "approval-result",
+          "تأیید جبران ثبت شد؛ عملیات هنوز اجرا نشده است."));
+        approve.remove();
+        reject.remove();
+        appendCompensationDispatchButton(host, workflowId, stepId);
+      } catch (error) {
+        approve.disabled = reject.disabled = false;
+        host.append(element("p", "approval-error",
+          error instanceof Error ? error.message : "ثبت تأیید ناموفق بود."));
+      }
+    });
+    reject.addEventListener("click", async () => {
+      approve.disabled = reject.disabled = true;
+      try {
+        await request(`/v1/approvals/${encodeURIComponent(approval.id)}/reject`, {
+          method: "POST", body: JSON.stringify({ reason: "درخواست جبران توسط مالک رد شد." })
+        });
+        host.append(element("p", "approval-result", "درخواست جبران رد شد؛ هیچ عملیاتی اجرا نشد."));
+        approve.remove();
+        reject.remove();
+      } catch (error) {
+        approve.disabled = reject.disabled = false;
+        host.append(element("p", "approval-error",
+          error instanceof Error ? error.message : "رد درخواست ناموفق بود."));
+      }
+    });
+    host.append(approve, reject);
+  } else if (approval.status === "approved") {
+    appendCompensationDispatchButton(host, workflowId, stepId);
+  } else {
+    host.append(element("p", "notification-message",
+      "این درخواست تأیید نشده است. برای جلوگیری از ارسال دوباره، درخواست جدید به‌صورت خودکار ساخته نمی‌شود."));
+  }
+}
+
+function appendCompensationDispatchButton(
+  host: HTMLElement,
+  workflowId: string,
+  stepId: string
+): void {
+  const dispatch = element("button", "notification-action", "ارسال جداگانه به دروازه اجرای جبران");
+  dispatch.type = "button";
+  dispatch.addEventListener("click", async () => {
+    dispatch.disabled = true;
+    try {
+      const result = await request<{ job: { id: string; status: string; attempts: number; maxAttempts: number; runAt: string } }>(
+        `/v1/workflows/${encodeURIComponent(workflowId)}/steps/${encodeURIComponent(stepId)}/compensation/dispatch`,
+        { method: "POST", body: JSON.stringify({}) }
+      );
+      dispatch.remove();
+      const status = element("p", "approval-result",
+        `Job جبران در صف ثبت شد · ${result.job.id} · ${result.job.status}`);
+      host.append(status);
+      const refresh = element("button", "notification-action", "به‌روزرسانی وضعیت جبران");
+      refresh.type = "button";
+      refresh.addEventListener("click", async () => {
+        refresh.disabled = true;
+        try {
+          const latest = await request<{ job: { status: string; attempts: number; errorCode?: string } }>(
+            `/v1/execution/jobs/${encodeURIComponent(result.job.id)}`
+          );
+          status.textContent = `وضعیت جبران: ${latest.job.status} · تلاش: ${latest.job.attempts}${latest.job.errorCode ? " · " + latest.job.errorCode : ""}`;
+        } catch (error) {
+          status.textContent = error instanceof Error ? error.message : "خواندن وضعیت ناموفق بود.";
+        } finally {
+          refresh.disabled = false;
+        }
+      });
+      host.append(refresh);
+      void refreshNotifications().catch(() => undefined);
+    } catch (error) {
+      dispatch.disabled = false;
+      host.append(element("p", "approval-error",
+        error instanceof Error ? error.message : "ارسال جبران ناموفق بود."));
+    }
+  });
+  host.append(dispatch);
+}
+
+async function refreshNotifications(): Promise<void> {
+  const result = await request<AgentNotificationList>("/v1/notifications?limit=50");
+  notificationButton.textContent = `اعلان‌ها (${result.unreadCount.toLocaleString("fa-IR")})`;
+  const count = notificationPanelHeader.querySelector(".notification-unread-count");
+  if (count) count.textContent = `خوانده‌نشده: ${result.unreadCount.toLocaleString("fa-IR")}`;
+  notificationList.replaceChildren();
+  if (!result.notifications.length) {
+    notificationList.append(element("p", "notification-empty", "اعلان تازه‌ای وجود ندارد."));
+    return;
+  }
+  for (const notification of result.notifications) {
+    const card = element("article", notification.readAt ? "notification-item read" : "notification-item");
+    const header = element("div", "notification-item-header");
+    header.append(
+      element("strong", "", notification.title),
+      element("time", "notification-date", new Date(notification.createdAt).toLocaleString("fa-IR"))
+    );
+    card.append(header, element("p", "notification-message", notification.message));
+    const actions = element("div", "notification-actions");
+    const openWorkflow = element("button", "notification-action", "مشاهدهٔ گردش‌کار");
+    openWorkflow.type = "button";
+    openWorkflow.addEventListener("click", async () => {
+      openWorkflow.disabled = true;
+      try {
+        const response = await request<{ workflow: {
+          title: string; status: string; revision: number;
+          steps: CompensationWorkflowStep[];
+        } }>(`/v1/workflows/${encodeURIComponent(notification.resource.id)}`);
+        const workflow = response.workflow;
+        const detail = element("div", "notification-workflow-detail");
+        detail.append(element("strong", "", workflow.title));
+        detail.append(element("small", "", `وضعیت: ${workflow.status} · نسخه: ${workflow.revision}`));
+        for (const step of workflow.steps) {
+          const suffix = [
+            step.execution ? `اجرا: ${step.execution.status}` : "",
+            step.compensationExecution ? `جبران: ${step.compensationExecution.status}` : ""
+          ].filter(Boolean).join(" · ");
+          const stepRow = element("div", "notification-step-row");
+          stepRow.append(element("p", "", `${step.title} · ${step.status}${suffix ? " · " + suffix : ""}`));
+          appendCompensationControls(
+            stepRow, notification.resource.id, step, workflow.status === "active"
+          );
+          detail.append(stepRow);
+        }
+        card.append(detail);
+      } catch (error) {
+        card.append(element("p", "approval-error", error instanceof Error ? error.message : "خواندن گردش‌کار ناموفق بود."));
+      } finally {
+        openWorkflow.disabled = false;
+      }
+    });
+    actions.append(openWorkflow);
+    if (!notification.readAt) {
+      const markRead = element("button", "notification-action", "خواندم");
+      markRead.type = "button";
+      markRead.addEventListener("click", async () => {
+        markRead.disabled = true;
+        try {
+          await request(`/v1/notifications/${encodeURIComponent(notification.id)}/read`, {
+            method: "POST", body: JSON.stringify({})
+          });
+          await refreshNotifications();
+        } catch (error) {
+          markRead.disabled = false;
+          card.append(element("p", "approval-error", error instanceof Error ? error.message : "ثبت وضعیت اعلان ناموفق بود."));
+        }
+      });
+      actions.append(markRead);
+    }
+    card.append(actions);
+    notificationList.append(card);
+  }
+}
+
+notificationButton.addEventListener("click", async () => {
+  const next = notificationPanel.hidden;
+  notificationPanel.hidden = !next;
+  notificationButton.setAttribute("aria-expanded", String(next));
+  if (next) {
+    try {
+      await refreshNotifications();
+    } catch (error) {
+      notificationList.replaceChildren(element("p", "approval-error",
+        error instanceof Error ? error.message : "بارگذاری اعلان‌ها ناموفق بود."));
+    }
+  }
+});
+
 async function streamAgentChat(
   input: { message: string; conversationId?: string; attachmentIds?: string[] },
   onDelta: (text: string) => void
@@ -597,6 +948,7 @@ async function sendMessage(): Promise<void> {
     appendSpecialistReports(result.specialistReports ?? []);
     appendArtifacts(result.artifacts ?? []);
     appendWorkflowPlans(result.toolResults ?? []);
+    void refreshNotifications().catch(() => undefined);
     selectedAttachments = [];
     renderAttachmentPanel();
   } catch (error) {
@@ -714,6 +1066,10 @@ newChat.addEventListener("click", () => {
   input.value = "";
   input.focus();
 });
+
+if (apiBaseUrl && auth?.getAccessToken) {
+  void refreshNotifications().catch(() => undefined);
+}
 
 if (!apiBaseUrl || !auth?.getAccessToken) {
   connectionWarning.hidden = false;

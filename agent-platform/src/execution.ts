@@ -37,6 +37,31 @@ export interface ActionExecutor {
 export interface WorkflowExecutionBinding {
   workflowId: string;
   stepId: string;
+  purpose?: "primary" | "compensation";
+}
+
+export interface ExecutionRetryPolicy {
+  maxAttempts: number;
+  initialDelayMs: number;
+  maxDelayMs: number;
+}
+
+const DEFAULT_RETRY_POLICY: ExecutionRetryPolicy = {
+  maxAttempts: 5,
+  initialDelayMs: 1_000,
+  maxDelayMs: 300_000
+};
+
+function validateRetryPolicy(policy: ExecutionRetryPolicy): void {
+  if (!Number.isInteger(policy.maxAttempts) || policy.maxAttempts < 1 || policy.maxAttempts > 10 ||
+      !Number.isInteger(policy.initialDelayMs) || policy.initialDelayMs < 250 || policy.initialDelayMs > 60_000 ||
+      !Number.isInteger(policy.maxDelayMs) || policy.maxDelayMs < policy.initialDelayMs || policy.maxDelayMs > 300_000) {
+    throw new Error("INVALID_EXECUTION_RETRY_POLICY");
+  }
+}
+
+function retryDelay(policy: ExecutionRetryPolicy, attempt: number): number {
+  return Math.min(policy.maxDelayMs, policy.initialDelayMs * (2 ** Math.max(0, attempt - 1)));
 }
 
 interface ApprovedActionPayload {
@@ -45,6 +70,7 @@ interface ApprovedActionPayload {
   idempotencyNamespace: string;
   destinationIdempotencyKey: string;
   workflowBinding?: WorkflowExecutionBinding;
+  retryPolicy: ExecutionRetryPolicy;
 }
 
 export class RetryableExecutionError extends Error {
@@ -83,7 +109,8 @@ function approvalDigest(approval: PendingApproval): string {
     status: approval.status,
     decidedAt: approval.decidedAt ?? null,
     decisionBy: approval.decisionBy ?? null,
-    expiresAt: approval.expiresAt
+    expiresAt: approval.expiresAt,
+    context: approval.context ?? null
   })).digest("hex");
 }
 
@@ -144,7 +171,8 @@ export class ExecutionGateway {
   async dispatch(
     actor: Principal,
     approvalId: string,
-    workflowBinding?: WorkflowExecutionBinding
+    workflowBinding?: WorkflowExecutionBinding,
+    retryPolicy: ExecutionRetryPolicy = DEFAULT_RETRY_POLICY
   ): Promise<AgentJob<ApprovedActionPayload>> {
     if (!actor.scopes.includes("actions:execute")) throw new Error("INSUFFICIENT_SCOPE:actions:execute");
     const approval = await this.store.get<PendingApproval>(actor.tenantId, actor.subject, "approval", approvalId);
@@ -157,10 +185,20 @@ export class ExecutionGateway {
     if (Date.parse(approval.expiresAt) <= Date.now()) throw new Error("APPROVAL_EXPIRED_BEFORE_DISPATCH");
     const executor = this.executors.get(approval.toolName);
     if (!executor) throw new Error("EXECUTOR_NOT_CONFIGURED");
+    if (workflowBinding?.purpose === "compensation") {
+      const context = approval.context;
+      if (!context || context.type !== "workflow_compensation" ||
+          context.workflowId !== workflowBinding.workflowId || context.stepId !== workflowBinding.stepId) {
+        throw new Error("COMPENSATION_APPROVAL_BINDING_MISMATCH");
+      }
+    }
     if (workflowBinding && (
       !/^[0-9a-f-]{36}$/i.test(workflowBinding.workflowId) ||
-      !/^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}$/.test(workflowBinding.stepId)
+      !/^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}$/.test(workflowBinding.stepId) ||
+      (workflowBinding.purpose !== undefined &&
+        workflowBinding.purpose !== "primary" && workflowBinding.purpose !== "compensation")
     )) throw new Error("INVALID_WORKFLOW_EXECUTION_BINDING");
+    validateRetryPolicy(retryPolicy);
     const payload: ApprovedActionPayload = {
       approvalId,
       approvalDigest: approvalDigest(approval),
@@ -168,6 +206,7 @@ export class ExecutionGateway {
       destinationIdempotencyKey: destinationIdempotencyKey(
         actor.tenantId, actor.subject, approval, executor.idempotency.namespace
       ),
+      retryPolicy: { ...retryPolicy },
       ...(workflowBinding ? { workflowBinding: structuredClone(workflowBinding) } : {})
     };
     const job = await this.queue.enqueue({
@@ -176,7 +215,7 @@ export class ExecutionGateway {
       jobType: "approved_action",
       payload,
       idempotencyKey: approval.id,
-      maxAttempts: 5
+      maxAttempts: retryPolicy.maxAttempts
     });
     await this.store.appendAudit({
       id: randomUUID(),
@@ -205,7 +244,9 @@ export class ExecutionGateway {
         "WORKFLOW_EXECUTION_BINDING_INVALID",
         "WORKFLOW_EXECUTION_BINDING_MISMATCH",
         "WORKFLOW_STEP_ALREADY_BOUND_TO_ANOTHER_JOB",
-        "WORKFLOW_NOT_ACTIVE_FOR_EXECUTION"
+        "WORKFLOW_NOT_ACTIVE_FOR_EXECUTION",
+        "COMPENSATION_REQUIRES_CONFIRMED_SUCCESSFUL_EXECUTION",
+        "COMPENSATION_APPROVAL_BINDING_MISMATCH"
       ].includes(code)) {
         throw new PermanentExecutionError(code);
       }
@@ -357,7 +398,17 @@ export class AgentJobWorker {
       }
       const code = safeExecutorError(error);
       if (error instanceof RetryableExecutionError) {
-        const delay = Math.min(300_000, 1_000 * (2 ** Math.max(0, job.attempts - 1)));
+        const payloadPolicy = (job.payload as Partial<ApprovedActionPayload>).retryPolicy ?? DEFAULT_RETRY_POLICY;
+        try {
+          validateRetryPolicy(payloadPolicy);
+        } catch {
+          await this.queue.fail(job.id, this.config.workerId, "INVALID_EXECUTION_RETRY_POLICY");
+          const failed = await this.queue.get(job.tenantId, job.ownerId, job.id);
+          if (failed) await this.gateway.syncWorkflowJob(failed).catch(() => undefined);
+          await this.gateway.auditJob(job, "execution.job_failed", "failure");
+          return true;
+        }
+        const delay = retryDelay(payloadPolicy, job.attempts);
         await this.queue.retry(job.id, this.config.workerId, code, delay);
         const retried = await this.queue.get(job.tenantId, job.ownerId, job.id);
         if (retried) await this.gateway.syncWorkflowJob(retried).catch(() => undefined);

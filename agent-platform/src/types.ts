@@ -38,6 +38,14 @@ export interface PendingApproval {
   expiresAt: string;
   decidedAt?: string;
   decisionBy?: string;
+  context?: {
+    type: "workflow_compensation";
+    workflowId: string;
+    stepId: string;
+    originalJobId: string;
+    originalResultDigest?: string;
+    reason: string;
+  };
 }
 
 export interface LegalSourceRecord {

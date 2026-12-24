@@ -17,6 +17,7 @@ import { AttachmentService } from "./attachments.ts";
 import { WorkflowService } from "./workflows.ts";
 import { createAgentJobQueue, type AgentJobQueue } from "./jobs.ts";
 import { AgentWorkerPool, ExecutionGateway, type ActionExecutor } from "./execution.ts";
+import { AgentNotificationService } from "./notifications.ts";
 import type { Principal, AgentArtifactRecord, ConversationRecord, PendingApproval } from "./types.ts";
 
 type AuthenticatedRequest = Request & { principal?: Principal };
@@ -68,6 +69,7 @@ export async function createAgentPlatform(
   const remoteA2A = createRemoteA2AService(env, store);
   const jobs = await createAgentJobQueue(env);
   const workflows = new WorkflowService(store, jobs);
+  const notifications = new AgentNotificationService(store);
   const execution = new ExecutionGateway(store, jobs, executors, async (job) => {
     await workflows.syncExecutionJob(job, job.status === "running");
   });
@@ -161,6 +163,19 @@ export async function createAgentPlatform(
       .catch(next);
   };
 
+  app.get("/v1/notifications", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["notifications:read"]);
+    const limitValue = typeof req.query.limit === "string" ? Number(req.query.limit) : 30;
+    const unreadOnly = req.query.unreadOnly === "true";
+    res.json(await notifications.list(req.principal!, { limit: limitValue, unreadOnly }));
+  }));
+
+  app.post("/v1/notifications/:id/read", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["notifications:write"]);
+    const notification = await notifications.markRead(req.principal!, routeParam(req, "id"));
+    res.json({ notification });
+  }));
+
   app.get("/v1/workflows", authenticated, asyncRoute(async (req, res) => {
     res.json({ workflows: await workflows.list(req.principal!) });
   }));
@@ -203,10 +218,10 @@ export async function createAgentPlatform(
     const actor = req.principal!;
     const workflowId = routeParam(req, "id");
     const stepId = routeParam(req, "stepId");
-    const approvalId = await workflows.approvalForDispatch(actor, workflowId, stepId);
-    const job = await execution.dispatch(actor, approvalId, { workflowId, stepId });
-    // The job payload also carries this binding. The worker repeats this update
-    // before execution, and workflow reads reconcile from the authoritative Job row.
+    const { approvalId, retryPolicy } = await workflows.approvalForDispatch(actor, workflowId, stepId);
+    const job = await execution.dispatch(actor, approvalId, {
+      workflowId, stepId, purpose: "primary"
+    }, retryPolicy);
     await workflows.syncExecutionJob(job);
     res.status(job.status === "queued" || job.status === "running" ? 202 : 200).json({
       workflow: await workflows.get(actor, workflowId),
@@ -215,9 +230,46 @@ export async function createAgentPlatform(
         status: job.status,
         attempts: job.attempts,
         maxAttempts: job.maxAttempts,
+        runAt: job.runAt,
         createdAt: job.createdAt
       },
       execution: "workflow_step_bound_to_execution_job"
+    });
+  }));
+
+  app.post("/v1/workflows/:id/steps/:stepId/compensation", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["workflow:write", "actions:request"]);
+    const result = await workflows.createCompensationApproval(
+      req.principal!, routeParam(req, "id"), routeParam(req, "stepId"), req.body
+    );
+    res.status(201).json({
+      ...result,
+      execution: "not_executed_waiting_for_separate_human_approval"
+    });
+  }));
+
+  app.post("/v1/workflows/:id/steps/:stepId/compensation/dispatch", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["workflow:write", "actions:execute"]);
+    if (!workerEnabled) throw new Error("EXECUTION_WORKER_DISABLED");
+    const actor = req.principal!;
+    const workflowId = routeParam(req, "id");
+    const stepId = routeParam(req, "stepId");
+    const { approvalId, retryPolicy } = await workflows.approvalForCompensationDispatch(actor, workflowId, stepId);
+    const job = await execution.dispatch(actor, approvalId, {
+      workflowId, stepId, purpose: "compensation"
+    }, retryPolicy);
+    await workflows.syncExecutionJob(job);
+    res.status(job.status === "queued" || job.status === "running" ? 202 : 200).json({
+      workflow: await workflows.get(actor, workflowId),
+      job: {
+        id: job.id,
+        status: job.status,
+        attempts: job.attempts,
+        maxAttempts: job.maxAttempts,
+        runAt: job.runAt,
+        createdAt: job.createdAt
+      },
+      execution: "compensation_job_bound_to_workflow_step"
     });
   }));
 
@@ -548,7 +600,8 @@ export async function createAgentPlatform(
     const status = error instanceof AuthenticationError ? 401 :
       message.startsWith("INSUFFICIENT_SCOPE") ? 403 :
       message === "MODEL_PROVIDER_NOT_CONFIGURED" || message === "EXECUTOR_NOT_CONFIGURED" || message === "EXECUTION_WORKER_DISABLED" ? 503 :
-      message === "CONVERSATION_NOT_FOUND" || message === "WORKFLOW_NOT_FOUND" || message === "APPROVAL_NOT_FOUND" || message === "EXECUTION_JOB_NOT_FOUND" ? 404 :
+      message === "CONVERSATION_NOT_FOUND" || message === "WORKFLOW_NOT_FOUND" || message === "APPROVAL_NOT_FOUND" ||
+      message === "EXECUTION_JOB_NOT_FOUND" || message === "NOTIFICATION_NOT_FOUND" ? 404 :
       message === "WORKFLOW_REVISION_CONFLICT" ? 409 : 422;
     if (status >= 500) {
       res.status(status).json({ error: status === 503 ? message : "INTERNAL_ERROR" });

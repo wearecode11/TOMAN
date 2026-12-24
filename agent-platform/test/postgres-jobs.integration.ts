@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { PostgresAgentJobQueue } from "../src/jobs.ts";
-import { PostgresAgentStore } from "../src/store.ts";
+import { PostgresAgentStore, type AgentNotification } from "../src/store.ts";
 import { WorkflowService, type WorkflowRecord } from "../src/workflows.ts";
 import type { AgentAuditEvent, Principal } from "../src/types.ts";
 
@@ -121,6 +121,7 @@ test("PostgreSQL WorkflowRecord compare-and-swap is atomic across independent st
   const firstStore = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: key });
   const secondStore = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: key });
   let createdWorkflowId: string | undefined;
+  const linkedNotificationIds = [randomUUID(), randomUUID()];
   const tenantId = "pg-workflow-tenant";
   const ownerId = "pg-workflow-owner";
   t.after(async () => {
@@ -132,6 +133,10 @@ test("PostgreSQL WorkflowRecord compare-and-swap is atomic across independent st
         [tenantId, ownerId, createdWorkflowId]
       );
     }
+    await admin.query(
+      "DELETE FROM toman_agent_records WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='notification' AND record_id=ANY($3::text[])",
+      [tenantId, ownerId, linkedNotificationIds]
+    );
     await admin.end();
   });
   await firstStore.initialize();
@@ -201,14 +206,32 @@ test("PostgreSQL WorkflowRecord compare-and-swap is atomic across independent st
     outcome: "success",
     createdAt: new Date().toISOString()
   });
+  const makeNotice = (id: string, title: string): AgentNotification => ({
+    id,
+    tenantId: actor.tenantId,
+    ownerId: actor.subject,
+    kind: "workflow.concurrent.writer",
+    title,
+    message: "Only the winning revision may publish its notification.",
+    resource: { type: "workflow", id: created.id, stepId: "first" },
+    createdAt: new Date().toISOString()
+  });
   const [writeA, writeB] = await Promise.all([
     firstStore.compareAndSwapWithAudit(
       actor.tenantId, actor.subject, "workflow", created.id, 1,
-      makeNext(snapshotA, "active", "worker_a"), makeAudit("workflow.concurrent.worker_a")
+      makeNext(snapshotA, "active", "worker_a"), makeAudit("workflow.concurrent.worker_a"),
+      { linkedRecords: [{
+        kind: "notification", id: linkedNotificationIds[0]!,
+        value: makeNotice(linkedNotificationIds[0]!, "Concurrent writer A")
+      }] }
     ),
     secondStore.compareAndSwapWithAudit(
       actor.tenantId, actor.subject, "workflow", created.id, 1,
-      makeNext(snapshotB, "cancelled", "worker_b"), makeAudit("workflow.concurrent.worker_b")
+      makeNext(snapshotB, "cancelled", "worker_b"), makeAudit("workflow.concurrent.worker_b"),
+      { linkedRecords: [{
+        kind: "notification", id: linkedNotificationIds[1]!,
+        value: makeNotice(linkedNotificationIds[1]!, "Concurrent writer B")
+      }] }
     )
   ]);
   assert.equal(Number(writeA) + Number(writeB), 1);
@@ -228,4 +251,20 @@ test("PostgreSQL WorkflowRecord compare-and-swap is atomic across independent st
   );
   assert.equal(audit.rowCount, 1);
 
+  const notifications = await firstStore.list<AgentNotification>(
+    actor.tenantId, actor.subject, "notification"
+  );
+  const linkedNotifications = notifications.filter((item) => item.resource.id === created.id);
+  assert.equal(linkedNotifications.length, 1);
+  assert.ok(linkedNotifications[0]?.title === "Concurrent writer A" ||
+    linkedNotifications[0]?.title === "Concurrent writer B");
+  const persistedNotification = await admin.query(
+    "SELECT payload_ciphertext FROM toman_agent_records WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='notification' AND record_id=$3",
+    [actor.tenantId, actor.subject, linkedNotifications[0]!.id]
+  );
+  assert.equal(persistedNotification.rowCount, 1);
+  assert.equal(
+    Buffer.from(persistedNotification.rows[0]!.payload_ciphertext).includes(Buffer.from(linkedNotifications[0]!.message)),
+    false
+  );
 });

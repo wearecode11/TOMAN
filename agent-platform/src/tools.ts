@@ -203,7 +203,16 @@ export class ToolRegistry {
                   description: { type: "string", minLength: 5, maxLength: 2000 },
                   actionClass: { type: "string", enum: ["read_only","draft_only","requires_human_approval","external"] },
                   dependsOn: { type: "array", items: { type: "string" } },
-                  requiredInputs: { type: "array", items: { type: "string" } }
+                  requiredInputs: { type: "array", items: { type: "string" } },
+                  retryPolicy: {
+                    type: "object",
+                    additionalProperties: false,
+                    properties: {
+                      maxAttempts: { type: "integer", minimum: 1, maximum: 10, default: 5 },
+                      initialDelayMs: { type: "integer", minimum: 250, maximum: 60000, default: 1000 },
+                      maxDelayMs: { type: "integer", minimum: 1000, maximum: 300000, default: 300000 }
+                    }
+                  }
                 },
                 required: ["id","title","description","actionClass"]
               }
