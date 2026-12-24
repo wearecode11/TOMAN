@@ -120,12 +120,14 @@ test("delegated A2A tasks persist, refresh and cancel with owner and consent con
       sent += 1;
       return remoteTask(TaskState.TASK_STATE_SUBMITTED, "Task accepted.");
     },
-    getTask: async ({ id }: { id: string }) => {
+    getTask: async ({ id, tenant }: { id: string; tenant: string }) => {
       assert.equal(id, "remote-task-1");
+      assert.equal(tenant, "");
       return current;
     },
-    cancelTask: async ({ id }: { id: string }) => {
+    cancelTask: async ({ id, tenant }: { id: string; tenant: string }) => {
       assert.equal(id, "remote-task-1");
+      assert.equal(tenant, "");
       canceled += 1;
       current = remoteTask(TaskState.TASK_STATE_CANCELED, "Cancellation accepted.");
       return current;
