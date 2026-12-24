@@ -666,6 +666,82 @@ export function mountMcp(
       }
     );
 
+    const delegationHandoffSchema = {
+      type: "object",
+      properties: {
+        integrationId: { type: "string", minLength: 3, maxLength: 80 },
+        task: { type: "string", minLength: 2, maxLength: 12_000 },
+        mandate: {
+          type: "object",
+          properties: {
+            purpose: { type: "string", minLength: 2, maxLength: 500 },
+            dataClasses: { type: "array", items: { type: "string", enum: ["public", "business_confidential", "personal_data"] }, minItems: 1, maxItems: 3 },
+            allowedOutputs: { type: "array", items: { type: "string", enum: ["analysis", "draft", "structured_data", "status_updates"] }, minItems: 1, maxItems: 4 },
+            expiresAt: { type: "string", minLength: 20, maxLength: 40 },
+            maxOutputCharacters: { type: "integer", minimum: 500, maximum: 32_000 }
+          },
+          required: ["purpose", "dataClasses", "allowedOutputs", "expiresAt", "maxOutputCharacters"],
+          additionalProperties: false
+        }
+      },
+      required: ["integrationId", "task", "mandate"],
+      additionalProperties: false
+    };
+    register(
+      "toman_a2a_handoff_create",
+      "Prepare an A2A delegation for secure owner review",
+      "Create a short-lived, one-time handoff for a task and proposed mandate. The task and mandate are stored server-side, bound to the authenticated tenant and owner, and are not placed in the URL. This tool does not sign, approve, or send the task to the remote agent. The user must open the returned first-party TOMAN URL, authenticate, review the exact payload, and explicitly sign and submit it in the browser.",
+      delegationHandoffSchema,
+      z.object({
+        integrationId: z.string().regex(/^[a-zA-Z0-9._-]{3,80}$/),
+        task: z.string().min(2).max(12_000),
+        mandate: z.object({
+          purpose: z.string().trim().min(2).max(500),
+          dataClasses: z.array(z.enum(["public", "business_confidential", "personal_data"])).min(1).max(3),
+          allowedOutputs: z.array(z.enum(["analysis", "draft", "structured_data", "status_updates"])).min(1).max(4),
+          expiresAt: z.string().min(20).max(40),
+          maxOutputCharacters: z.number().int().min(500).max(32_000)
+        }).strict()
+      }).strict(),
+      ["a2a:delegate"],
+      { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      async ({ integrationId, task, mandate }) => {
+        const handoff = await remoteA2A.createOwnerSigningHandoff(actor, {
+          integrationId: String(integrationId),
+          task: String(task),
+          mandate
+        });
+        const configuredPortal = process.env.AGENT_OWNER_PORTAL_URL;
+        if (!configuredPortal) throw new Error("AGENT_OWNER_PORTAL_URL_NOT_CONFIGURED");
+        const portal = new URL(configuredPortal);
+        if (portal.protocol !== "https:" || portal.username || portal.password || portal.search || portal.hash) {
+          throw new Error("AGENT_OWNER_PORTAL_URL must be an HTTPS URL without credentials, query or fragment");
+        }
+        portal.hash = "a2a?handoff=" + encodeURIComponent(handoff.handoffToken);
+        return {
+          ownerPortalUrl: portal.toString(),
+          expiresAt: handoff.expiresAt,
+          securityBoundary: "one_time_owner_bound_handoff_no_signature_no_remote_dispatch",
+          nextStep: "Open the TOMAN URL while signed in. TOMAN consumes the one-time handoff, shows the exact task and mandate for review, and requires a separate owner action to sign and send. The handoff token expires in three minutes and can be consumed once."
+        };
+      },
+      {
+        "openai/toolInvocation/invoking": "Preparing secure TOMAN owner-review handoff",
+        "openai/toolInvocation/invoked": "Secure TOMAN handoff is ready"
+      },
+      {
+        type: "object",
+        properties: {
+          ownerPortalUrl: { type: "string", format: "uri" },
+          expiresAt: { type: "string" },
+          securityBoundary: { type: "string" },
+          nextStep: { type: "string" }
+        },
+        required: ["ownerPortalUrl", "expiresAt", "securityBoundary", "nextStep"],
+        additionalProperties: false
+      }
+    );
+
     const taskLimitSchema = {
       type: "object",
       properties: { limit: { type: "integer", minimum: 1, maximum: 100 } },
