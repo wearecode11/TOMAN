@@ -228,12 +228,19 @@ test("remote A2A status responses cannot overwrite a delegation with a different
   const service = new RemoteA2AService(JSON.stringify([entry]), {
     AGENT_REMOTE_A2A_TOKEN_PARTNER: "secret"
   }, store, async () => client);
+  const signed = await signMandateForTest(service, actor, {
+    integrationId: "partner-agent",
+    task: "Review this draft contract.",
+    mandate: testMandate()
+  });
   const delegated = await service.delegate(actor, {
     integrationId: "partner-agent",
     task: "Review this draft contract.",
     confirmExternalDataSharing: true,
     confirmMandate: true,
-    mandate: testMandate()
+    mandate: testMandate(),
+    mandateNonce: signed.mandateNonce,
+    ownerSignature: signed.ownerSignature
   });
   await assert.rejects(() => service.refreshTask(actor, delegated.id), /REMOTE_A2A_TASK_ID_MISMATCH/);
   const unchanged = await service.getTask(actor, delegated.id);
