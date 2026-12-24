@@ -690,16 +690,6 @@ function appendCompensationForm(
     submit,
     cancel
   );
-  let reviewedMandate: {
-    purpose: string;
-    dataClasses: Array<"public" | "business_confidential" | "personal_data">;
-    allowedOutputs: Array<"analysis" | "draft" | "structured_data" | "status_updates">;
-    expiresAt: string;
-    maxOutputCharacters: number;
-  } | undefined;
-  let reviewedAgentId = "";
-  let reviewedTask = "";
-
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (submit.disabled) return;
@@ -1292,6 +1282,16 @@ async function openRemoteA2ACreationForm(): Promise<void> {
   close.addEventListener("click", () => { remoteTaskCreateForm.hidden = true; });
   actions.append(submit, close);
   form.append(actions);
+
+  let reviewedMandate: {
+    purpose: string;
+    dataClasses: Array<"public" | "business_confidential" | "personal_data">;
+    allowedOutputs: Array<"analysis" | "draft" | "structured_data" | "status_updates">;
+    expiresAt: string;
+    maxOutputCharacters: number;
+  } | undefined;
+  let reviewedAgentId = "";
+  let reviewedTask = "";
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
