@@ -382,3 +382,42 @@ test("A2A push callbacks use task-scoped Bearer auth, atomic replay protection a
   assert.equal(store.auditEvents().filter((event) => event.eventType.startsWith("a2a.remote_task.callback")).length, 4);
 });
 
+
+
+test("legacy A2A delegations remain readable and pollable without fabricated mandate fields", async () => {
+  const store = new MemoryAgentStore();
+  const legacyId = "legacy-delegation-1";
+  await store.put(actor.tenantId, actor.subject, "remote-a2a-delegation", legacyId, {
+    id: legacyId,
+    tenantId: actor.tenantId,
+    ownerId: actor.subject,
+    integrationId: entry.id,
+    remoteAgentName: entry.name,
+    remoteTaskId: "remote-task-1",
+    remoteContextId: "remote-context-1",
+    resourceType: "task",
+    state: "TASK_STATE_WORKING",
+    stateCategory: "working",
+    taskDigest: "legacy-digest",
+    outputText: [],
+    trust: "untrusted_external_agent_content",
+    sharingConsent: "explicitly_confirmed",
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString()
+  });
+  const service = new RemoteA2AService(JSON.stringify([entry]), {
+    AGENT_REMOTE_A2A_TOKEN_PARTNER: "secret"
+  }, store, async () => ({
+    getAgentCard: async () => ({ skills: [{ id: "contract-review", name: "Contract review" }] }),
+    sendMessage: async () => remoteTask(TaskState.TASK_STATE_SUBMITTED, "Not used."),
+    getTask: async () => remoteTask(TaskState.TASK_STATE_COMPLETED, "Legacy output."),
+    cancelTask: async () => remoteTask(TaskState.TASK_STATE_CANCELED, "Not used.")
+  }));
+  const listed = (await service.listTasks(actor)).tasks[0]!;
+  assert.equal(listed.id, legacyId);
+  assert.equal(listed.mandate, undefined);
+  const refreshed = await service.refreshTask(actor, legacyId);
+  assert.equal(refreshed.stateCategory, "completed");
+  assert.deepEqual(refreshed.outputText, ["Legacy output."]);
+  assert.equal(refreshed.mandateStatus, undefined);
+});
