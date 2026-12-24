@@ -138,7 +138,12 @@ External A2A agents are registered in `AGENT_REMOTE_A2A_REGISTRY_JSON`. Each ent
 
 Routes:
 - `GET /v1/integrations/a2a` — `a2a:read`
-- `POST /v1/integrations/a2a/:id/tasks` — `a2a:delegate`
+- `GET /v1/integrations/a2a/:id/preflight` — `a2a:read`; performs a live readiness check without submitting a task.
+- `GET /v1/integrations/a2a/mandate-keys/active` — `a2a:read`.
+- `POST /v1/integrations/a2a/mandate-keys/challenge` and `POST /v1/integrations/a2a/mandate-keys/register` — enroll the initial browser-owned P-256 key.
+- `POST /v1/integrations/a2a/mandate-keys/rotate/challenge` and `POST /v1/integrations/a2a/mandate-keys/rotate` — rotate it using proofs from both old and new keys.
+- `POST /v1/integrations/a2a/:id/tasks` — `a2a:delegate`.
+- `GET /v1/integrations/a2a/submission-attempts/:attemptId` — inspect an ambiguous outbound submission.
 
 Every delegation must include `confirmExternalDataSharing: true`; this confirms that the current task text is being sent to the named external agent. Do not send private counterparty strategy, personal data or legal evidence unless the user has authority and has explicitly approved that exact disclosure. The remote agent's result is marked as untrusted. A2A task submission does not grant the remote agent access to TOMAN APIs, conversations or files. The server uses an origin-bound authenticated fetch, blocks cross-origin requests/redirects and records an audit digest.
 
