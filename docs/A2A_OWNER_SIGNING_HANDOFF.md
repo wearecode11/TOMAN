@@ -2,7 +2,9 @@
 
 **Current provisional public host:** `https://toman.uptobox.online`  
 **Owner-key API:** `/v1/integrations/a2a/mandate-keys`  
-**MCP challenge tool:** `toman_a2a_owner_key_challenge`
+**MCP challenge tool:** `toman_a2a_owner_key_challenge`  
+**MCP delegation handoff tool:** `toman_a2a_handoff_create`  
+**Handoff consume API:** `POST /v1/integrations/a2a/handoffs/consume`
 
 ## Security objective
 
@@ -21,14 +23,16 @@ ChatGPT and other MCP clients may help prepare and explain an A2A delegation, bu
 
 ## First-party portal handoff
 
-- `AGENT_OWNER_PORTAL_URL` is an optional HTTPS environment variable pointing to the deployed first-party Agent UI origin/base path. The MCP challenge tool validates it and returns a `#a2a` URL.
-- The Agent UI opens the A2A workspace when loaded directly with `#a2a`, after the normal authenticated workspace bootstrap.
-- The URL fragment is only a navigation hint. No access token, task content, mandate, challenge message or private data is put in the URL. OAuth/session authentication remains required.
-- This is a one-way navigation handoff. A signed callback/deep-link return channel from TOMAN to ChatGPT is not implemented; ChatGPT can query the task status later through the authenticated MCP status/list tools.
-
+- \`AGENT_OWNER_PORTAL_URL\` is an HTTPS environment variable pointing to the deployed first-party Agent UI origin/base path. MCP validates it before creating a handoff.
+- For owner-key enrollment, \`toman_a2a_owner_key_challenge\` returns the plain \`#a2a\` workspace URL.
+- For delegation, \`toman_a2a_handoff_create\` stores the proposed task and mandate in the encrypted, tenant/owner-scoped server store and returns a URL of the form \`#a2a?handoff=<opaque-token>\`.
+- The opaque token contains 256 bits of randomness, is stored only as a SHA-256 digest, expires after three minutes, is bound to the authenticated tenant and owner, and is consumable exactly once. The task and mandate are never placed in the URL.
+- The Agent UI removes the fragment token from browser history before sending it in an authenticated POST to \`/v1/integrations/a2a/handoffs/consume\`. The API verifies owner binding and expiry, then atomically records consumption with \`putIfAbsent\`. A second consume or a different owner is rejected.
+- The browser fills the review form from the returned payload, but it does not sign or dispatch automatically. The owner must inspect the exact task and mandate and click through the separate review and signing step.
+- The URL is a navigation handoff, not a callback channel. ChatGPT can query task status through the authenticated A2A list/status tools after the owner submits the reviewed task. A signed callback/deep-link return channel is not implemented.
 ## MCP boundary
 
-The new `toman_a2a_owner_key_challenge` MCP tool is deliberately limited to challenge creation. It does not:
+The `toman_a2a_owner_key_challenge` MCP tool is deliberately limited to challenge creation. The `toman_a2a_handoff_create` tool only prepares a one-time browser handoff; it cannot sign, approve or dispatch. It does not:
 - generate, import, export or store a private key;
 - sign a challenge or mandate;
 - register a public key;
@@ -39,7 +43,7 @@ MCP does not receive a signature request that it can silently approve. The MCP-t
 
 ## Operational limitations
 
-- The first-party browser review/signing flow and navigation handoff route are implemented. A signed callback/deep-link return to ChatGPT is not implemented; the client must read the result through the authenticated A2A task status/list tools. Production domain configuration and deployment are still required.
+- The first-party browser review/signing flow and single-use, owner-bound MCP handoff are implemented. A signed callback/deep-link return to ChatGPT is not implemented; the client must read the result through the authenticated A2A task status/list tools. Production domain configuration and deployment are still required.
 - The currently enrolled key is P-256 Web Crypto based. Browser storage persistence, device migration, backup/recovery, hardware-wallet support, key rotation and revocation policy need separate implementation and review. Do not promise recovery if browser storage is cleared.
 - The first-party browser client must use a non-extractable private key where supported, store it only in an origin-scoped secure browser store, and never log key material. Existing enrollment tests use generated test keys and do not prove production browser storage security.
 - The signed mandate is scoped consent for A2A task delegation only. It does not authorize payments, TOMAN transfers, contract signatures, government filings, blockchain transactions or binding legal decisions.
