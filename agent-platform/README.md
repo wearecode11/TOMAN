@@ -10,6 +10,7 @@ This package is the first executable backend foundation for the TOMAN Agent Plat
 - Draft-only contract and general-document generation (letters, memos, reports, checklists, commercial offers, invoice drafts and meeting minutes). Generated Markdown artifacts are private per-user records encrypted in PostgreSQL at rest and retrievable through a scoped API. Approval-request creation records a human decision only; it does not execute a carrier booking, bank transfer, government filing, escrow release or blockchain transaction.
 - Private conversation attachments: PDF text extraction and UTF-8 TXT/Markdown/CSV/JSON extraction, file SHA-256, 8 MiB per file, five files per chat request and 100,000 extracted characters total. Original bytes and extracted text are stored inside the encrypted record payload. Scanned PDFs return `no_text` and require OCR/manual review; DOCX, image uploads and OCR are not supported in this initial version.
 - Tenant-owned conversation, private approval records and persistent workflow plans with ordered steps, dependencies, revision history, pause/resume/cancel and owner-reported progress.
+- Durable PostgreSQL execution queue with AES-256-GCM encrypted job payloads/results, idempotency constraints, atomic `FOR UPDATE SKIP LOCKED` claims, expiring worker leases/heartbeats, bounded retries and dead-letter states. Local development uses a non-durable in-memory queue.
 - PostgreSQL record storage with AES-256-GCM encrypted payloads, plus a non-persistent in-memory adapter for local development.
 - Tenant legal-source registry with publication/effective dates, document status, issuing authority, HTTPS source reference and SHA-256 content digest. Only sources explicitly marked active by a principal with `legal:sources:verify` are returned in legal search.
 - A2A v1.0 server endpoint and discovery card, using the official `@a2a-js/sdk` package.
@@ -22,7 +23,8 @@ This package is the first executable backend foundation for the TOMAN Agent Plat
 - No external LLM provider or credentials are configured by default. A single OpenAI-compatible provider remains supported; up to five ordered providers can be registered through `AGENT_AI_PROVIDERS_JSON`, with API keys resolved from named environment variables. Automatic failover is disabled unless `AGENT_AI_ALLOW_PROVIDER_FAILOVER=true` is set by an administrator. Per-data-classification routing, model evaluation and provider-specific contractual/privacy controls are not implemented.
 - Outbound MCP client and A2A delegation client foundations are implemented for administrator-registered integrations. MCP execution is read-only-only; A2A task submission requires explicit per-request data-sharing consent. No external partner is preconfigured or connected.
 - A2A inbound task records use the tenant/user-scoped AgentStore adapter; they persist in PostgreSQL mode and use the development memory adapter locally.
-- No real government, tax, bank, carrier, inspector or arbitration-provider integration is connected.
+- No real government, tax, bank, carrier, inspector or arbitration-provider integration is connected. No external `ActionExecutor` is registered in the repository runtime; dispatch therefore fails closed with `EXECUTOR_NOT_CONFIGURED` until an audited server-side adapter is added.
+- Approval dispatch and worker infrastructure are implemented, but worker execution is disabled by default. An embedding server must pass code-registered `ActionExecutor` implementations to `createAgentPlatform(env, executors)` and enable the worker pool. The stock `src/server.ts` entrypoint currently registers no external executor.
 - The Agent UI is a separate Vite client with a Persian ChatGPT-style conversational workspace, SSE token streaming, supported document attachments, specialist reports, citations and downloadable private Markdown artifacts. A full rich artifact editor/version compare and production SSO host integration are still pending.
 - No legal advice, legal opinion, binding signature, official filing or binding arbitral decision is produced by the model.
 
@@ -37,11 +39,16 @@ AGENT_PORT=8790
 AGENT_DEV_BEARER_TOKEN=replace-with-a-long-local-only-token
 AGENT_DEV_TENANT_ID=local-development
 AGENT_DEV_SUBJECT=local-user
-AGENT_DEV_SCOPES=agent:chat agent:read legal:read legal:sources:write legal:sources:verify contracts:draft actions:request approval:read approval:decide workflow:create workflow:read workflow:write tax:read commerce:read logistics:read disputes:read admin:read
+AGENT_DEV_SCOPES=agent:chat agent:read legal:read legal:sources:write legal:sources:verify contracts:draft actions:request approval:read approval:decide actions:execute execution:read workflow:create workflow:read workflow:write tax:read commerce:read logistics:read disputes:read admin:read
 AGENT_AI_BASE_URL=https://your-approved-provider.example/v1
 AGENT_AI_API_KEY=secret-from-your-local-secret-manager
 AGENT_AI_MODEL=your-chat-model
 AGENT_AI_TIMEOUT_MS=45000
+# Worker execution remains disabled until audited ActionExecutor adapters are registered in server code.
+AGENT_WORKER_ENABLED=false
+AGENT_WORKER_CONCURRENCY=2
+AGENT_WORKER_LEASE_MS=30000
+AGENT_WORKER_POLL_MS=1000
 # Optional multi-provider registry (alternative to the single-provider variables above):
 # AGENT_AI_PROVIDERS_JSON=[{"id":"primary","baseUrl":"https://primary.example/v1","apiKeyEnv":"AGENT_AI_PRIMARY_KEY","model":"primary-model"},{"id":"backup","baseUrl":"https://backup.example/v1","apiKeyEnv":"AGENT_AI_BACKUP_KEY","model":"backup-model"}]
 # AGENT_AI_PRIMARY_KEY=inject-from-secret-manager
@@ -116,7 +123,7 @@ These integrations are disabled unless explicitly registered and the relevant to
 
 ## Database migration
 
-Apply `migrations/001_agent_platform.sql` before production runtime. The application currently also ensures the tables exist on startup for initial development. Use a migration role for schema changes; the runtime DB role should have only required SELECT/INSERT/UPDATE privileges.
+Apply `migrations/001_agent_platform.sql` and `migrations/002_agent_execution.sql` before production runtime. The application currently also ensures the tables exist on startup for initial development. Use a migration role for schema changes; the runtime DB role should have only required SELECT/INSERT/UPDATE privileges. `toman_agent_jobs` stores only operational metadata in clear text; encrypted payload/result blobs use the same AES-256-GCM key configuration as AgentStore.
 
 ## Run locally
 
@@ -145,7 +152,9 @@ Default development listener: `http://127.0.0.1:8790`.
 - `POST /v1/conversations/:id/attachments?fileName=...` — `attachments:write`, raw `application/octet-stream` body and `x-file-mime` header
 - `GET /v1/conversations/:id/attachments` — `attachments:read`
 - `GET /v1/approvals` — `approval:read`
-- `POST /v1/approvals/:id/approve` and `/reject` — `approval:decide`
+- `POST /v1/approvals/:id/approve` and `/reject` — `approval:decide`; approval alone never executes an action.
+- `POST /v1/approvals/:id/dispatch` — `actions:execute`, queues a still-valid approved record for a server-registered executor; requires an enabled Worker pool.
+- `GET /v1/execution/jobs/:id` and `GET /v1/execution/capabilities` — `execution:read`, owner-scoped job status/capability metadata.
 - `GET /v1/legal/sources/search?q=...` — `legal:read`
 - `POST /v1/legal/sources` — `legal:sources:write`; marking a source active additionally requires `legal:sources:verify`
 
@@ -154,6 +163,14 @@ Workflow plans can also be created from chat through the `workflow_plan_create` 
 Every route requires a bearer token. Legal source search only queries this tenant's curated registry. A missing result means the current tenant corpus does not contain a matching approved record; it does not mean no law exists.
 
 The streaming endpoint sends actual provider text deltas as they arrive. If a configured provider does not implement streaming, the server emits its completed response as one delta. Ordered provider failover is available only when explicitly enabled; a streaming request never switches providers after any text has been emitted.
+
+## Durable execution queue and Execution Gateway
+
+The approval path has three separate operations: (1) a principal creates an approval request, (2) a principal with `approval:decide` approves the exact persisted request, and (3) a principal with `actions:execute` explicitly dispatches it. Dispatch is rejected if the approval is pending/rejected/expired or if no matching server-registered executor exists. The approval digest binds its tenant, owner, tool name, risk, parameters, decision and expiry; the worker recomputes this digest immediately before calling the adapter.
+
+The queue uses PostgreSQL in production and encrypts job payload/result JSON with AES-256-GCM. Unique `(tenant, owner, job type, idempotency key)` constraints prevent duplicate enqueue; `SKIP LOCKED` claims, worker leases, heartbeats and lease expiry support multi-worker processing/recovery. Delivery is **at least once**, not exactly once: any external adapter must use the supplied idempotency key with the destination system and must be designed for safe replays. Only explicitly typed `RetryableExecutionError` failures are retried with bounded exponential delay; unknown errors fail closed. Exhausted retries enter `dead` state. Job/audit APIs expose status without exposing secrets.
+
+Worker execution is off by default. `AGENT_WORKER_ENABLED=true` requires at least one executor registered in code using `createAgentPlatform(env, executors)`; the stock main entrypoint intentionally registers none. The repository currently ships no real bank, government, tax, carrier, arbitration or blockchain executor. Until an audited adapter is registered and its required signature/consent checks are implemented, `/dispatch` returns `EXECUTOR_NOT_CONFIGURED` and nothing external is sent.
 
 ## Document attachments
 
@@ -174,9 +191,9 @@ Contract and document draft tools return draft-only Markdown. The orchestrator v
 - API credentials are server-side environment secrets, not UI input fields.
 - Tool execution is allowlisted and scope-checked. Model-supplied tool arguments are parsed and validated before execution.
 - Retrieved content is untrusted data and cannot grant tools or scopes.
-- External action requests create approval records. An approval does not execute the action. Workflow plans persist a manual progress state machine only; there is no background worker, automatic retry queue or external-action executor yet. A future executor must re-check current permissions and exact immutable parameters and require a transaction-specific wallet/authorized-service signature.
+- External action requests create approval records. Approval does not itself execute an action. A durable PostgreSQL queue, lease-based Worker pool and approval-bound Execution Gateway now exist. No external executor is registered by default; dispatch fails closed until an audited server-side adapter exists. Adapters must re-check current permissions and exact immutable parameters, honor approval expiry, use job idempotency keys and require transaction-specific wallet/authorized-service signatures.
 - Conversation records are scoped by tenant and user. The curated legal corpus is shared within a tenant. Private counterparty evidence and strategy are not shared by the default conversation API.
-- The initial in-memory storage mode is for development only; production startup requires PostgreSQL.
+- The initial in-memory AgentStore and JobQueue modes are for development only; production startup requires PostgreSQL. Job delivery is at least once; adapter idempotency is mandatory.
 - In-memory A2A tasks are not durable. Production A2A task persistence and push-notification storage need to be implemented before relying on long-running delegated tasks.
-- Add a production KMS, key rotation, TLS ingress, WAF, shared rate limiter, immutable audit export, backups, retention/deletion workflow, malware scanning for future uploads, SSO integration and threat-model review before handling real legal/evidence material.
+- Add a production KMS/key rotation, TLS ingress, WAF, shared rate limiter, immutable audit export, backups, retention/deletion workflow, malware scanning for future uploads, SSO integration and threat-model review before handling real legal/evidence material. Add reviewed idempotent adapters and incident/reconciliation runbooks before enabling live execution.
 - Independent security audit and qualified jurisdictional legal review remain required.

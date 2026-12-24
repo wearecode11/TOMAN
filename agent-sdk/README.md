@@ -28,7 +28,7 @@ for await (const event of client.chatStream({ message: "شرایط قراردا�
 
 The SDK `chatStream()` method consumes `/v1/agent/chat/stream` and yields typed `delta` and `complete` events. Pass an optional `AbortSignal` as the second argument to cancel a request. The final `complete` event contains the same structured result shape as `chat()`.
 
-Approving an action changes the approval record only. It does not itself execute a bank, government, carrier or blockchain action. Those systems require a separate authorized executor and transaction-specific signature.
+Approving an action changes the approval record only. It does not itself execute a bank, government, carrier or blockchain action. The SDK exposes a separate `dispatchApproval(id)` call and `getExecutionJob(id)` status read; dispatch requires the `actions:execute` scope and a live server Worker plus a code-registered adapter. `getExecutionCapabilities()` reports whether the Worker is enabled and which server adapter names are registered. No real external adapter is registered by this repository yet.
 
 The `chat()` response includes artifact metadata for generated drafts. Retrieve the private artifact body with `getArtifact(id)`; the API enforces the `artifacts:read` scope and tenant/user ownership. Draft artifacts are not official filings or signed contracts.
 
@@ -52,7 +52,20 @@ await client.updateWorkflowStep(workflow.id, "review", {
 });
 ```
 
-Available methods: `createWorkflow`, `listWorkflows`, `getWorkflow`, `activateWorkflow`, `pauseWorkflow`, `resumeWorkflow`, `cancelWorkflow` and `updateWorkflowStep`. A step marked `completed_reported` records an owner-reported statement, not independent evidence. Durable worker queues, multi-worker compare-and-swap updates and external action execution remain future production work.
+Available methods: `createWorkflow`, `listWorkflows`, `getWorkflow`, `activateWorkflow`, `pauseWorkflow`, `resumeWorkflow`, `cancelWorkflow` and `updateWorkflowStep`. A step marked `completed_reported` records an owner-reported statement, not independent evidence. The workflow plan state is separate from the durable approved-action queue. The queue uses PostgreSQL encrypted payload/result storage, idempotency keys, lease-based claims, bounded retries and dead-letter states. Queue delivery is at least once, so every external adapter must honor the supplied idempotency key. The stock service registers no external executor; enabling a worker without a code-registered adapter fails startup.
+
+## Approved-action execution
+
+```ts
+const capabilities = await client.getExecutionCapabilities();
+if (capabilities.workerEnabled && capabilities.registeredExecutors.includes("carrier_booking")) {
+  const queued = await client.dispatchApproval(approvalId);
+  const current = await client.getExecutionJob(queued.job.id);
+  console.log(current.job.status);
+}
+```
+
+This explicit dispatch is a separate step after approval. The server verifies the immutable approval digest again before the adapter runs. The queue is at-least-once; an external adapter must be idempotent and use the provided idempotency key. The SDK does not implement or configure an external executor.
 
 ## Document attachments
 
