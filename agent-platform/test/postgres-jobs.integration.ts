@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { PostgresAgentJobQueue } from "../src/jobs.ts";
-import { PostgresAgentStore, type AgentNotification } from "../src/store.ts";
+import { PostgresAgentStore } from "../src/store.ts";
+import type { AgentNotification } from "../src/notifications.ts";
 import { WorkflowService, type WorkflowRecord } from "../src/workflows.ts";
 import type { AgentAuditEvent, Principal } from "../src/types.ts";
 
