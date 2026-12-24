@@ -1450,7 +1450,7 @@ async function openRemoteA2ACreationForm(prefill?: A2ADelegationHandoffPayload):
       if (prefill) {
         try {
           await request<{ recorded: true; delegationId: string }>(
-            \`/v1/integrations/a2a/handoffs/\${encodeURIComponent(prefill.handoffId)}/result\`,
+            `/v1/integrations/a2a/handoffs/${encodeURIComponent(prefill.handoffId)}/result`,
             { method: "POST", body: JSON.stringify({ delegationId: result.delegationId }) }
           );
         } catch {
@@ -1460,7 +1460,7 @@ async function openRemoteA2ACreationForm(prefill?: A2ADelegationHandoffPayload):
       }
       remoteTaskCreateForm.hidden = true;
       remoteTasksList.prepend(element("p", "approval-result",
-        \`واگذاری ثبت شد · شناسهٔ TOMAN: \${result.delegationId} · شناسهٔ راه دور: \${result.remoteTaskId} · Push: \${result.pushNotifications}\`));
+        `واگذاری ثبت شد · شناسهٔ TOMAN: ${result.delegationId} · شناسهٔ راه دور: ${result.remoteTaskId} · Push: ${result.pushNotifications}`));
       if (!handoffResultLinked) {
         remoteTasksList.prepend(element("p", "approval-error",
           "واگذاری ثبت شده است، اما اتصال نتیجه به درخواست ChatGPT انجام نشد. شناسهٔ TOMAN را برای پیگیری نگه دارید."));
