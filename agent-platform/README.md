@@ -75,7 +75,7 @@ Production requires a HTTPS JWKS endpoint, issuer, audience, PostgreSQL and a 32
 
 ### A2A and MCP
 
-Current provisional deployment hostname and production acceptance checklist: [TOMAN MCP deployment runbook](../docs/TOMAN_MCP_DEPLOYMENT.md). Current MCP resource: `https://toman.uptobox.online/mcp`.
+Current provisional deployment hostname and production acceptance checklist: [TOMAN MCP deployment runbook](../docs/TOMAN_MCP_DEPLOYMENT.md). Current MCP resource: `https://toman.uptobox.online/mcp`. Owner-key challenge and browser signing boundary: [A2A owner-signing handoff](../docs/A2A_OWNER_SIGNING_HANDOFF.md).
 
 A2A discovery and authenticated RPC/HTTP+JSON routes are mounted when `AGENT_PUBLIC_BASE_URL` is set:
 - Agent Card: `/.well-known/agent-card.json`
