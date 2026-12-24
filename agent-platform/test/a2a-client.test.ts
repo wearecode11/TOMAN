@@ -1455,6 +1455,23 @@ test("tenant A2A registry is visible per tenant but only active records are dele
   assert.equal(catalog.length, 1);
   assert.equal(catalog[0]?.id, registration.id);
   assert.equal(catalog[0]?.enabled, false);
+  const adminActor: Principal = {
+    ...actor,
+    scopes: [...actor.scopes, "a2a:admin"],
+    roles: ["tenant_admin"]
+  };
+  await assert.rejects(
+    () => service.preflightRegistered(actor, registration.id),
+    /A2A_TENANT_ADMIN_REQUIRED/
+  );
+  const preflight = await service.preflightRegistered(adminActor, registration.id);
+  assert.equal(preflight.ready, false);
+  assert.ok(preflight.blockers.includes("REMOTE_AGENT_CREDENTIAL_MISSING"));
+  const stillRegistered = await store.get<typeof registration>(
+    actor.tenantId, "__tenant_a2a_registry__", "tenant-a2a-registration", registration.id
+  );
+  assert.equal(stillRegistered?.enabled, false);
+  assert.equal(stillRegistered?.status, "registered_not_activated");
   await assert.rejects(
     () => service.createOwnerSigningHandoff(actor, {
       integrationId: registration.id,
