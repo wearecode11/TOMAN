@@ -316,6 +316,7 @@ test("A2A browser handoff is tenant-bound, short-lived and consumable exactly on
   const expiredRecord = await store.get<Record<string, unknown>>(
     actor.tenantId, actor.subject, "a2a-delegation-handoff", expiredHandoff.handoffId
   );
+  assert.ok(expiredRecord);
   await store.put(actor.tenantId, actor.subject, "a2a-delegation-handoff", expiredHandoff.handoffId, {
     ...expiredRecord,
     expiresAt: new Date(Date.now() - 1_000).toISOString()
