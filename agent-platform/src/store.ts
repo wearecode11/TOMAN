@@ -126,6 +126,13 @@ export interface AgentStore {
   >;
   commitRemoteA2ATaskSync(input: RemoteA2ATaskSyncCommitInput): Promise<"updated" | "revoked">;
   revokeRemoteA2AMandate(input: RemoteA2AMandateRevocationCommitInput): Promise<"revoked" | "already_revoked">;
+  rotateA2AOwnerSigningKey(input: {
+    tenantId: string;
+    ownerId: string;
+    expectedKeyId: string;
+    nextKey: unknown;
+    audit: AgentAuditEvent;
+  }): Promise<"rotated" | "conflict" | "not_found">;
   appendAudit(event: AgentAuditEvent): Promise<void>;
   close(): Promise<void>;
 }
@@ -430,6 +437,25 @@ export class MemoryAgentStore implements AgentStore {
     }
     this.audit.push(structuredClone(input.audit));
     return "revoked";
+  }
+
+  async rotateA2AOwnerSigningKey(input: {
+    tenantId: string; ownerId: string; expectedKeyId: string; nextKey: unknown; audit: AgentAuditEvent;
+  }): Promise<"rotated" | "conflict" | "not_found"> {
+    const key = recordKey(input.tenantId, input.ownerId, "a2a-owner-signing-key", "active");
+    const current = this.records.get(key) as { keyId?: unknown; tenantId?: unknown; ownerId?: unknown } | undefined;
+    if (!current) return "not_found";
+    if (current.tenantId !== input.tenantId || current.ownerId !== input.ownerId ||
+        current.keyId !== input.expectedKeyId) return "conflict";
+    const next = input.nextKey as { keyId?: unknown; tenantId?: unknown; ownerId?: unknown; id?: unknown };
+    if (next.id !== "active" || next.tenantId !== input.tenantId || next.ownerId !== input.ownerId ||
+        typeof next.keyId !== "string" || input.audit.tenantId !== input.tenantId ||
+        input.audit.actorId !== input.ownerId || input.audit.targetId !== next.keyId) {
+      throw new Error("INVALID_A2A_OWNER_KEY_ROTATION");
+    }
+    this.records.set(key, structuredClone(input.nextKey));
+    this.audit.push(structuredClone(input.audit));
+    return "rotated";
   }
 
   async appendAudit(event: AgentAuditEvent): Promise<void> {
@@ -1130,6 +1156,48 @@ export class PostgresAgentStore implements AgentStore {
     } finally {
       client.release();
     }
+  }
+
+  async rotateA2AOwnerSigningKey(input: {
+    tenantId: string; ownerId: string; expectedKeyId: string; nextKey: unknown; audit: AgentAuditEvent;
+  }): Promise<"rotated" | "conflict" | "not_found"> {
+    const next = input.nextKey as { id?: unknown; tenantId?: unknown; ownerId?: unknown; keyId?: unknown };
+    if (next.id !== "active" || next.tenantId !== input.tenantId || next.ownerId !== input.ownerId ||
+        typeof next.keyId !== "string" || input.audit.tenantId !== input.tenantId ||
+        input.audit.actorId !== input.ownerId || input.audit.targetId !== next.keyId) {
+      throw new Error("INVALID_A2A_OWNER_KEY_ROTATION");
+    }
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const selected = await client.query(
+        "SELECT payload_ciphertext, payload_iv, payload_tag FROM toman_agent_records WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='a2a-owner-signing-key' AND record_id='active' FOR UPDATE",
+        [input.tenantId, input.ownerId]
+      );
+      const row = selected.rows[0] as { payload_ciphertext: Buffer; payload_iv: Buffer; payload_tag: Buffer } | undefined;
+      if (!row) { await client.query("ROLLBACK"); return "not_found"; }
+      const current = this.open<{ keyId?: unknown; tenantId?: unknown; ownerId?: unknown }>(row);
+      if (current.tenantId !== input.tenantId || current.ownerId !== input.ownerId ||
+          current.keyId !== input.expectedKeyId) {
+        await client.query("ROLLBACK");
+        return "conflict";
+      }
+      const sealed = this.seal(input.nextKey);
+      await client.query(
+        "UPDATE toman_agent_records SET payload_ciphertext=$5, payload_iv=$6, payload_tag=$7, updated_at=now() WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='a2a-owner-signing-key' AND record_id='active'",
+        [input.tenantId, input.ownerId, "a2a-owner-signing-key", "active", sealed.ciphertext, sealed.iv, sealed.tag]
+      );
+      await client.query(
+        "INSERT INTO toman_agent_audit (event_id,tenant_id,actor_id,agent_id,event_type,target_id,input_digest,outcome,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+        [input.audit.id,input.audit.tenantId,input.audit.actorId,input.audit.agentId,input.audit.eventType,
+         input.audit.targetId ?? null,input.audit.inputDigest ?? null,input.audit.outcome,input.audit.createdAt]
+      );
+      await client.query("COMMIT");
+      return "rotated";
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally { client.release(); }
   }
 
   async appendAudit(event: AgentAuditEvent): Promise<void> {
