@@ -85,7 +85,23 @@ type RemoteA2ATask = {
   stateCategory: "submitted" | "working" | "input_required" | "completed" | "canceled" | "failed" | "rejected" | "unknown" | "message";
   mandate?: RemoteA2AMandate;
   mandateDigest?: string;
-  mandateStatus?: "owner_confirmed_local_policy" | "expired";
+  mandateStatus?: "owner_signed" | "owner_confirmed_local_policy" | "expired" | "revoked";
+  mandateSignature?: {
+    algorithm: "ECDSA-P256-SHA256";
+    keyId: string;
+    nonce: string;
+    signature: string;
+    signedAt: string;
+    signedPayloadDigest: string;
+  };
+  mandateRevocation?: {
+    algorithm: "ECDSA-P256-SHA256";
+    keyId: string;
+    signature: string;
+    revokedAt: string;
+    signedPayloadDigest: string;
+  };
+  revokedAt?: string;
   outputText: string[];
   trust: "untrusted_external_agent_content";
   sharingConsent: "explicitly_confirmed";
