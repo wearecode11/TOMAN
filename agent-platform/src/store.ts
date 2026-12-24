@@ -20,6 +20,22 @@ export interface RemoteA2AMandateRevocationCommitInput {
   audit: AgentAuditEvent;
 }
 
+export interface RemoteA2ATaskSyncCommitInput {
+  tenantId: string;
+  ownerId: string;
+  delegationId: string;
+  expectedRemoteTaskId: string;
+  patch: {
+    state: string;
+    stateCategory: string;
+    outputText?: string[];
+    mandateStatus?: "expired";
+    updatedAt: string;
+    lastSyncedAt: string;
+  };
+  audit: AgentAuditEvent;
+}
+
 export interface RemoteA2ACallbackCommitInput {
   tenantId: string;
   ownerId: string;
