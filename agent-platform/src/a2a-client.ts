@@ -259,75 +259,66 @@ type ParsedA2APushEvent = {
 
 function parseA2APushEvent(body: unknown, maximumCharacters: number): ParsedA2APushEvent {
   if (!isRecord(body)) throw new Error("A2A_CALLBACK_INVALID_PAYLOAD");
-  let value: unknown = body;
-  if (isRecord(body.payload)) value = body.payload;
+  let value: unknown = isRecord(body.payload) ? body.payload : body;
   if (!isRecord(value)) throw new Error("A2A_CALLBACK_INVALID_PAYLOAD");
 
+  let caseName: string | undefined;
   if (typeof value.$case === "string" && "value" in value) {
-    const caseName = value.$case;
+    caseName = value.$case;
     value = value.value;
-    if (!isRecord(value)) throw new Error("A2A_CALLBACK_INVALID_PAYLOAD");
-    if (caseName === "task") {
-      const task = value;
-      if (typeof task.id !== "string" || !isRecord(task.status)) throw new Error("A2A_CALLBACK_INVALID_TASK");
-      const timestamp = typeof task.status.timestamp === "string" ? task.status.timestamp : undefined;
-      return {
-        eventType: "task",
-        taskId: task.id,
-        state: stateName(task),
-        ...(timestamp ? { timestamp } : {}),
-        outputText: collectText(task, maximumCharacters)
-      };
+  } else {
+    const wireCases = ["task", "message", "statusUpdate", "artifactUpdate"]
+      .filter((name) => name in value);
+    if (wireCases.length > 1) throw new Error("A2A_CALLBACK_INVALID_ONEOF");
+    if (wireCases.length === 1) {
+      caseName = wireCases[0];
+      value = value[caseName!];
     }
-    if (caseName === "statusUpdate") {
-      const event = value;
-      if (typeof event.taskId !== "string" || !isRecord(event.status)) throw new Error("A2A_CALLBACK_INVALID_STATUS");
-      const timestamp = typeof event.status.timestamp === "string" ? event.status.timestamp : undefined;
-      return {
-        eventType: "statusUpdate",
-        taskId: event.taskId,
-        state: stateName({ status: event.status }),
-        ...(timestamp ? { timestamp } : {})
-      };
-    }
-    if (caseName === "artifactUpdate") {
-      const event = value;
-      if (typeof event.taskId !== "string" || !isRecord(event.artifact)) throw new Error("A2A_CALLBACK_INVALID_ARTIFACT");
-      return {
-        eventType: "artifactUpdate",
-        taskId: event.taskId,
-        outputText: collectText({ artifact: event.artifact }, maximumCharacters),
-        ...(event.append === true ? { appendOutputText: true } : {})
-      };
-    }
-    throw new Error("A2A_CALLBACK_EVENT_UNSUPPORTED");
   }
+  if (!isRecord(value)) throw new Error("A2A_CALLBACK_INVALID_PAYLOAD");
 
-  if (typeof value.id === "string" && isRecord(value.status)) {
-    const timestamp = typeof value.status.timestamp === "string" ? value.status.timestamp : undefined;
+  if (caseName === "task" || (caseName === undefined && typeof value.id === "string" && isRecord(value.status))) {
+    const task = value;
+    if (typeof task.id !== "string" || !isRecord(task.status)) throw new Error("A2A_CALLBACK_INVALID_TASK");
+    const timestamp = typeof task.status.timestamp === "string" ? task.status.timestamp : undefined;
     return {
       eventType: "task",
-      taskId: value.id,
-      state: stateName(value),
+      taskId: task.id,
+      state: stateName(task),
       ...(timestamp ? { timestamp } : {}),
-      outputText: collectText(value, maximumCharacters)
+      outputText: collectText(task, maximumCharacters)
     };
   }
-  if (typeof value.taskId === "string" && isRecord(value.status)) {
-    const timestamp = typeof value.status.timestamp === "string" ? value.status.timestamp : undefined;
+  if (caseName === "statusUpdate" || (caseName === undefined && typeof value.taskId === "string" && isRecord(value.status))) {
+    const event = value;
+    if (typeof event.taskId !== "string" || !isRecord(event.status)) throw new Error("A2A_CALLBACK_INVALID_STATUS");
+    const timestamp = typeof event.status.timestamp === "string" ? event.status.timestamp : undefined;
     return {
       eventType: "statusUpdate",
-      taskId: value.taskId,
-      state: stateName({ status: value.status }),
+      taskId: event.taskId,
+      state: stateName({ status: event.status }),
       ...(timestamp ? { timestamp } : {})
     };
   }
-  if (typeof value.taskId === "string" && isRecord(value.artifact)) {
+  if (caseName === "artifactUpdate" || (caseName === undefined && typeof value.taskId === "string" && isRecord(value.artifact))) {
+    const event = value;
+    if (typeof event.taskId !== "string" || !isRecord(event.artifact)) throw new Error("A2A_CALLBACK_INVALID_ARTIFACT");
     return {
       eventType: "artifactUpdate",
-      taskId: value.taskId,
-      outputText: collectText({ artifact: value.artifact }, maximumCharacters),
-      ...(value.append === true ? { appendOutputText: true } : {})
+      taskId: event.taskId,
+      outputText: collectText({ artifact: event.artifact }, maximumCharacters),
+      ...(event.append === true ? { appendOutputText: true } : {})
+    };
+  }
+  if (caseName === "message") {
+    const message = value;
+    if (typeof message.taskId !== "string" || !message.taskId) {
+      throw new Error("A2A_CALLBACK_MESSAGE_WITHOUT_TASK_ID");
+    }
+    return {
+      eventType: "message",
+      taskId: message.taskId,
+      outputText: collectText(message, maximumCharacters)
     };
   }
   throw new Error("A2A_CALLBACK_EVENT_UNSUPPORTED");
