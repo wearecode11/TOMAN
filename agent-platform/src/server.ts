@@ -641,12 +641,15 @@ export async function createAgentPlatform(
   app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (res.headersSent) return;
     const message = error instanceof Error ? error.message : "INTERNAL_ERROR";
-    const status = error instanceof AuthenticationError ? 401 :
+    const status = error instanceof AuthenticationError || message === "REMOTE_A2A_CALLBACK_UNAUTHORIZED" ? 401 :
       message.startsWith("INSUFFICIENT_SCOPE") ? 403 :
-      message === "MODEL_PROVIDER_NOT_CONFIGURED" || message === "EXECUTOR_NOT_CONFIGURED" || message === "EXECUTION_WORKER_DISABLED" ? 503 :
+      message === "REMOTE_A2A_CALLBACK_NOT_FOUND" || message === "REMOTE_A2A_CALLBACK_BINDING_NOT_FOUND" ||
       message === "CONVERSATION_NOT_FOUND" || message === "WORKFLOW_NOT_FOUND" || message === "APPROVAL_NOT_FOUND" ||
       message === "EXECUTION_JOB_NOT_FOUND" || message === "NOTIFICATION_NOT_FOUND" ? 404 :
-      message === "WORKFLOW_REVISION_CONFLICT" ? 409 : 422;
+      message === "REMOTE_A2A_CALLBACK_EXPIRED" ? 410 :
+      message === "REMOTE_A2A_CALLBACK_TASK_ID_MISMATCH" || message === "WORKFLOW_REVISION_CONFLICT" ? 409 :
+      message === "MODEL_PROVIDER_NOT_CONFIGURED" || message === "EXECUTOR_NOT_CONFIGURED" || message === "EXECUTION_WORKER_DISABLED" ? 503 :
+      422;
     if (status >= 500) {
       res.status(status).json({ error: status === 503 ? message : "INTERNAL_ERROR" });
     } else {
