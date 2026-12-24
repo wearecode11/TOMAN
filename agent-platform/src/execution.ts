@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { PendingApproval, Principal } from "./types.ts";
 import type { AgentJob, AgentJobQueue } from "./jobs.ts";
-import { WorkflowService } from "./workflows.ts";
 import type { AgentStore } from "./store.ts";
 
 export interface ActionExecutionContext {

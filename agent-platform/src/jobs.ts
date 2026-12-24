@@ -282,7 +282,7 @@ export class PostgresAgentJobQueue implements AgentJobQueue {
       const selected = await client.query(
         `SELECT * FROM toman_agent_jobs WHERE attempts < max_attempts AND
           ((status='queued' AND run_at <= now()) OR (status='running' AND lease_expires_at <= now()))
-          ORDER BY run_at ASC,created_at ASC FOR UPDATE SKIP LOCKED LIMIT 1`
+          ORDER BY run_at ASC,created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED`
       );
       const row = selected.rows[0] as DbJobRow | undefined;
       if (!row) { await client.query("COMMIT"); return undefined; }
