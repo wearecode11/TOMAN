@@ -116,7 +116,7 @@ function readResponse(response: IncomingMessage): Promise<Buffer> {
 
 export async function safeRemoteA2AFetch(
   input: RequestInfo | URL,
-  init: RequestInit = {},
+  init: RequestInit,
   token: string,
   timeoutMs = 30_000
 ): Promise<Response> {
