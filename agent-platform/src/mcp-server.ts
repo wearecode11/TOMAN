@@ -706,17 +706,17 @@ export function mountMcp(
       ["a2a:delegate"],
       { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       async ({ integrationId, task, mandate }) => {
-        const handoff = await remoteA2A.createOwnerSigningHandoff(actor, {
-          integrationId: String(integrationId),
-          task: String(task),
-          mandate
-        });
         const configuredPortal = process.env.AGENT_OWNER_PORTAL_URL;
         if (!configuredPortal) throw new Error("AGENT_OWNER_PORTAL_URL_NOT_CONFIGURED");
         const portal = new URL(configuredPortal);
         if (portal.protocol !== "https:" || portal.username || portal.password || portal.search || portal.hash) {
           throw new Error("AGENT_OWNER_PORTAL_URL must be an HTTPS URL without credentials, query or fragment");
         }
+        const handoff = await remoteA2A.createOwnerSigningHandoff(actor, {
+          integrationId: String(integrationId),
+          task: String(task),
+          mandate
+        });
         portal.hash = "a2a?handoff=" + encodeURIComponent(handoff.handoffToken);
         return {
           ownerPortalUrl: portal.toString(),
