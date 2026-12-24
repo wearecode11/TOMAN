@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { AgentAuditEvent, Principal } from "./types.ts";
+import type { AgentAuditEvent, PendingApproval, Principal } from "./types.ts";
 import type { AgentStore } from "./store.ts";
 
 export type WorkflowStatus = "draft" | "active" | "paused" | "completed_reported" | "cancelled";
@@ -31,6 +31,7 @@ export interface WorkflowStep {
   updatedAt: string;
   completionNote?: string;
   completionBasis?: "owner_reported";
+  approvalId?: string;
   blockedReason?: string;
 }
 
@@ -225,7 +226,8 @@ export class WorkflowService {
     if (!actor.scopes.includes("workflow:write")) throw new Error("INSUFFICIENT_SCOPE:workflow:write");
     const request = z.object({
       status: z.enum(["in_progress", "waiting_for_user", "waiting_for_approval", "blocked", "completed_reported"]),
-      note: z.string().trim().min(3).max(2_000).optional()
+      note: z.string().trim().min(3).max(2_000).optional(),
+      approvalId: z.string().uuid().optional()
     }).parse(input);
     const workflow = await this.get(actor, workflowId);
     if (workflow.status !== "active") throw new Error("WORKFLOW_NOT_ACTIVE");
@@ -242,7 +244,18 @@ export class WorkflowService {
     }
 
     if (request.status === "in_progress") {
-      if (!["pending", "waiting_for_user", "blocked"].includes(step.status)) {
+      if (step.status === "waiting_for_approval") {
+        if (!step.approvalId) throw new Error("WORKFLOW_APPROVAL_REFERENCE_MISSING");
+        const approval = await this.store.get<PendingApproval>(
+          actor.tenantId,
+          actor.subject,
+          "approval",
+          step.approvalId
+        );
+        if (!approval || approval.status !== "approved" || Date.parse(approval.expiresAt) <= Date.now()) {
+          throw new Error("WORKFLOW_APPROVAL_NOT_GRANTED");
+        }
+      } else if (!["pending", "waiting_for_user", "blocked"].includes(step.status)) {
         throw new Error("WORKFLOW_STEP_CANNOT_START");
       }
       delete step.blockedReason;
@@ -259,6 +272,17 @@ export class WorkflowService {
         throw new Error("APPROVAL_NOT_REQUIRED_FOR_STEP");
       }
       if (!request.note) throw new Error("APPROVAL_CONTEXT_REQUIRED");
+      if (!request.approvalId) throw new Error("APPROVAL_REFERENCE_REQUIRED");
+      const approval = await this.store.get<PendingApproval>(
+        actor.tenantId,
+        actor.subject,
+        "approval",
+        request.approvalId
+      );
+      if (!approval || !["pending", "approved"].includes(approval.status) || Date.parse(approval.expiresAt) <= Date.now()) {
+        throw new Error("WORKFLOW_APPROVAL_NOT_FOUND_OR_EXPIRED");
+      }
+      step.approvalId = request.approvalId;
     } else if (request.status === "waiting_for_user") {
       if (!["in_progress", "pending"].includes(step.status)) throw new Error("WORKFLOW_STEP_CANNOT_WAIT_FOR_USER");
       if (!request.note) throw new Error("MISSING_INPUT_DESCRIPTION_REQUIRED");
