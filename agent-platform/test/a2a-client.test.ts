@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID, webcrypto } from "node:crypto";
 import { TaskState, generateAgentCardSignature, type SendMessageRequest, type TaskPushNotificationConfig } from "@a2a-js/sdk";
 import { createRemoteA2AAuthenticatedFetch, RemoteA2AService } from "../src/a2a-client.ts";
+import { isPublicRemoteAddress, resolvePinnedPublicAddress } from "../src/a2a-safe-transport.ts";
 import { MemoryAgentStore } from "../src/store.ts";
 import type { Principal } from "../src/types.ts";
 
@@ -1175,52 +1176,65 @@ test("legacy A2A delegations remain readable and pollable without fabricated man
 });
 
 
-test("outbound A2A transport pins origin, injects bearer auth and rejects redirects", async () => {
-  const originalFetch = globalThis.fetch;
+test("outbound A2A transport enforces origin, bearer auth and redirect policy", async () => {
   let captured: { url: string; authorization: string | null; redirect: RequestRedirect } | undefined;
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const fakeTransport = async (input: RequestInfo | URL, init: RequestInit, token: string) => {
     captured = {
       url: input instanceof Request ? input.url : String(input),
-      authorization: new Headers(init?.headers).get("authorization"),
-      redirect: init?.redirect ?? "follow"
+      authorization: `Bearer ${token}`,
+      redirect: init.redirect ?? "follow"
     };
+    assert.equal(init.redirect, "error");
     return new Response("ok", { status: 200 });
-  }) as typeof fetch;
-  try {
-    const outbound = createRemoteA2AAuthenticatedFetch("https://agent.example.com/rpc", "test-secret");
-    const response = await outbound("https://agent.example.com/rpc", { method: "POST" });
-    assert.equal(response.status, 200);
-    assert.equal(captured?.url, "https://agent.example.com/rpc");
-    assert.equal(captured?.authorization, "Bearer test-secret");
-    assert.equal(captured?.redirect, "error");
-    await assert.rejects(
-      () => outbound("https://attacker.example.net/steal"),
-      /REMOTE_A2A_CROSS_ORIGIN_REQUEST_BLOCKED/
-    );
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
+  };
+  const outbound = createRemoteA2AAuthenticatedFetch(
+    "https://agent.example.com/rpc", "test-secret", 30_000, fakeTransport
+  );
+  const response = await outbound("https://agent.example.com/rpc", { method: "POST" });
+  assert.equal(response.status, 200);
+  assert.equal(captured?.url, "https://agent.example.com/rpc");
+  assert.equal(captured?.authorization, "Bearer test-secret");
+  assert.equal(captured?.redirect, "error");
+  await assert.rejects(
+    () => outbound("https://attacker.example.net/steal"),
+    /REMOTE_A2A_CROSS_ORIGIN_REQUEST_BLOCKED/
+  );
 });
 
-test("outbound A2A transport bounds requests and exposes a distinct timeout error", async () => {
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = ((_input: RequestInfo | URL, init?: RequestInit) =>
+test("outbound A2A transport maps its deadline to a distinct timeout error", async () => {
+  const fakeTransport = (_input: RequestInfo | URL, init: RequestInit) =>
     new Promise<Response>((_resolve, reject) => {
-      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
-    })) as typeof fetch;
-  try {
-    const outbound = createRemoteA2AAuthenticatedFetch(
-      "https://agent.example.com/rpc", "test-secret", 10
-    );
-    const pending = outbound("https://agent.example.com/rpc", { method: "POST" });
-    // Attach the rejection assertion immediately, then keep Node alive because
-    // AbortSignal.timeout() uses an unreferenced timer.
-    const rejection = assert.rejects(() => pending, /REMOTE_A2A_REQUEST_TIMEOUT/);
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    await rejection;
-  } finally {
-    globalThis.fetch = originalFetch;
+      init.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+    });
+  const outbound = createRemoteA2AAuthenticatedFetch(
+    "https://agent.example.com/rpc", "test-secret", 10, fakeTransport
+  );
+  const pending = outbound("https://agent.example.com/rpc", { method: "POST" });
+  const rejection = assert.rejects(() => pending, /REMOTE_A2A_REQUEST_TIMEOUT/);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  await rejection;
+});
+
+test("A2A outbound address policy rejects private, reserved and non-global destinations", async () => {
+  for (const address of [
+    "127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1",
+    "169.254.1.1", "100.64.0.1", "192.0.2.10", "198.51.100.2",
+    "203.0.113.9", "224.0.0.1", "255.255.255.255", "::1", "fc00::1",
+    "fe80::1", "::ffff:127.0.0.1", "2001:db8::1", "2002::1"
+  ]) assert.equal(isPublicRemoteAddress(address), false, address);
+  for (const address of ["8.8.8.8", "1.1.1.1", "2606:4700:4700::1111"]) {
+    assert.equal(isPublicRemoteAddress(address), true, address);
   }
+  await assert.rejects(
+    () => resolvePinnedPublicAddress("agent.example.com", async () => [
+      { address: "8.8.8.8", family: 4 }, { address: "127.0.0.1", family: 4 }
+    ]),
+    /REMOTE_A2A_DNS_NON_PUBLIC_ADDRESS_BLOCKED/
+  );
+  const pinned = await resolvePinnedPublicAddress("agent.example.com", async () => [
+    { address: "8.8.8.8", family: 4 }
+  ]);
+  assert.deepEqual(pinned, { address: "8.8.8.8", family: 4 });
 });
 
 
