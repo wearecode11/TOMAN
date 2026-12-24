@@ -151,3 +151,16 @@ Workflow execution safety invariant: a queued action may start only after the Wo
 - A compensating action is a new pending approval, never an automatic inverse. It can only be prepared after the original Job is successful, is linked to the exact original workflow/step/job/result digest, and requires a distinct human approval plus a separately registered provider executor before dispatch. The compensation Job has its own destination idempotency key. A provider must prove that the reverse operation is supported.
 - Owner notifications for important workflow transitions are stored as encrypted tenant/owner records. Workflow, linked approval, notification and audit event are inserted atomically with the WorkflowRecord revision using CAS. The Agent UI and SDK expose the in-app inbox, unread count and mark-read operation.
 - External email/mobile push/webhook delivery and delegated A2A callback notifications remain outstanding. The inbox records application state; it does not prove that the destination operation actually happened.
+
+
+### Stage 8 continuation — durable outbound A2A task lifecycle
+
+- [x] Store outbound A2A delegation records per tenant/owner with encrypted AgentStore persistence, remote task/context IDs, request digest, bounded output and explicit untrusted-content labeling.
+- [x] Add owner-scoped list/detail APIs and explicit A2A `GetTask` refresh, so task state can be recovered after the browser/session ends.
+- [x] Add remote cancellation behind a distinct `a2a:cancel` permission, explicit per-request confirmation, owner check and a non-terminal-state guard.
+- [x] Add corresponding SDK methods and lifecycle tests for persistence, polling, ownership isolation, permission denial, consent and terminal cancellation.
+- [ ] Add authenticated A2A push callback registration/verification, durable callback inbox and replay protection; callbacks must be tenant/owner-bound and treated as untrusted until their remote identity is verified.
+- [ ] Add UI history for remote delegation records and live refresh/cancel controls.
+- [ ] Add policy/mandate exchange for agent-to-agent delegation, including permitted data classes, maximum task scope, expiry and principal-controlled acceptance.
+
+The new task API is an explicit polling implementation only. It does not claim delivery guarantees for remote side effects. An initial submission whose HTTP outcome is ambiguous must be reconciled with the remote provider before the user attempts another delegation.
