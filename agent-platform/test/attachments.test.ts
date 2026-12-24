@@ -83,7 +83,7 @@ test("file names, conversation identifiers, duplicates and attachment count are 
   );
   await assert.rejects(
     () => service.upload(actor, "short", "terms.txt", "text/plain", Buffer.from("data")),
-    /Invalid input/
+    /Invalid string: must match pattern/
   );
   const first = await service.upload(actor, "conversation-123", "one.txt", "text/plain", Buffer.from("one"));
   await assert.rejects(
