@@ -250,7 +250,7 @@ composerArea.append(composer, composerNote);
 const connectionWarning = element("div", "connection-warning");
 connectionWarning.hidden = true;
 
-content.append(notificationPanel, welcome, transcript);
+content.append(notificationPanel, remoteTasksPanel, welcome, transcript);
 main.append(topbar, content, connectionWarning, composerArea);
 shell.append(sidebar, main);
 root.replaceChildren(shell);
