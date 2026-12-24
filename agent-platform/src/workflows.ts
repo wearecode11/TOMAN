@@ -103,13 +103,13 @@ export class WorkflowService {
   async create(actor: Principal, input: unknown): Promise<WorkflowRecord> {
     if (!actor.scopes.includes("workflow:create")) throw new Error("INSUFFICIENT_SCOPE:workflow:create");
     const parsed = workflowPlanSchema.parse(input);
-    const ids = new Set<string>();
+    const priorIds = new Set<string>();
     for (const step of parsed.steps) {
-      if (ids.has(step.id)) throw new Error("DUPLICATE_WORKFLOW_STEP_ID");
-      ids.add(step.id);
+      if (priorIds.has(step.id)) throw new Error("DUPLICATE_WORKFLOW_STEP_ID");
       for (const dependency of step.dependsOn) {
-        if (!ids.has(dependency)) throw new Error("WORKFLOW_DEPENDENCY_MUST_REFERENCE_AN_EARLIER_STEP");
+        if (!priorIds.has(dependency)) throw new Error("WORKFLOW_DEPENDENCY_MUST_REFERENCE_AN_EARLIER_STEP");
       }
+      priorIds.add(step.id);
     }
     const now = new Date().toISOString();
     const workflowId = randomUUID();
@@ -232,14 +232,19 @@ export class WorkflowService {
     const step = workflow.steps.find((item) => item.id === stepId);
     if (!step) throw new Error("WORKFLOW_STEP_NOT_FOUND");
 
+    if (["in_progress", "waiting_for_user", "waiting_for_approval"].includes(request.status)) {
+      if (step.status === "pending") {
+        const incomplete = step.dependsOn.filter((id) =>
+          workflow.steps.find((candidate) => candidate.id === id)?.status !== "completed_reported"
+        );
+        if (incomplete.length) throw new Error("WORKFLOW_DEPENDENCIES_NOT_COMPLETED:" + incomplete.join(","));
+      }
+    }
+
     if (request.status === "in_progress") {
       if (!["pending", "waiting_for_user", "blocked"].includes(step.status)) {
         throw new Error("WORKFLOW_STEP_CANNOT_START");
       }
-      const incomplete = step.dependsOn.filter((id) =>
-        workflow.steps.find((candidate) => candidate.id === id)?.status !== "completed_reported"
-      );
-      if (incomplete.length) throw new Error("WORKFLOW_DEPENDENCIES_NOT_COMPLETED:" + incomplete.join(","));
       step.blockedReason = undefined;
     } else if (request.status === "completed_reported") {
       if (!["in_progress", "waiting_for_user"].includes(step.status)) {
