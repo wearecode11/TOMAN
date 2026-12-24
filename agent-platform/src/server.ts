@@ -679,7 +679,7 @@ export async function createAgentPlatform(
 
   app.get("/v1/integrations/a2a", authenticated, asyncRoute(async (req, res) => {
     requireScopes(req, ["a2a:read"]);
-    res.json({ agents: remoteA2A.list(req.principal!) });
+    res.json({ agents: await remoteA2A.list(req.principal!) });
   }));
 
   app.get("/v1/integrations/a2a/:id/preflight", authenticated, asyncRoute(async (req, res) => {
