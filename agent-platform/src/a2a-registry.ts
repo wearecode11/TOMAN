@@ -65,15 +65,15 @@ function normalizeEndpoint(value: string): string {
       url.search || url.hash || (url.port && url.port !== "443")) {
     throw new Error("A2A_REGISTRY_ENDPOINT_INVALID");
   }
-  const hostname = url.hostname.toLowerCase().replace(/\\.$/, "");
+  const hostname = url.hostname.toLowerCase().replace(/\.$/, "");
   if (isIP(hostname) || hostname === "localhost" || hostname.endsWith(".localhost") ||
       hostname.endsWith(".local") || hostname.endsWith(".internal")) {
     throw new Error("A2A_REGISTRY_ENDPOINT_HOST_INVALID");
   }
   url.hostname = hostname;
   url.port = "";
-  url.pathname = url.pathname.replace(/\\/+$/, "") || "/";
-  return url.toString().replace(/\\/$/, "");
+  url.pathname = url.pathname.replace(/\/+$/, "") || "/";
+  return url.toString().replace(/\/$/, "");
 }
 
 export class TenantA2ARegistry {
