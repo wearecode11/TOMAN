@@ -23,6 +23,20 @@ ChatGPT and other MCP clients may help prepare and explain an A2A delegation, bu
 7. The browser sends the exact mandate, nonce, key ID and signature to `POST /v1/integrations/a2a/:id/tasks`. The server independently reconstructs the canonical payload, checks owner/key binding, validates the signature and reserves the nonce with `putIfAbsent` before contacting the remote agent. A repeated nonce is rejected.
 8. If the remote agent is configured for bilateral acceptance, its pinned public key and signed response are verified before output is trusted or exposed. Remote output remains untrusted content.
 
+## Live partner preflight
+
+Before a real partner is enabled for owner-approved delegation, an authenticated owner can call `GET /v1/integrations/a2a/:id/preflight` with `a2a:read`. This performs an outbound request to the configured remote Agent Card endpoint using the configured bearer credential; it does not submit a task. The response reports only sanitized readiness states and blocker codes, never the credential or raw remote response.
+
+A partner is considered ready only when all of the following are true:
+
+- Its bearer credential is present in the server environment/secret store.
+- `mandateAcceptanceRequired=true` and a pinned P-256 counterparty acceptance public key is configured.
+- `agentCardSignatureRequired=true` and a pinned Agent Card verification public key is configured; the fetched card signature must verify against that pin.
+- The configured endpoint uses HTTPS (except loopback development).
+- If callback ingress is configured, it must be HTTPS. Missing callback ingress is a warning and leaves authenticated polling available; invalid callback configuration blocks readiness.
+
+The preflight's successful Agent Card fetch proves endpoint reachability and key-pinned card verification at that moment only. It does not prove that the partner will accept a mandate or execute a task correctly. That requires a separate live, owner-approved test delegation and a valid signed acceptance response bound to its task digest, mandate digest, owner signature digest and one-time challenge.
+
 ## First-party portal handoff
 
 - \`AGENT_OWNER_PORTAL_URL\` is an HTTPS environment variable pointing to the deployed first-party Agent UI origin/base path. MCP validates it before creating a handoff.
