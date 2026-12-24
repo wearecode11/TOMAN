@@ -1202,6 +1202,11 @@ newChat.addEventListener("click", () => {
 
 if (apiBaseUrl && auth?.getAccessToken) {
   void refreshNotifications().catch(() => undefined);
+  void refreshRemoteA2ATasks().catch((error) => {
+    if (error instanceof Error && error.message.startsWith("INSUFFICIENT_SCOPE")) {
+      remoteTasksButton.hidden = true;
+    }
+  });
 }
 
 if (!apiBaseUrl || !auth?.getAccessToken) {
