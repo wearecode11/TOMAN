@@ -18,7 +18,15 @@ const client = new TomanAgentClient({
 
 const result = await client.chat({ message: "پیش‌نویس قرارداد حمل تهیه کن" });
 console.log(result.message, result.citations);
+
+// Stream text deltas, then receive the final structured response.
+for await (const event of client.chatStream({ message: "شرایط قرارداد را بررسی کن" })) {
+  if (event.type === "delta") renderAssistantText(event.text);
+  if (event.type === "complete") renderChatMetadata(event.response);
+}
 ```
+
+The SDK `chatStream()` method consumes `/v1/agent/chat/stream` and yields typed `delta` and `complete` events. Pass an optional `AbortSignal` as the second argument to cancel a request. The final `complete` event contains the same structured result shape as `chat()`.
 
 Approving an action changes the approval record only. It does not itself execute a bank, government, carrier or blockchain action. Those systems require a separate authorized executor and transaction-specific signature.
 

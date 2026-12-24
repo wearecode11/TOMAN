@@ -4,8 +4,8 @@ This package is the first executable backend foundation for the TOMAN Agent Plat
 
 ## Included in this release
 
-- Authenticated REST API for listing specialist agents, sending chat requests, retrieving conversations, searching/ingesting legal sources and reviewing approval requests.
-- Provider adapter for an OpenAI-compatible chat-completions API with explicit tool calling and bounded request timeouts.
+- Authenticated REST API and a Server-Sent Events (SSE) chat route for listing specialist agents, sending normal or streaming chat requests, retrieving conversations, searching/ingesting legal sources and reviewing approval requests.
+- OpenAI-compatible chat-completions provider with tool calling, SSE text/tool-call streaming, bounded timeouts, an ordered provider registry, and opt-in transient-error failover. Provider credentials are resolved only from server-side environment-variable references.
 - Central tool allowlist and specialist selection for legal research, contract drafting, tax/accounting preparation, commerce/logistics, dispute preparation and administrative workflows. Selected specialists run as separate parallel model calls with isolated no-tool prompts; their reports are handed to the coordinator as untrusted analytical context and surfaced in the response/UI.
 - Draft-only contract and general-document generation (letters, memos, reports, checklists, commercial offers, invoice drafts and meeting minutes). Generated Markdown artifacts are private per-user records encrypted in PostgreSQL at rest and retrievable through a scoped API. Approval-request creation records a human decision only; it does not execute a carrier booking, bank transfer, government filing, escrow release or blockchain transaction.
 - Private conversation attachments: PDF text extraction and UTF-8 TXT/Markdown/CSV/JSON extraction, file SHA-256, 8 MiB per file, five files per chat request and 100,000 extracted characters total. Original bytes and extracted text are stored inside the encrypted record payload. Scanned PDFs return `no_text` and require OCR/manual review; DOCX, image uploads and OCR are not supported in this initial version.
@@ -19,11 +19,11 @@ This package is the first executable backend foundation for the TOMAN Agent Plat
 
 - No legal texts are automatically fetched from official sites; the corpus is empty until a qualified curator ingests and verifies sources. The registry does not currently crawl, parse, consolidate or monitor amendments automatically.
 - No law library can truthfully be described as exhaustive or fully current yet.
-- No external LLM provider is configured by default. Configure a verified OpenAI-compatible endpoint to enable chat. The provider adapter exists, but multi-provider failover/routing and per-data-classification policy are not implemented yet.
+- No external LLM provider or credentials are configured by default. A single OpenAI-compatible provider remains supported; up to five ordered providers can be registered through `AGENT_AI_PROVIDERS_JSON`, with API keys resolved from named environment variables. Automatic failover is disabled unless `AGENT_AI_ALLOW_PROVIDER_FAILOVER=true` is set by an administrator. Per-data-classification routing, model evaluation and provider-specific contractual/privacy controls are not implemented.
 - Outbound MCP client and A2A delegation client foundations are implemented for administrator-registered integrations. MCP execution is read-only-only; A2A task submission requires explicit per-request data-sharing consent. No external partner is preconfigured or connected.
 - A2A inbound task records use the tenant/user-scoped AgentStore adapter; they persist in PostgreSQL mode and use the development memory adapter locally.
 - No real government, tax, bank, carrier, inspector or arbitration-provider integration is connected.
-- The Agent UI is a separate Vite client with a ChatGPT-style conversational workspace, supported document attachments and downloadable private Markdown artifacts. Token streaming, a full rich artifact editor/version compare and production SSO host integration are still pending.
+- The Agent UI is a separate Vite client with a Persian ChatGPT-style conversational workspace, SSE token streaming, supported document attachments, specialist reports, citations and downloadable private Markdown artifacts. A full rich artifact editor/version compare and production SSO host integration are still pending.
 - No legal advice, legal opinion, binding signature, official filing or binding arbitral decision is produced by the model.
 
 ## Environment configuration
@@ -42,6 +42,11 @@ AGENT_AI_BASE_URL=https://your-approved-provider.example/v1
 AGENT_AI_API_KEY=secret-from-your-local-secret-manager
 AGENT_AI_MODEL=your-chat-model
 AGENT_AI_TIMEOUT_MS=45000
+# Optional multi-provider registry (alternative to the single-provider variables above):
+# AGENT_AI_PROVIDERS_JSON=[{"id":"primary","baseUrl":"https://primary.example/v1","apiKeyEnv":"AGENT_AI_PRIMARY_KEY","model":"primary-model"},{"id":"backup","baseUrl":"https://backup.example/v1","apiKeyEnv":"AGENT_AI_BACKUP_KEY","model":"backup-model"}]
+# AGENT_AI_PRIMARY_KEY=inject-from-secret-manager
+# AGENT_AI_BACKUP_KEY=inject-from-secret-manager
+# AGENT_AI_ALLOW_PROVIDER_FAILOVER=true  # explicit opt-in; forwards prompts to the next registered provider only for retryable failures
 AGENT_CORS_ORIGINS=http://127.0.0.1:5182,http://localhost:5182
 ```
 
@@ -129,7 +134,8 @@ Default development listener: `http://127.0.0.1:8790`.
 
 - `GET /healthz`
 - `GET /v1/agents` — `agent:read`
-- `POST /v1/agent/chat` — `agent:chat`
+- `POST /v1/agent/chat` — `agent:chat`, JSON response.
+- `POST /v1/agent/chat/stream` — `agent:chat`, SSE events: `meta` (conversation ID), `delta` (incremental text), `complete` (full structured result), `error` (safe error code).
 - `GET /v1/conversations/:id` — `agent:read`
 - `GET /v1/artifacts/:id` — `artifacts:read`, private to the authenticated tenant/user
 - `POST /v1/conversations/:id/attachments?fileName=...` — `attachments:write`, raw `application/octet-stream` body and `x-file-mime` header
@@ -140,6 +146,8 @@ Default development listener: `http://127.0.0.1:8790`.
 - `POST /v1/legal/sources` — `legal:sources:write`; marking a source active additionally requires `legal:sources:verify`
 
 Every route requires a bearer token. Legal source search only queries this tenant's curated registry. A missing result means the current tenant corpus does not contain a matching approved record; it does not mean no law exists.
+
+The streaming endpoint sends actual provider text deltas as they arrive. If a configured provider does not implement streaming, the server emits its completed response as one delta. Ordered provider failover is available only when explicitly enabled; a streaming request never switches providers after any text has been emitted.
 
 ## Document attachments
 
