@@ -63,6 +63,9 @@ async function signMandateForTest(
   ownerSignature: { keyId: string; signature: string };
   privateKey: CryptoKey;
   keyId: string;
+  challengeId: string;
+  publicKeyJwk: { kty: "EC"; crv: "P-256"; x: string; y: string };
+  proofSignature: string;
 }> {
   const pair = await webcrypto.subtle.generateKey(
     { name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]
