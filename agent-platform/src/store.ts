@@ -87,18 +87,6 @@ export class MemoryAgentStore implements AgentStore {
     return true;
   }
 
-  async putIfAbsent<T>(tenantId: string, ownerId: string, kind: string, id: string, value: T): Promise<boolean> {
-    const sealed = this.seal(value);
-    const result = await this.pool.query(
-      `INSERT INTO toman_agent_records
-        (tenant_id, owner_id, record_kind, record_id, payload_ciphertext, payload_iv, payload_tag, record_revision)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,NULL)
-       ON CONFLICT (tenant_id, owner_id, record_kind, record_id) DO NOTHING`,
-      [tenantId, ownerId, kind, id, sealed.ciphertext, sealed.iv, sealed.tag]
-    );
-    return result.rowCount === 1;
-  }
-
   async compareAndSwapWithAudit<T>(
     tenantId: string,
     ownerId: string,
@@ -321,6 +309,18 @@ export class PostgresAgentStore implements AgentStore {
                      payload_tag=EXCLUDED.payload_tag, record_revision=EXCLUDED.record_revision, updated_at=now()`,
       [tenantId, ownerId, kind, id, sealed.ciphertext, sealed.iv, sealed.tag, revision]
     );
+  }
+
+  async putIfAbsent<T>(tenantId: string, ownerId: string, kind: string, id: string, value: T): Promise<boolean> {
+    const sealed = this.seal(value);
+    const result = await this.pool.query(
+      `INSERT INTO toman_agent_records
+        (tenant_id, owner_id, record_kind, record_id, payload_ciphertext, payload_iv, payload_tag, record_revision)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,NULL)
+       ON CONFLICT (tenant_id, owner_id, record_kind, record_id) DO NOTHING`,
+      [tenantId, ownerId, kind, id, sealed.ciphertext, sealed.iv, sealed.tag]
+    );
+    return result.rowCount === 1;
   }
 
   async compareAndSwapWithAudit<T>(
