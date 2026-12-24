@@ -147,13 +147,18 @@ export class TenantA2ARegistry {
       mandateAcceptancePublicKeyJwk,
       agentCardVerificationPublicKeyJwk,
       enabled,
-      ...requiredUpdates
+      name,
+      baseUrl,
+      tokenEnv,
+      allowedSkills
     } = parsed;
     const next: TenantA2ARegistration = {
       ...current,
-      ...requiredUpdates,
-      ...(enabled === false ? { enabled: false } : {}),
-      baseUrl: parsed.baseUrl ? normalizeEndpoint(parsed.baseUrl) : current.baseUrl,
+      name: name ?? current.name,
+      baseUrl: baseUrl ? normalizeEndpoint(baseUrl) : current.baseUrl,
+      tokenEnv: tokenEnv ?? current.tokenEnv,
+      allowedSkills: allowedSkills ?? current.allowedSkills,
+      enabled: enabled === false ? false : current.enabled,
       ...(agentCardVerificationKeyId ? { agentCardVerificationKeyId } : {}),
       ...(mandateAcceptancePublicKeyJwk ? { mandateAcceptancePublicKeyJwk } : {}),
       ...(agentCardVerificationPublicKeyJwk ? { agentCardVerificationPublicKeyJwk } : {}),
