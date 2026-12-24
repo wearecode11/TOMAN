@@ -76,3 +76,12 @@ MCP does not receive a signature request that it can silently approve. The MCP-t
 - The MCP handoff-status tool exposes only the matching owner's correlated delegation and marks remote task content as untrusted.
 - Private-key bytes never appear in HTTP requests, MCP messages, logs, telemetry, server storage or test snapshots.
 - A remote counterparty rejection, invalid signature or missing required acceptance blocks output and does not imply cancellation succeeded.
+
+
+## Outbound transport timeout and retry safety
+
+The outbound A2A JSON-RPC transport is same-origin pinned to the configured partner URL, injects the configured bearer credential only for that origin, rejects redirects, and now applies a 30-second request deadline. Caller cancellation is combined with the deadline; deadline expiry is surfaced as `REMOTE_A2A_REQUEST_TIMEOUT` rather than being silently retried.
+
+**Do not automatically retry `SendMessage` after a timeout or connection loss.** The remote agent may have accepted the message before the response was lost. The owner mandate nonce is single-use, so a second submission with the same signed mandate is rejected locally. This prevents a blind duplicate submission, but it is not yet a complete durable idempotency/reconciliation protocol: the current implementation does not persist a pre-send attempt journal with a stable remote message ID and an explicit `submission_unknown` state. Until that journal and a partner-supported idempotency/reconciliation contract are implemented, an ambiguous send outcome requires operator review and must not be described as failed or safely retryable.
+
+The transport tests cover same-origin enforcement, bearer injection, redirect rejection and timeout classification. They use a controlled fetch boundary and do not claim a live partner connection or production network test.
