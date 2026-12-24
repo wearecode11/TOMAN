@@ -428,12 +428,13 @@ export class PostgresAgentStore implements AgentStore {
           receiptSealed.ciphertext, receiptSealed.iv, receiptSealed.tag]
       );
       if (!stale) {
-        const { appendOutputText, ...patch } = input.patch;
+        const { appendOutputText, outputLimit, ...patch } = input.patch;
+        const cap = Number.isInteger(outputLimit) ? Math.max(500, Math.min(32_000, outputLimit!)) : 32_000;
         const nextOutput = input.patch.outputText === undefined
           ? current.outputText
           : appendOutputText && Array.isArray(current.outputText)
-            ? [...current.outputText as string[], ...input.patch.outputText].join("").slice(0, 32_000)
-            : input.patch.outputText;
+            ? [...current.outputText as string[], ...input.patch.outputText].join("").slice(0, cap)
+            : input.patch.outputText.map((value) => value.slice(0, cap));
         const updatedRecord = {
           ...current,
           ...patch,
