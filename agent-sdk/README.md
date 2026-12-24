@@ -77,7 +77,7 @@ The SDK exposes:
 - `listRemoteMcpIntegrations()` and `listRemoteMcpTools(integrationId)`;
 - `callRemoteMcpReadOnlyTool({ integrationId, toolName, arguments })`;
 - `listRemoteA2AAgents()`;
-- `delegateToRemoteAgent({ integrationId, task, confirmExternalDataSharing: true, skillId? })`.
+- `delegateToRemoteAgent({ integrationId, task, confirmExternalDataSharing: true, confirmMandate: true, mandate, skillId? })`.
 
 Remote MCP calls are restricted by the server to allowlisted tools that explicitly declare `readOnlyHint=true` and do not declare `destructiveHint=true`. MCP output is untrusted external content.
 
