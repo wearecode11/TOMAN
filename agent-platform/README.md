@@ -105,7 +105,7 @@ AGENT_REMOTE_MCP_TOKEN_COMPANY_KNOWLEDGE=inject-from-secret-manager
 
 ### Outbound A2A agent delegation
 
-External A2A agents are registered in `AGENT_REMOTE_A2A_REGISTRY_JSON`. Each entry includes an ID, tenant, agent base URL, a token environment-variable reference, enabled state and allowed skill IDs. The A2A Agent Card is retrieved from the configured endpoint; an explicitly requested skill must also exist in the remote card.
+External A2A agents are registered in `AGENT_REMOTE_A2A_REGISTRY_JSON`. Each entry includes an ID, tenant, agent base URL, a token environment-variable reference, enabled state and allowed skill IDs. A pinned counterparty P-256 key verifies a task-bound, single-use signed accept/reject decision that covers the tenant, owner, integration ID, exact endpoint, task digest, mandate digest, owner mandate signature digest and a five-minute server nonce. If acceptance is required and missing, expired, rejected or invalid, TOMAN stores no task output and does not configure Push; it attempts remote cancellation but does not claim cancellation succeeded unless the remote service confirms it. The A2A Agent Card is retrieved from the configured endpoint; an explicitly requested skill must also exist in the remote card.
 
 Routes:
 - `GET /v1/integrations/a2a` — `a2a:read`
@@ -256,3 +256,8 @@ The owner may revoke a signed mandate with a separate P-256 signature bound to t
 **Bilateral trust boundary:** this is a verifiable owner signature over a TOMAN mandate, not yet a signed acceptance by the remote agent. TOMAN does not yet maintain a verified counterpart identity/trust registry, receive a cryptographic counterpart acceptance, or prove that a remote agent enforces the non-delegable list. The owner-declared data classes are not an automatic PII/confidentiality scan. Remote content remains untrusted and cannot authorize TOMAN side effects. TLS ingress/WAF/rate limits, key lifecycle/recovery, counterpart trust, independent security review and qualified legal review remain production gates.
 
 The Persian Agent UI includes the owner-key enrollment flow, signs the exact mandate before delegation, gates delegation on the local private key, displays the signature status, and provides a separately signed revoke action. A user who has lost the local key is shown a recovery limitation; no account or server-side key escrow exists.
+
+
+### Bilateral A2A mandate decisions
+
+The remote agent receives `tomanMandateAcceptanceChallenge` in A2A message metadata. A counterpart returns `tomanMandateAcceptance` with `algorithm`, `keyId`, `signature`, `decision` (`accept` or `reject`) and `decidedAt`. The P-256 signature payload is produced by `createA2ACounterpartyMandateAcceptanceMessage()` in the SDK. It is bound to the exact remote task, tenant, owner, destination URL, mandate digest, owner mandate signature and random five-minute challenge nonce. Replaying a proof for another task/challenge fails verification. If a configured mandate requires acceptance, missing, expired, rejected or invalid proof prevents output ingestion and Push callback registration; TOMAN best-effort requests remote cancellation and records that attempt separately from confirmed cancellation.

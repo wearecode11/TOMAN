@@ -28,8 +28,9 @@ const remoteAcceptancePublicKeySchema = z.object({
 const remoteAcceptanceEnvelopeSchema = z.object({
   algorithm: z.literal("ECDSA-P256-SHA256"),
   keyId: z.string().regex(/^[0-9a-f]{64}$/),
-  signature: z.string().min(80).max(100),
-  acceptedAt: z.string().min(20).max(40)
+  signature: z.string().regex(/^[A-Za-z0-9_-]{80,100}$/),
+  decision: z.enum(["accept", "reject"]),
+  decidedAt: z.string().min(20).max(40)
 }).strict();
 
 const remoteAgentSchema = z.object({
@@ -137,12 +138,19 @@ export interface RemoteA2ACounterpartyAcceptance {
   algorithm: "ECDSA-P256-SHA256";
   keyId: string;
   signature: string;
-  acceptedAt: string;
+  decision: "accept" | "reject";
+  decidedAt: string;
   signedPayloadDigest: string;
 }
 
+export interface RemoteA2ACounterpartyChallenge {
+  nonce: string;
+  issuedAt: string;
+  expiresAt: string;
+}
+
 export type RemoteA2ACounterpartyAcceptanceStatus =
-  | "accepted" | "not_configured" | "missing" | "invalid";
+  | "accepted" | "rejected" | "not_configured" | "missing" | "invalid";
 
 export interface RemoteA2ADelegationRecord {
   id: string;
@@ -170,6 +178,7 @@ export interface RemoteA2ADelegationRecord {
   counterpartyAcceptanceRequired?: boolean;
   counterpartyAcceptanceStatus?: RemoteA2ACounterpartyAcceptanceStatus;
   counterpartyAcceptance?: RemoteA2ACounterpartyAcceptance;
+  counterpartyAcceptanceChallenge?: RemoteA2ACounterpartyChallenge;
   mandateRevocation?: {
     algorithm: "ECDSA-P256-SHA256";
     keyId: string;
@@ -326,6 +335,37 @@ function findCounterpartyAcceptance(response: unknown): { found: boolean; value?
   return candidates.length ? { found: true, value: candidates[0] } : { found: false };
 }
 
+function counterpartyDecisionMessage(input: {
+  agent: RemoteAgent;
+  tenantId: string;
+  ownerId: string;
+  remoteTaskId: string;
+  taskDigest: string;
+  mandateDigest: string;
+  challengeNonce: string;
+  ownerMandateSignature: NonNullable<RemoteA2ADelegationRecord["mandateSignature"]>;
+  decision: "accept" | "reject";
+  decidedAt: string;
+}): string {
+  const ownerMandateSignatureDigest = createHash("sha256")
+    .update(stableJson(input.ownerMandateSignature)).digest("hex");
+  return stableJson({
+    domain: "TOMAN-A2A-MANDATE-DECISION-V1",
+    protocolVersion: 1,
+    decision: input.decision,
+    remoteAgentId: input.agent.id,
+    remoteAgentBaseUrl: input.agent.baseUrl,
+    tenantId: input.tenantId,
+    ownerId: input.ownerId,
+    remoteTaskId: input.remoteTaskId,
+    taskDigest: input.taskDigest,
+    mandateDigest: input.mandateDigest,
+    challengeNonce: input.challengeNonce,
+    ownerMandateSignatureDigest,
+    decidedAt: input.decidedAt
+  });
+}
+
 function verifyCounterpartyAcceptance(input: {
   agent: RemoteAgent;
   tenantId: string;
@@ -334,6 +374,7 @@ function verifyCounterpartyAcceptance(input: {
   taskDigest: string;
   mandateDigest: string;
   ownerMandateSignature: NonNullable<RemoteA2ADelegationRecord["mandateSignature"]>;
+  challenge?: RemoteA2ACounterpartyChallenge;
   response: unknown;
   now?: number;
 }): {
@@ -344,40 +385,45 @@ function verifyCounterpartyAcceptance(input: {
   const required = input.agent.mandateAcceptanceRequired;
   const pinnedKey = input.agent.mandateAcceptancePublicKeyJwk;
   if (!pinnedKey) return { required, status: "not_configured" };
+  if (!input.challenge || !/^[A-Za-z0-9_-]{43}$/.test(input.challenge.nonce)) {
+    return { required, status: "invalid" };
+  }
   const envelope = findCounterpartyAcceptance(input.response);
   if (!envelope.found) return { required, status: "missing" };
   const parsed = remoteAcceptanceEnvelopeSchema.safeParse(envelope.value);
   if (!parsed.success) return { required, status: "invalid" };
 
-  const acceptedTime = Date.parse(parsed.data.acceptedAt);
+  const decidedTime = Date.parse(parsed.data.decidedAt);
+  const issuedTime = Date.parse(input.challenge.issuedAt);
+  const expiresTime = Date.parse(input.challenge.expiresAt);
   const now = input.now ?? Date.now();
-  if (!Number.isFinite(acceptedTime) || acceptedTime < now - 5 * 60_000 || acceptedTime > now + 60_000) {
+  if (!Number.isFinite(decidedTime) || !Number.isFinite(issuedTime) ||
+      !Number.isFinite(expiresTime) || expiresTime <= issuedTime ||
+      expiresTime - issuedTime > 5 * 60_000 || decidedTime < issuedTime - 30_000 ||
+      decidedTime > expiresTime || now > expiresTime + 60_000 || decidedTime > now + 60_000) {
     return { required, status: "invalid" };
   }
-  const normalizedAcceptedAt = new Date(acceptedTime).toISOString();
-  const pinned = pinnedKey as A2AOwnerSigningKeyRecord["publicKeyJwk"];
-  const expectedKeyId = ownerKeyId(pinned);
+  const decidedAt = new Date(decidedTime).toISOString();
+  const expectedKeyId = ownerKeyId(pinnedKey as A2AOwnerSigningKeyRecord["publicKeyJwk"]);
   if (parsed.data.keyId !== expectedKeyId) return { required, status: "invalid" };
-
-  const ownerMandateSignatureDigest = createHash("sha256")
-    .update(stableJson(input.ownerMandateSignature)).digest("hex");
-  const signedMessage = stableJson({
-    domain: "TOMAN-A2A-MANDATE-ACCEPT-V1",
-    decision: "accept",
-    remoteAgentId: input.agent.id,
-    remoteAgentBaseUrl: input.agent.baseUrl,
+  const signedMessage = counterpartyDecisionMessage({
+    agent: input.agent,
     tenantId: input.tenantId,
     ownerId: input.ownerId,
     remoteTaskId: input.remoteTaskId,
     taskDigest: input.taskDigest,
     mandateDigest: input.mandateDigest,
-    ownerMandateSignatureDigest,
-    acceptedAt: normalizedAcceptedAt
+    challengeNonce: input.challenge.nonce,
+    ownerMandateSignature: input.ownerMandateSignature,
+    decision: parsed.data.decision,
+    decidedAt
   });
   try {
-    if (!verifyOwnerSignature(pinned, signedMessage, parsed.data.signature)) {
-      return { required, status: "invalid" };
-    }
+    if (!verifyOwnerSignature(
+      pinnedKey as A2AOwnerSigningKeyRecord["publicKeyJwk"],
+      signedMessage,
+      parsed.data.signature
+    )) return { required, status: "invalid" };
   } catch {
     return { required, status: "invalid" };
   }
@@ -385,10 +431,15 @@ function verifyCounterpartyAcceptance(input: {
     algorithm: "ECDSA-P256-SHA256",
     keyId: expectedKeyId,
     signature: parsed.data.signature,
-    acceptedAt: normalizedAcceptedAt,
+    decision: parsed.data.decision,
+    decidedAt,
     signedPayloadDigest: createHash("sha256").update(signedMessage).digest("hex")
   };
-  return { required, status: "accepted", proof };
+  return {
+    required,
+    status: parsed.data.decision === "accept" ? "accepted" : "rejected",
+    proof
+  };
 }
 
 function collectText(result: unknown, maximumCharacters = 32_000): string[] {
@@ -846,6 +897,28 @@ export class RemoteA2AService {
     const client = await this.createClient(agent);
     const remoteCard = await client.getAgentCard();
     const callbackBaseUrl = this.callbackBaseUrl();
+    const recordTaskDigest = taskDigest(input);
+    const acceptanceChallenge: RemoteA2ACounterpartyChallenge | undefined =
+      agent.mandateAcceptancePublicKeyJwk
+        ? {
+            nonce: randomBytes(32).toString("base64url"),
+            issuedAt: new Date().toISOString(),
+            expiresAt: new Date(Date.now() + 5 * 60_000).toISOString()
+          }
+        : undefined;
+    const acceptanceChallengeNotice = acceptanceChallenge ? {
+      protocol: "TOMAN-A2A-MANDATE-DECISION-V1",
+      protocolVersion: 1,
+      remoteAgentId: agent.id,
+      remoteAgentBaseUrl: agent.baseUrl,
+      tenantId: actor.tenantId,
+      ownerId: actor.subject,
+      taskDigest: recordTaskDigest,
+      mandateDigest,
+      challengeNonce: acceptanceChallenge.nonce,
+      issuedAt: acceptanceChallenge.issuedAt,
+      expiresAt: acceptanceChallenge.expiresAt
+    } : undefined;
     const selectedSkill = input.skillId
       ? remoteCard.skills.find((skill) => skill.id === input.skillId)
       : undefined;
@@ -854,6 +927,7 @@ export class RemoteA2AService {
       "TOMAN DELEGATION MANDATE (owner-signed local policy; not transaction signing authority):",
       stableJson({ ...mandate, mandateDigest, mandateNonce: input.mandateNonce }),
       stableJson({ mandateSignature, ownerPublicKeyJwk: ownerKey.publicKeyJwk }),
+      ...(acceptanceChallengeNotice ? [stableJson({ TOMAN_A2A_MANDATE_DECISION_CHALLENGE: acceptanceChallengeNotice })] : []),
       "The delegated agent may only produce the allowed output classes. It has no authority to make payments, transfer assets, sign contracts, submit government filings, execute blockchain transactions, or issue binding legal decisions."
     ].join("\n");
     const delegatedText = [
@@ -880,7 +954,9 @@ export class RemoteA2AService {
           tomanDelegationMandate: mandate,
           tomanMandateDigest: mandateDigest,
           tomanMandateSignature: mandateSignature,
-          tomanOwnerPublicKey: ownerKey.publicKeyJwk
+          tomanOwnerPublicKey: ownerKey.publicKeyJwk,
+          tomanTaskDigest: recordTaskDigest,
+          ...(acceptanceChallengeNotice ? { tomanMandateAcceptanceChallenge: acceptanceChallengeNotice } : {})
         },
         referenceTaskIds: []
       },
@@ -888,9 +964,37 @@ export class RemoteA2AService {
     };
     const result = await client.sendMessage(message);
     const resource = taskResource(result);
+    const counterpartyAcceptance = verifyCounterpartyAcceptance({
+      agent,
+      tenantId: actor.tenantId,
+      ownerId: actor.subject,
+      remoteTaskId: resource.id,
+      taskDigest: recordTaskDigest,
+      mandateDigest,
+      ownerMandateSignature: mandateSignature,
+      challenge: acceptanceChallenge,
+      response: result
+    });
+    const acceptanceBlocksTask =
+      counterpartyAcceptance.status === "rejected" ||
+      counterpartyAcceptance.status === "invalid" ||
+      (counterpartyAcceptance.required && counterpartyAcceptance.status !== "accepted");
+    let resultForRecord = result;
+    if (acceptanceBlocksTask && resource.resourceType === "task" &&
+        ["submitted", "working", "input_required"].includes(stateCategory(stateName(result)))) {
+      try {
+        const cancellation = await client.cancelTask({ tenant: "", id: resource.id, metadata: {} });
+        assertRemoteTaskIdentity(cancellation, resource.id);
+        resultForRecord = cancellation;
+      } catch {
+        // The local mandate remains unaccepted; do not claim remote cancellation succeeded.
+      }
+    }
     const now = new Date().toISOString();
     const delegationId = randomUUID();
-    const taskCallbackBaseUrl = resource.resourceType === "task" ? callbackBaseUrl : undefined;
+    const taskCallbackBaseUrl = resource.resourceType === "task" && !acceptanceBlocksTask
+      ? callbackBaseUrl
+      : undefined;
     const canPush = Boolean(
       taskCallbackBaseUrl && remoteCard.capabilities?.pushNotifications === true &&
       client.createTaskPushNotificationConfig
@@ -920,8 +1024,8 @@ export class RemoteA2AService {
       remoteTaskId: resource.id,
       remoteContextId: resource.contextId,
       resourceType: resource.resourceType,
-      state: stateName(result),
-      stateCategory: stateCategory(stateName(result)),
+      state: stateName(resultForRecord),
+      stateCategory: stateCategory(stateName(resultForRecord)),
       taskDigest: recordTaskDigest,
       mandate,
       mandateDigest,
@@ -930,7 +1034,8 @@ export class RemoteA2AService {
       counterpartyAcceptanceRequired: counterpartyAcceptance.required,
       counterpartyAcceptanceStatus: counterpartyAcceptance.status,
       ...(counterpartyAcceptance.proof ? { counterpartyAcceptance: counterpartyAcceptance.proof } : {}),
-      outputText: collectText(result, mandate.maxOutputCharacters),
+      ...(acceptanceChallenge ? { counterpartyAcceptanceChallenge: acceptanceChallenge } : {}),
+      outputText: acceptanceBlocksTask ? [] : collectText(result, mandate.maxOutputCharacters),
       trust: "untrusted_external_agent_content",
       sharingConsent: "explicitly_confirmed",
       pushNotifications: canPush ? "failed" : taskCallbackBaseUrl ? "unsupported" : "not_configured",
@@ -977,14 +1082,22 @@ export class RemoteA2AService {
       tenantId: actor.tenantId,
       actorId: actor.subject,
       agentId: "remote-a2a",
-      eventType: "a2a.remote_task.delegated",
+      eventType: counterpartyAcceptance.status === "rejected"
+        ? "a2a.remote_task.counterparty_rejected"
+        : acceptanceBlocksTask
+          ? "a2a.remote_task.counterparty_acceptance_denied"
+          : "a2a.remote_task.delegated",
       targetId: record.id,
       inputDigest: createHash("sha256").update(stableJson({
         taskDigest: record.taskDigest,
         mandateDigest,
+        counterpartyAcceptanceStatus: counterpartyAcceptance.status,
+        counterpartyAcceptanceDigest: counterpartyAcceptance.proof?.signedPayloadDigest ?? null,
         pushNotifications: record.pushNotifications
       })).digest("hex"),
-      outcome: "success",
+      outcome: counterpartyAcceptance.status === "rejected"
+        ? "denied"
+        : acceptanceBlocksTask ? "failure" : "success",
       createdAt: record.updatedAt
     });
     return { ...record, delegationId: record.id };
@@ -1082,6 +1195,11 @@ export class RemoteA2AService {
       throw new Error("REMOTE_A2A_CALLBACK_BINDING_NOT_FOUND");
     }
     if (record.mandateStatus === "revoked") throw new Error("REMOTE_A2A_MANDATE_REVOKED");
+    if (record.counterpartyAcceptanceStatus === "rejected" ||
+        record.counterpartyAcceptanceStatus === "invalid" ||
+        (record.counterpartyAcceptanceRequired === true && record.counterpartyAcceptanceStatus !== "accepted")) {
+      throw new Error("REMOTE_A2A_COUNTERPARTY_ACCEPTANCE_REQUIRED");
+    }
 
     const parsed = parseA2APushEvent(body, record.mandate.maxOutputCharacters);
     if (parsed.taskId !== record.remoteTaskId) throw new Error("REMOTE_A2A_CALLBACK_TASK_ID_MISMATCH");
@@ -1145,6 +1263,26 @@ export class RemoteA2AService {
     const mandateExpired = record.mandate
       ? Date.parse(record.mandate.expiresAt) <= Date.now()
       : false;
+    const acceptanceCandidate = findCounterpartyAcceptance(remoteTask);
+    const refreshedAcceptance = acceptanceCandidate.found && record.mandate &&
+        record.mandateDigest && record.mandateSignature && record.counterpartyAcceptanceChallenge
+      ? verifyCounterpartyAcceptance({
+          agent,
+          tenantId: record.tenantId,
+          ownerId: record.ownerId,
+          remoteTaskId: record.remoteTaskId,
+          taskDigest: record.taskDigest,
+          mandateDigest: record.mandateDigest,
+          ownerMandateSignature: record.mandateSignature,
+          challenge: record.counterpartyAcceptanceChallenge,
+          response: remoteTask
+        })
+      : undefined;
+    const effectiveAcceptanceStatus =
+      refreshedAcceptance?.status ?? record.counterpartyAcceptanceStatus ?? "not_configured";
+    const acceptanceBlocksOutput =
+      effectiveAcceptanceStatus === "rejected" || effectiveAcceptanceStatus === "invalid" ||
+      (record.counterpartyAcceptanceRequired === true && effectiveAcceptanceStatus !== "accepted");
     const sync: RemoteA2ATaskSyncCommitInput = {
       tenantId: actor.tenantId,
       ownerId: actor.subject,
@@ -1153,27 +1291,13 @@ export class RemoteA2AService {
       patch: {
         state,
         stateCategory: stateCategory(state),
-        ...(mandateExpired ? { mandateStatus: "expired" as const } : {
+        ...(mandateExpired ? { mandateStatus: "expired" as const } : !acceptanceBlocksOutput ? {
           outputText: collectText(remoteTask, record.mandate?.maxOutputCharacters ?? 32_000)
-        }),
-        ...(() => {
-          const candidate = findCounterpartyAcceptance(remoteTask);
-          if (!candidate.found || !record.mandate || !record.mandateDigest || !record.mandateSignature) return {};
-          const acceptance = verifyCounterpartyAcceptance({
-            agent,
-            tenantId: record.tenantId,
-            ownerId: record.ownerId,
-            remoteTaskId: record.remoteTaskId,
-            taskDigest: record.taskDigest,
-            mandateDigest: record.mandateDigest,
-            ownerMandateSignature: record.mandateSignature,
-            response: remoteTask
-          });
-          return {
-            counterpartyAcceptanceStatus: acceptance.status,
-            ...(acceptance.proof ? { counterpartyAcceptance: acceptance.proof } : {})
-          };
-        })(),
+        } : {}),
+        ...(refreshedAcceptance ? {
+          counterpartyAcceptanceStatus: refreshedAcceptance.status,
+          ...(refreshedAcceptance.proof ? { counterpartyAcceptance: refreshedAcceptance.proof } : {})
+        } : {}),
         updatedAt: now,
         lastSyncedAt: now
       },
@@ -1226,9 +1350,12 @@ export class RemoteA2AService {
       patch: {
         state,
         stateCategory: stateCategory(state),
-        ...(mandateExpired ? { mandateStatus: "expired" as const } : {
-          outputText: collectText(result, record.mandate?.maxOutputCharacters ?? 32_000)
-        }),
+        ...(mandateExpired ? { mandateStatus: "expired" as const } :
+          record.counterpartyAcceptanceStatus === "rejected" ||
+          record.counterpartyAcceptanceStatus === "invalid" ||
+          (record.counterpartyAcceptanceRequired === true && record.counterpartyAcceptanceStatus !== "accepted")
+            ? {}
+            : { outputText: collectText(result, record.mandate?.maxOutputCharacters ?? 32_000) }),
         updatedAt: now,
         lastSyncedAt: now
       },

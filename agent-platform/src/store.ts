@@ -30,12 +30,13 @@ export interface RemoteA2ATaskSyncCommitInput {
     stateCategory: string;
     outputText?: string[];
     mandateStatus?: "expired";
-    counterpartyAcceptanceStatus?: "accepted" | "not_configured" | "missing" | "invalid";
+    counterpartyAcceptanceStatus?: "accepted" | "rejected" | "not_configured" | "missing" | "invalid";
     counterpartyAcceptance?: {
       algorithm: "ECDSA-P256-SHA256";
       keyId: string;
       signature: string;
-      acceptedAt: string;
+      decision: "accept" | "reject";
+      decidedAt: string;
       signedPayloadDigest: string;
     };
     updatedAt: string;
@@ -242,6 +243,10 @@ export class MemoryAgentStore implements AgentStore {
       stateCategory: input.patch.stateCategory,
       ...(!revoked && input.patch.outputText !== undefined ? { outputText: input.patch.outputText } : {}),
       ...(!revoked && input.patch.mandateStatus ? { mandateStatus: input.patch.mandateStatus } : {}),
+      ...(!revoked && input.patch.counterpartyAcceptanceStatus
+        ? { counterpartyAcceptanceStatus: input.patch.counterpartyAcceptanceStatus } : {}),
+      ...(!revoked && input.patch.counterpartyAcceptance
+        ? { counterpartyAcceptance: input.patch.counterpartyAcceptance } : {}),
       updatedAt: input.patch.updatedAt,
       lastSyncedAt: input.patch.lastSyncedAt
     };
@@ -633,6 +638,10 @@ export class PostgresAgentStore implements AgentStore {
         stateCategory: input.patch.stateCategory,
         ...(!revoked && input.patch.outputText !== undefined ? { outputText: input.patch.outputText } : {}),
         ...(!revoked && input.patch.mandateStatus ? { mandateStatus: input.patch.mandateStatus } : {}),
+        ...(!revoked && input.patch.counterpartyAcceptanceStatus
+          ? { counterpartyAcceptanceStatus: input.patch.counterpartyAcceptanceStatus } : {}),
+        ...(!revoked && input.patch.counterpartyAcceptance
+          ? { counterpartyAcceptance: input.patch.counterpartyAcceptance } : {}),
         updatedAt: input.patch.updatedAt,
         lastSyncedAt: input.patch.lastSyncedAt
       };

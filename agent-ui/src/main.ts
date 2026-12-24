@@ -97,14 +97,16 @@ type RemoteA2ATask = {
     signedPayloadDigest: string;
   };
   counterpartyAcceptanceRequired?: boolean;
-  counterpartyAcceptanceStatus?: "accepted" | "not_configured" | "missing" | "invalid";
+  counterpartyAcceptanceStatus?: "accepted" | "rejected" | "not_configured" | "missing" | "invalid";
   counterpartyAcceptance?: {
     algorithm: "ECDSA-P256-SHA256";
     keyId: string;
     signature: string;
-    acceptedAt: string;
+    decision: "accept" | "reject";
+    decidedAt: string;
     signedPayloadDigest: string;
   };
+  counterpartyAcceptanceChallenge?: { nonce: string; issuedAt: string; expiresAt: string };
   mandateRevocation?: {
     algorithm: "ECDSA-P256-SHA256";
     keyId: string;
@@ -1347,6 +1349,22 @@ async function refreshRemoteA2ATasks(): Promise<void> {
       `وضعیت: ${remoteA2AStateLabels[task.stateCategory] ?? task.state} · نوع پاسخ: ${task.resourceType === "task" ? "تسک پایدار" : "پاسخ یک‌باره"}`));
     card.append(element("p", "remote-a2a-meta",
       `شناسه پیگیری: ${task.remoteTaskId} · اتصال: ${task.integrationId}`));
+    const acceptanceLabels: Record<NonNullable<RemoteA2ATask["counterpartyAcceptanceStatus"]>, string> = {
+      accepted: "پذیرش دیجیتال مقصد تأیید شد",
+      rejected: "mandate توسط مقصد رد شد",
+      not_configured: "کلید پذیرش مقصد پین نشده",
+      missing: "پاسخ امضاشده مقصد دریافت نشد",
+      invalid: "امضای پذیرش مقصد نامعتبر است"
+    };
+    if (task.counterpartyAcceptanceStatus) {
+      card.append(element("p",
+        task.counterpartyAcceptanceStatus === "accepted" ? "remote-a2a-meta" : "approval-error",
+        `وضعیت پذیرش مقصد: ${acceptanceLabels[task.counterpartyAcceptanceStatus]}${task.counterpartyAcceptanceRequired ? " · پذیرش اجباری" : " · پذیرش اختیاری"}`));
+    }
+    if (task.counterpartyAcceptance) {
+      card.append(element("p", "remote-a2a-meta",
+        `تصمیم امضاشده مقصد: ${task.counterpartyAcceptance.decision} · کلید ${task.counterpartyAcceptance.keyId.slice(0, 12)}… · ${new Date(task.counterpartyAcceptance.decidedAt).toLocaleString("fa-IR")}`));
+    }
     const dataLabels: Record<string, string> = {
       public: "عمومی", business_confidential: "محرمانه تجاری", personal_data: "اطلاعات شخصی"
     };
