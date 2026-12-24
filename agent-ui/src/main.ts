@@ -367,7 +367,7 @@ function appendApprovals(approvals: AgentApproval[]): void {
     const approve = element("button", "approval-approve", "ثبت تأیید");
     const reject = element("button", "approval-reject", "رد درخواست");
     approve.type = reject.type = "button";
-    approve.addEventListener("click", () => decideApproval(approval.id, true, card, approve, reject));
+    approve.addEventListener("click", () => decideApproval(approval.id, approval.toolName, true, card, approve, reject));
     reject.addEventListener("click", () => decideApproval(approval.id, false, card, approve, reject));
     actions.append(approve, reject);
     card.append(actions);
@@ -610,7 +610,7 @@ async function sendMessage(): Promise<void> {
   }
 }
 
-async function decideApproval(id: string, approved: boolean, card: HTMLElement, approve: HTMLButtonElement, reject: HTMLButtonElement): Promise<void> {
+async function decideApproval(id: string, toolName: string, approved: boolean, card: HTMLElement, approve: HTMLButtonElement, reject: HTMLButtonElement): Promise<void> {
   approve.disabled = reject.disabled = true;
   try {
     const result = await request<{ approval: AgentApproval; execution?: string }>(
@@ -622,8 +622,52 @@ async function decideApproval(id: string, approved: boolean, card: HTMLElement, 
       : "درخواست رد شد."));
     approve.remove();
     reject.remove();
-    if (approved && result.execution !== "not_executed") {
-      card.append(element("div", "approval-result", "برای اجرا به تأیید سرویس مجاز و فرایند امضای مستقل نیاز است."));
+    if (approved && result.execution === "not_executed") {
+      const dispatch = element("button", "approval-approve", "ارسال جداگانه به دروازه اجرا");
+      dispatch.type = "button";
+      dispatch.addEventListener("click", async () => {
+        dispatch.disabled = true;
+        dispatch.textContent = "در حال ثبت در صف اجرا…";
+        try {
+          const queued = await request<{
+            job: { id: string; status: string; attempts: number; maxAttempts: number };
+            execution: string;
+          }>(`/v1/approvals/${encodeURIComponent(id)}/dispatch`, {
+            method: "POST",
+            body: JSON.stringify({})
+          });
+          dispatch.remove();
+          const jobRow = element("div", "approval-result",
+            `درخواست در صف ثبت شد · شناسه: ${queued.job.id} · وضعیت: ${queued.job.status}`);
+          card.append(jobRow);
+          const refresh = element("button", "workflow-activate", "به‌روزرسانی وضعیت اجرا");
+          refresh.type = "button";
+          refresh.addEventListener("click", async () => {
+            refresh.disabled = true;
+            try {
+              const latest = await request<{ job: { status: string; attempts: number; errorCode?: string; result?: unknown } }>(
+                `/v1/execution/jobs/${encodeURIComponent(queued.job.id)}`
+              );
+              const job = latest.job;
+              jobRow.textContent = `وضعیت اجرا: ${job.status} · تلاش: ${job.attempts}${job.errorCode ? " · خطا: " + job.errorCode : ""}`;
+              if (job.status === "succeeded") refresh.remove();
+            } catch (error) {
+              jobRow.textContent = error instanceof Error ? error.message : "خواندن وضعیت ناموفق بود.";
+            } finally {
+              refresh.disabled = false;
+            }
+          });
+          card.append(refresh);
+        } catch (error) {
+          dispatch.disabled = false;
+          dispatch.textContent = "تلاش دوباره برای ارسال به صف";
+          card.append(element("div", "approval-error",
+            error instanceof Error ? error.message : "دروازه اجرا درخواست را نپذیرفت."));
+        }
+      });
+      card.append(dispatch);
+      card.append(element("div", "workflow-note",
+        "این دکمه فقط Job را به Worker سروریِ ثبت‌شده می‌سپارد. اگر آداپتور اجرایی یا Worker فعال نباشد، درخواست رد می‌شود."));
     }
   } catch (error) {
     card.append(element("div", "approval-error", error instanceof Error ? error.message : "تأیید ناموفق بود."));
