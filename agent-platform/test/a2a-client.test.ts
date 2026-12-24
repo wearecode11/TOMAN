@@ -332,7 +332,7 @@ test("A2A push callbacks use task-scoped Bearer auth, atomic replay protection a
     payload: {
       statusUpdate: {
         taskId: delegated.remoteTaskId,
-        status: { state: TaskState.TASK_STATE_SUBMITTED, timestamp: new Date(Date.now() - 10_000).toISOString() }
+        status: { state: "TASK_STATE_SUBMITTED", timestamp: new Date(Date.now() - 10_000).toISOString() }
       }
     }
   };
