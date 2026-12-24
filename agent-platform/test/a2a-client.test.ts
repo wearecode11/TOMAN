@@ -312,8 +312,7 @@ test("A2A push callbacks use task-scoped Bearer auth, atomic replay protection a
   const firstTimestamp = new Date(Date.now()).toISOString();
   const statusEvent = {
     payload: {
-      $case: "statusUpdate",
-      value: {
+      statusUpdate: {
         taskId: delegated.remoteTaskId,
         status: { state: TaskState.TASK_STATE_WORKING, timestamp: firstTimestamp }
       }
@@ -331,8 +330,7 @@ test("A2A push callbacks use task-scoped Bearer auth, atomic replay protection a
 
   const staleEvent = {
     payload: {
-      $case: "statusUpdate",
-      value: {
+      statusUpdate: {
         taskId: delegated.remoteTaskId,
         status: { state: TaskState.TASK_STATE_SUBMITTED, timestamp: new Date(Date.now() - 10_000).toISOString() }
       }
@@ -344,13 +342,12 @@ test("A2A push callbacks use task-scoped Bearer auth, atomic replay protection a
 
   const artifactEvent = {
     payload: {
-      $case: "artifactUpdate",
-      value: {
+      artifactUpdate: {
         taskId: delegated.remoteTaskId,
         append: true,
         artifact: {
           artifactId: "draft-1",
-          parts: [{ content: { $case: "text" as const, value: "A".repeat(300) } }]
+          parts: [{ text: "A".repeat(300) }]
         }
       }
     }
@@ -359,13 +356,12 @@ test("A2A push callbacks use task-scoped Bearer auth, atomic replay protection a
   assert.equal(artifactResult.status, "applied");
   const nextArtifactEvent = {
     payload: {
-      $case: "artifactUpdate",
-      value: {
+      artifactUpdate: {
         taskId: delegated.remoteTaskId,
         append: true,
         artifact: {
           artifactId: "draft-2",
-          parts: [{ content: { $case: "text" as const, value: "B".repeat(300) } }]
+          parts: [{ text: "B".repeat(300) }]
         }
       }
     }
