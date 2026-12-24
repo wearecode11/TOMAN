@@ -985,7 +985,9 @@ async function openRemoteA2ACreationForm(): Promise<void> {
 
   const policyNotice = element("p", "remote-a2a-policy-note",
     "محدودیت ثابت: ایجنت راه دور اجازهٔ پرداخت، انتقال دارایی، امضای قرارداد، ثبت دولتی، تراکنش بلاکچینی یا صدور رأی الزام‌آور ندارد. این محدودیت در TOMAN ثبت می‌شود، اما رفتار داخلی ایجنت خارجی را به‌تنهایی تضمین نمی‌کند.");
-  form.append(policyNotice);
+  const classificationNotice = element("p", "remote-a2a-policy-note",
+    "طبقه‌بندی داده را شما اعلام می‌کنید؛ TOMAN در این نسخه متن وظیفه را با PII scanner یا طبقه‌بند محرمانگی به‌صورت خودکار اسکن نمی‌کند. فقط داده‌هایی را وارد کنید که واقعاً با دسته‌های انتخابی سازگارند.");
+  form.append(policyNotice, classificationNotice);
 
   const actions = element("div", "notification-actions");
   const submit = element("button", "notification-action", "تأیید و واگذاری");
