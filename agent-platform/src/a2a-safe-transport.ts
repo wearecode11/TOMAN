@@ -80,9 +80,12 @@ export function isPublicRemoteAddress(address: string): boolean {
   return true;
 }
 
+type DNSResolver = (hostname: string, options: { all: true; verbatim: true }) =>
+  Promise<Array<{ address: string; family: number }>>;
+
 export async function resolvePinnedPublicAddress(
   hostname: string,
-  resolver: typeof dnsLookup = dnsLookup
+  resolver: DNSResolver = dnsLookup as DNSResolver
 ): Promise<ResolvedPublicAddress> {
   if (isIP(hostname)) throw new Error("REMOTE_A2A_IP_LITERAL_BLOCKED");
   const records = await resolver(hostname, { all: true, verbatim: true });
@@ -126,9 +129,8 @@ export async function safeRemoteA2AFetch(
       url.port && url.port !== "443") {
     throw new Error("REMOTE_A2A_ENDPOINT_INVALID");
   }
-  if (init.redirect === "follow" || init.redirect === "manual") {
-    // Redirects are never followed; callers may not weaken this invariant.
-    if (init.redirect !== "error") throw new Error("REMOTE_A2A_REDIRECT_BLOCKED");
+  if (init.redirect && init.redirect !== "error") {
+    throw new Error("REMOTE_A2A_REDIRECT_BLOCKED");
   }
   const body = request.method === "GET" || request.method === "HEAD"
     ? undefined
@@ -188,7 +190,7 @@ export async function safeRemoteA2AFetch(
         if (settled) return;
         settled = true;
         const status = incoming.statusCode ?? 502;
-        resolve(new Response([204, 205, 304].includes(status) ? null : responseBody, {
+        resolve(new Response([204, 205, 304].includes(status) ? null : new Uint8Array(responseBody), {
           status,
           statusText: incoming.statusMessage,
           headers: incoming.headers as HeadersInit
