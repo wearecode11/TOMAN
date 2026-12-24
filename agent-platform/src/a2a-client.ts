@@ -1156,6 +1156,24 @@ export class RemoteA2AService {
         ...(mandateExpired ? { mandateStatus: "expired" as const } : {
           outputText: collectText(remoteTask, record.mandate?.maxOutputCharacters ?? 32_000)
         }),
+        ...(() => {
+          const candidate = findCounterpartyAcceptance(remoteTask);
+          if (!candidate.found || !record.mandate || !record.mandateDigest || !record.mandateSignature) return {};
+          const acceptance = verifyCounterpartyAcceptance({
+            agent,
+            tenantId: record.tenantId,
+            ownerId: record.ownerId,
+            remoteTaskId: record.remoteTaskId,
+            taskDigest: record.taskDigest,
+            mandateDigest: record.mandateDigest,
+            ownerMandateSignature: record.mandateSignature,
+            response: remoteTask
+          });
+          return {
+            counterpartyAcceptanceStatus: acceptance.status,
+            ...(acceptance.proof ? { counterpartyAcceptance: acceptance.proof } : {})
+          };
+        })(),
         updatedAt: now,
         lastSyncedAt: now
       },
