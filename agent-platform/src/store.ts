@@ -44,6 +44,7 @@ export interface RemoteA2ACallbackCommitInput {
 export interface AgentStore {
   get<T>(tenantId: string, ownerId: string, kind: string, id: string): Promise<T | undefined>;
   put<T>(tenantId: string, ownerId: string, kind: string, id: string, value: T): Promise<void>;
+  putIfAbsent<T>(tenantId: string, ownerId: string, kind: string, id: string, value: T): Promise<boolean>;
   compareAndSwapWithAudit<T>(
     tenantId: string,
     ownerId: string,
