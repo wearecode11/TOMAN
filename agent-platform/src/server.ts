@@ -424,6 +424,7 @@ export async function createAgentPlatform(
 
   app.post("/v1/approvals/:id/dispatch", authenticated, asyncRoute(async (req, res) => {
     requireScopes(req, ["actions:execute"]);
+    if (!workerEnabled) throw new Error("EXECUTION_WORKER_DISABLED");
     const job = await execution.dispatch(req.principal!, routeParam(req, "id"));
     res.status(202).json({
       job: {
@@ -520,7 +521,7 @@ export async function createAgentPlatform(
     const message = error instanceof Error ? error.message : "INTERNAL_ERROR";
     const status = error instanceof AuthenticationError ? 401 :
       message.startsWith("INSUFFICIENT_SCOPE") ? 403 :
-      message === "MODEL_PROVIDER_NOT_CONFIGURED" || message === "EXECUTOR_NOT_CONFIGURED" ? 503 :
+      message === "MODEL_PROVIDER_NOT_CONFIGURED" || message === "EXECUTOR_NOT_CONFIGURED" || message === "EXECUTION_WORKER_DISABLED" ? 503 :
       message === "CONVERSATION_NOT_FOUND" || message === "WORKFLOW_NOT_FOUND" || message === "APPROVAL_NOT_FOUND" || message === "EXECUTION_JOB_NOT_FOUND" ? 404 : 422;
     if (status >= 500) {
       res.status(status).json({ error: status === 503 ? message : "INTERNAL_ERROR" });
