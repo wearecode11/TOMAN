@@ -1713,7 +1713,9 @@ async function processA2AOwnerPortalHandoff(): Promise<void> {
   const handoffToken = queryIndex >= 0
     ? new URLSearchParams(hash.slice(queryIndex + 1)).get("handoff")
     : null;
-  // Remove the one-time handoff token from browser history before any network request.
+  // Keep the one-time token in the fragment if the user still needs to authenticate.
+  if (handoffToken) await getToken();
+  // Remove it from browser history before sending it in the authenticated API request.
   if (handoffToken) history.replaceState(null, "", window.location.pathname + window.location.search);
   await openRemoteA2APanel();
   if (!handoffToken) return;
