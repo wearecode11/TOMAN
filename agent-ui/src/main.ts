@@ -1343,6 +1343,10 @@ async function openRemoteA2ACreationForm(prefill?: A2ADelegationHandoffPayload):
         form.append(element("p", "approval-error", "ایجنت مقصد دیگر در فهرست مجاز وجود ندارد."));
         return;
       }
+      if (prefill && Date.parse(prefill.expiresAt) <= Date.now()) {
+        form.append(element("p", "approval-error", "مهلت handoff منقضی شده است؛ از ChatGPT دوباره درخواست انتقال کنید."));
+        return;
+      }
       const mandate = {
         purpose: purposeInput.value.trim(),
         dataClasses,
@@ -1352,9 +1356,6 @@ async function openRemoteA2ACreationForm(prefill?: A2ADelegationHandoffPayload):
           : new Date(Date.now() + Number(expirySelect.value) * 60 * 60_000).toISOString(),
         maxOutputCharacters
       };
-      if (prefill && Date.parse(prefill.expiresAt) <= Date.now()) {
-        throw new Error("مهلت handoff منقضی شده است؛ از ChatGPT دوباره درخواست انتقال کنید.");
-      }
       reviewedMandate = mandate;
       reviewedAgentId = agentSelect.value;
       reviewedTask = taskInput.value;
