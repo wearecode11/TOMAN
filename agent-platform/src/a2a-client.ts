@@ -323,6 +323,9 @@ interface A2AOwnerKeyChallengeRecord {
   createdAt: string;
   expiresAt: string;
   usedAt?: string;
+  purpose?: "registration" | "rotation";
+  previousKeyId?: string;
+  proposedPublicKeyJwk?: { kty: "EC"; crv: "P-256"; x: string; y: string };
 }
 
 const ownerPublicJwkSchema = z.object({
@@ -1204,6 +1207,105 @@ export class RemoteA2AService {
       createdAt: now
     });
     return { configured: true, keyId: record.keyId, algorithm: record.algorithm, createdAt: now };
+  }
+
+  async createOwnerSigningKeyRotationChallenge(
+    actor: Principal,
+    proposedPublicKeyJwkInput: unknown
+  ): Promise<{ challengeId: string; message: string; expiresAt: string; currentKeyId: string; proposedKeyId: string }> {
+    if (!actor.scopes.includes("a2a:delegate")) throw new Error("INSUFFICIENT_SCOPE:a2a:delegate");
+    const current = await this.store.get<A2AOwnerSigningKeyRecord>(
+      actor.tenantId, actor.subject, "a2a-owner-signing-key", "active"
+    );
+    if (!current || current.tenantId !== actor.tenantId || current.ownerId !== actor.subject) {
+      throw new Error("A2A_OWNER_SIGNING_KEY_REQUIRED");
+    }
+    const proposedPublicKeyJwk = ownerPublicJwkSchema.parse(proposedPublicKeyJwkInput);
+    const proposedKeyId = ownerKeyId(proposedPublicKeyJwk);
+    if (proposedKeyId === current.keyId) throw new Error("A2A_OWNER_SIGNING_KEY_UNCHANGED");
+    const now = new Date();
+    const challengeId = randomUUID();
+    const expiresAt = new Date(now.getTime() + 5 * 60_000).toISOString();
+    const nonce = randomBytes(32).toString("base64url");
+    const message = stableJson({
+      domain: "TOMAN-A2A-OWNER-KEY-ROTATION-V1",
+      tenantId: actor.tenantId,
+      ownerId: actor.subject,
+      challengeId,
+      nonce,
+      expiresAt,
+      previousKeyId: current.keyId,
+      proposedKeyId,
+      proposedPublicKeyJwk
+    });
+    const challenge: A2AOwnerKeyChallengeRecord = {
+      id: challengeId, tenantId: actor.tenantId, ownerId: actor.subject, nonce, message,
+      createdAt: now.toISOString(), expiresAt, purpose: "rotation",
+      previousKeyId: current.keyId, proposedPublicKeyJwk
+    };
+    await this.store.put(actor.tenantId, actor.subject, "a2a-owner-key-challenge", challengeId, challenge);
+    await this.store.appendAudit({
+      id: randomUUID(), tenantId: actor.tenantId, actorId: actor.subject, agentId: "remote-a2a",
+      eventType: "a2a.owner_key.rotation_challenge_created", targetId: challengeId,
+      inputDigest: createHash("sha256").update(message).digest("hex"),
+      outcome: "success", createdAt: now.toISOString()
+    });
+    return { challengeId, message, expiresAt, currentKeyId: current.keyId, proposedKeyId };
+  }
+
+  async rotateOwnerSigningKey(
+    actor: Principal,
+    input: { challengeId: string; currentKeySignature: string; proposedKeySignature: string }
+  ): Promise<{ configured: true; keyId: string; previousKeyId: string; algorithm: "ECDSA-P256-SHA256"; rotatedAt: string }> {
+    if (!actor.scopes.includes("a2a:delegate")) throw new Error("INSUFFICIENT_SCOPE:a2a:delegate");
+    const challenge = await this.store.get<A2AOwnerKeyChallengeRecord>(
+      actor.tenantId, actor.subject, "a2a-owner-key-challenge", input.challengeId
+    );
+    if (!challenge || challenge.id !== input.challengeId ||
+        challenge.tenantId !== actor.tenantId || challenge.ownerId !== actor.subject ||
+        challenge.purpose !== "rotation" || !challenge.previousKeyId || !challenge.proposedPublicKeyJwk) {
+      throw new Error("A2A_OWNER_KEY_ROTATION_CHALLENGE_NOT_FOUND");
+    }
+    if (challenge.usedAt) throw new Error("A2A_OWNER_KEY_CHALLENGE_USED");
+    if (Date.parse(challenge.expiresAt) <= Date.now()) throw new Error("A2A_OWNER_KEY_CHALLENGE_EXPIRED");
+    const current = await this.store.get<A2AOwnerSigningKeyRecord>(
+      actor.tenantId, actor.subject, "a2a-owner-signing-key", "active"
+    );
+    if (!current || current.keyId !== challenge.previousKeyId ||
+        current.tenantId !== actor.tenantId || current.ownerId !== actor.subject) {
+      throw new Error("A2A_OWNER_SIGNING_KEY_MISMATCH");
+    }
+    if (!verifyOwnerSignature(current.publicKeyJwk, challenge.message, input.currentKeySignature)) {
+      throw new Error("A2A_OWNER_KEY_CURRENT_PROOF_INVALID");
+    }
+    if (!verifyOwnerSignature(challenge.proposedPublicKeyJwk, challenge.message, input.proposedKeySignature)) {
+      throw new Error("A2A_OWNER_KEY_PROPOSED_PROOF_INVALID");
+    }
+    const rotatedAt = new Date().toISOString();
+    const nextKey: A2AOwnerSigningKeyRecord = {
+      id: "active", tenantId: actor.tenantId, ownerId: actor.subject,
+      keyId: ownerKeyId(challenge.proposedPublicKeyJwk),
+      algorithm: "ECDSA-P256-SHA256", publicKeyJwk: challenge.proposedPublicKeyJwk,
+      createdAt: rotatedAt
+    };
+    const signedDigest = createHash("sha256").update(challenge.message).digest("hex");
+    const result = await this.store.rotateA2AOwnerSigningKey({
+      tenantId: actor.tenantId, ownerId: actor.subject, expectedKeyId: current.keyId, nextKey,
+      audit: {
+        id: randomUUID(), tenantId: actor.tenantId, actorId: actor.subject, agentId: "remote-a2a",
+        eventType: "a2a.owner_key.rotated", targetId: nextKey.keyId, inputDigest: signedDigest,
+        outcome: "success", createdAt: rotatedAt
+      }
+    });
+    if (result === "not_found") throw new Error("A2A_OWNER_SIGNING_KEY_REQUIRED");
+    if (result === "conflict") throw new Error("A2A_OWNER_SIGNING_KEY_ROTATION_CONFLICT");
+    await this.store.put(actor.tenantId, actor.subject, "a2a-owner-key-challenge", challenge.id, {
+      ...challenge, usedAt: rotatedAt
+    });
+    return {
+      configured: true, keyId: nextKey.keyId, previousKeyId: current.keyId,
+      algorithm: nextKey.algorithm, rotatedAt
+    };
   }
 
   private findAgent(actor: Principal, integrationId: string): RemoteAgent {
