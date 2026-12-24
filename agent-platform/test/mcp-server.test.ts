@@ -344,7 +344,6 @@ test("MCP HTTP endpoint publishes OAuth resource metadata, ChatGPT tool scopes a
     const a2aTasksListTool = toolListResult.tools.find((tool) => tool.name === "toman_a2a_tasks_list");
     const a2aTaskStatusTool = toolListResult.tools.find((tool) => tool.name === "toman_a2a_task_status");
     const a2aTaskRefreshTool = toolListResult.tools.find((tool) => tool.name === "toman_a2a_task_refresh");
-    const a2aTaskStatusTool = toolListResult.tools.find((tool) => tool.name === "toman_a2a_task_status");
     const a2aTaskCancelTool = toolListResult.tools.find((tool) => tool.name === "toman_a2a_task_cancel");
     assert.ok(a2aAgentListTool);
     assert.ok(a2aOwnerKeyTool);
