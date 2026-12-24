@@ -119,12 +119,37 @@ export interface RemoteA2ADelegationRecord {
   state: string;
   stateCategory: DelegationState;
   taskDigest: string;
+  mandate: A2ADelegationMandate;
+  mandateDigest: string;
+  mandateStatus: "owner_confirmed_local_policy" | "expired";
   outputText: string[];
   trust: "untrusted_external_agent_content";
   sharingConsent: "explicitly_confirmed";
+  pushNotifications: "configured" | "unsupported" | "not_configured" | "failed";
+  callbackId?: string;
+  callbackConfigured?: boolean;
+  remoteEventTimestamp?: string;
+  lastCallbackAt?: string;
   createdAt: string;
   updatedAt: string;
   lastSyncedAt?: string;
+}
+
+interface RemoteA2ACallbackRoute {
+  id: string;
+  tenantId: string;
+  ownerId: string;
+  integrationId: string;
+  delegationId: string;
+  remoteTaskId: string;
+  tokenHash: string;
+  expiresAt: string;
+}
+
+export interface RemoteA2ACallbackResult {
+  status: "applied" | "stale" | "duplicate";
+  delegationId: string;
+  eventType: string;
 }
 
 export interface DelegationResult extends RemoteA2ADelegationRecord {
