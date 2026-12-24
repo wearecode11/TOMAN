@@ -473,7 +473,7 @@ test("PostgreSQL A2A callback inbox is encrypted, atomic, replay-safe and monoto
   assert.equal(revokedRecord?.mandateStatus, "revoked");
   assert.equal(revokedRecord?.revokedAt, revokedAt);
   assert.equal(revokedRecord?.callbackConfigured, false);
-  assert.equal(revokedRecord?.pushNotifications, "failed");
+  assert.equal(revokedRecord?.pushNotifications, "revoked");
   assert.equal(await secondStore.get(
     "__system__", "__system__", "remote-a2a-callback-route", callbackRouteId
   ), undefined, "revocation must delete its task-scoped callback route");
