@@ -5,7 +5,10 @@ import {
   ClientFactoryOptions,
   JsonRpcTransportFactory
 } from "@a2a-js/sdk/client";
-import { Role, TaskState, type SendMessageRequest } from "@a2a-js/sdk";
+import {
+  Role, TaskState,
+  type SendMessageRequest, type GetTaskRequest, type CancelTaskRequest
+} from "@a2a-js/sdk";
 import type { AgentStore } from "./store.ts";
 import type { Principal } from "./types.ts";
 
