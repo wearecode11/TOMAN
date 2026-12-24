@@ -368,7 +368,7 @@ function appendApprovals(approvals: AgentApproval[]): void {
     const reject = element("button", "approval-reject", "رد درخواست");
     approve.type = reject.type = "button";
     approve.addEventListener("click", () => decideApproval(approval.id, approval.toolName, true, card, approve, reject));
-    reject.addEventListener("click", () => decideApproval(approval.id, false, card, approve, reject));
+    reject.addEventListener("click", () => decideApproval(approval.id, approval.toolName, false, card, approve, reject));
     actions.append(approve, reject);
     card.append(actions);
     transcript.append(card);
