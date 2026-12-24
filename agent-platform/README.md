@@ -84,13 +84,15 @@ MCP is mounted when either `AGENT_MCP_RESOURCE_URL` or `AGENT_OAUTH_METADATA_JSO
 
 For production, configure all of the following against the same identity provider:
 ```dotenv
-AGENT_PUBLIC_BASE_URL=https://agent-api.example.com
-AGENT_MCP_RESOURCE_URL=https://agent-api.example.com/mcp
+AGENT_PUBLIC_BASE_URL=https://toman.uptobox.online
+AGENT_MCP_RESOURCE_URL=https://toman.uptobox.online/mcp
 AGENT_TOKEN_ISSUER=https://identity.example.com/
-AGENT_TOKEN_AUDIENCE=https://agent-api.example.com/mcp
+AGENT_TOKEN_AUDIENCE=https://toman.uptobox.online/mcp
 AGENT_JWKS_URL=https://identity.example.com/.well-known/jwks.json
 AGENT_OAUTH_METADATA_JSON={"issuer":"https://identity.example.com/","authorization_endpoint":"https://identity.example.com/authorize","token_endpoint":"https://identity.example.com/token","code_challenge_methods_supported":["S256"],"token_endpoint_auth_methods_supported":["none","private_key_jwt"],"client_id_metadata_document_supported":true}
 ```
+The current provisional public host for TOMAN is `https://toman.uptobox.online`; the MCP resource is therefore `https://toman.uptobox.online/mcp`. The hostname is intentionally centralized in environment configuration so it can be replaced later without changing the MCP tool implementation. Do not enable production MCP until DNS resolves to the deployed service, TLS is valid, and the OAuth issuer/JWKS are live and verified.
+
 The JSON above is a configuration shape only; replace the example issuer/endpoints with the real provider's published metadata. The Authorization Server must echo the `resource` parameter in both authorization and token requests and copy it into the access-token audience. The token must contain the exact MCP resource audience, a valid issuer and the per-user scopes granted by the identity provider. The MCP verifier uses the same JWKS/issuer/audience authenticator as the REST API; no second trust store or user-supplied tenant ID is accepted. Set `authorization_response_iss_parameter_supported=true` only if the IdP returns the exact `iss` issuer value on every successful and error authorization response; otherwise leave that field absent and register the ChatGPT callback URI shown by the host. Do not set `AGENT_OAUTH_PRECONFIGURED_CLIENT=true` unless an administrator has actually registered the ChatGPT client with the identity provider.
 
 The configured OAuth metadata describes an existing Authorization Server; this package does not implement a new OAuth Authorization Server, issue tokens or create ChatGPT credentials. OAuth discovery metadata is public, but every MCP request and tool call is bearer-authenticated. Production endpoints must use HTTPS. The default development bearer token is disabled in production.
