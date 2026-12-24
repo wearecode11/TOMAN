@@ -261,8 +261,14 @@ export class MemoryAgentStore implements AgentStore {
       mandateStatus: "revoked",
       mandateRevocation: input.revocation,
       revokedAt: input.revokedAt,
-      updatedAt: input.revokedAt
+      updatedAt: input.revokedAt,
+      pushNotifications: current.callbackId ? "failed" : current.pushNotifications,
+      callbackConfigured: current.callbackId ? false : current.callbackConfigured
     }));
+    // Revoke the task-scoped callback credential atomically with the mandate.
+    if (typeof current.callbackId === "string") {
+      this.records.delete(recordKey("__system__", "__system__", "remote-a2a-callback-route", current.callbackId));
+    }
     this.audit.push(structuredClone(input.audit));
     return "revoked";
   }
@@ -683,8 +689,17 @@ export class PostgresAgentStore implements AgentStore {
         mandateStatus: "revoked",
         mandateRevocation: input.revocation,
         revokedAt: input.revokedAt,
-        updatedAt: input.revokedAt
+        updatedAt: input.revokedAt,
+        pushNotifications: current.callbackId ? "failed" : current.pushNotifications,
+        callbackConfigured: current.callbackId ? false : current.callbackConfigured
       };
+      // Delete the exact callback route in the same PostgreSQL transaction.
+      if (typeof current.callbackId === "string") {
+        await client.query(
+          "DELETE FROM toman_agent_records WHERE tenant_id='__system__' AND owner_id='__system__' AND record_kind='remote-a2a-callback-route' AND record_id=$1",
+          [current.callbackId]
+        );
+      }
       const sealed = this.seal(updated);
       await client.query(
         `UPDATE toman_agent_records
