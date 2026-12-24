@@ -297,7 +297,7 @@ function parseA2APushEvent(body: unknown, maximumCharacters: number): ParsedA2AP
         eventType: "artifactUpdate",
         taskId: event.taskId,
         outputText: collectText({ artifact: event.artifact }, maximumCharacters),
-        appendOutputText: true
+        ...(event.append === true ? { appendOutputText: true } : {})
       };
     }
     throw new Error("A2A_CALLBACK_EVENT_UNSUPPORTED");
