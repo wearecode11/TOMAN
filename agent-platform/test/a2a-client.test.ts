@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID, webcrypto } from "node:crypto";
 import { TaskState, generateAgentCardSignature, type SendMessageRequest, type TaskPushNotificationConfig } from "@a2a-js/sdk";
-import { RemoteA2AService } from "../src/a2a-client.ts";
+import { createRemoteA2AAuthenticatedFetch, RemoteA2AService } from "../src/a2a-client.ts";
 import { MemoryAgentStore } from "../src/store.ts";
 import type { Principal } from "../src/types.ts";
 
@@ -1172,4 +1172,51 @@ test("legacy A2A delegations remain readable and pollable without fabricated man
   assert.equal(refreshed.stateCategory, "completed");
   assert.deepEqual(refreshed.outputText, ["Legacy output."]);
   assert.equal(refreshed.mandateStatus, undefined);
+});
+
+
+test("outbound A2A transport pins origin, injects bearer auth and rejects redirects", async () => {
+  const originalFetch = globalThis.fetch;
+  let captured: { url: string; authorization: string | null; redirect: RequestRedirect } | undefined;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    captured = {
+      url: input instanceof Request ? input.url : String(input),
+      authorization: new Headers(init?.headers).get("authorization"),
+      redirect: init?.redirect ?? "follow"
+    };
+    return new Response("ok", { status: 200 });
+  }) as typeof fetch;
+  try {
+    const outbound = createRemoteA2AAuthenticatedFetch("https://agent.example.com/rpc", "test-secret");
+    const response = await outbound("https://agent.example.com/rpc", { method: "POST" });
+    assert.equal(response.status, 200);
+    assert.equal(captured?.url, "https://agent.example.com/rpc");
+    assert.equal(captured?.authorization, "Bearer test-secret");
+    assert.equal(captured?.redirect, "error");
+    await assert.rejects(
+      () => outbound("https://attacker.example.net/steal"),
+      /REMOTE_A2A_CROSS_ORIGIN_REQUEST_BLOCKED/
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("outbound A2A transport bounds requests and exposes a distinct timeout error", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = ((_input: RequestInfo | URL, init?: RequestInit) =>
+    new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+    })) as typeof fetch;
+  try {
+    const outbound = createRemoteA2AAuthenticatedFetch(
+      "https://agent.example.com/rpc", "test-secret", 10
+    );
+    await assert.rejects(
+      () => outbound("https://agent.example.com/rpc", { method: "POST" }),
+      /REMOTE_A2A_REQUEST_TIMEOUT/
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
