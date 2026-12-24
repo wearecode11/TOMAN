@@ -291,6 +291,16 @@ test("delegated A2A tasks persist, refresh and cancel with owner and consent con
     skillId: "contract-review",
     mandate
   });
+  await assert.rejects(() => service.delegate(actor, {
+    integrationId: "partner-agent",
+    task: "Review a different agreement.",
+    skillId: "contract-review",
+    confirmExternalDataSharing: true,
+    confirmMandate: true,
+    mandate,
+    mandateNonce: signed.mandateNonce,
+    ownerSignature: signed.ownerSignature
+  }), /A2A_MANDATE_OWNER_SIGNATURE_INVALID/);
   const delegated = await service.delegate(actor, {
     integrationId: "partner-agent",
     task: "Review this draft contract.",
