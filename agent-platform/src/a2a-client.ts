@@ -390,7 +390,7 @@ export class RemoteA2AService {
         taskId: "",
         contextId: "",
         extensions: [],
-        metadata: {},
+        metadata: { tomanDelegationMandate: mandate, tomanMandateDigest: mandateDigest },
         referenceTaskIds: []
       },
       configuration: undefined
