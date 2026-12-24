@@ -150,6 +150,7 @@ export interface AgentWorkflowStep {
   updatedAt: string;
   completionNote?: string;
   completionBasis?: "owner_reported";
+  approvalId?: string;
   blockedReason?: string;
 }
 
@@ -381,6 +382,7 @@ export class TomanAgentClient {
     input: {
       status: Exclude<AgentWorkflowStepStatus, "pending">;
       note?: string;
+      approvalId?: string;
     }
   ): Promise<{ workflow: AgentWorkflow; completionBasis?: "owner_reported" }> {
     return this.request(
