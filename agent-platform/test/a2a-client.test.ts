@@ -296,6 +296,17 @@ test("delegated A2A tasks persist, refresh and cancel with owner and consent con
     ownerSignature: signed.ownerSignature
   });
   assert.equal(sent, 1);
+  await assert.rejects(() => service.delegate(actor, {
+    integrationId: "partner-agent",
+    task: "Review this draft contract.",
+    skillId: "contract-review",
+    confirmExternalDataSharing: true,
+    confirmMandate: true,
+    mandate,
+    mandateNonce: signed.mandateNonce,
+    ownerSignature: signed.ownerSignature
+  }), /A2A_MANDATE_SIGNATURE_REPLAYED/);
+  assert.equal(sent, 1, "replayed owner mandate must not resubmit to the remote agent");
   assert.equal(delegated.resourceType, "task");
   assert.equal(delegated.stateCategory, "submitted");
   assert.equal(delegated.trust, "untrusted_external_agent_content");
@@ -493,6 +504,39 @@ test("A2A push callbacks use task-scoped Bearer auth, atomic replay protection a
   assert.equal(cumulativeOutput, "Accepted." + "A".repeat(300) + "B".repeat(191));
   assert.equal(current.trust, "untrusted_external_agent_content");
   assert.equal(store.auditEvents().filter((event) => event.eventType.startsWith("a2a.remote_task.callback")).length, 4);
+
+  const revokedAt = new Date().toISOString();
+  const revocationMessage = stableJson({
+    domain: "TOMAN-A2A-MANDATE-REVOCATION-V1",
+    tenantId: actor.tenantId,
+    ownerId: actor.subject,
+    delegationId: delegated.id,
+    mandateDigest: current.mandateDigest,
+    revokedAt
+  });
+  const revocationSignature = Buffer.from(await webcrypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" },
+    signed.privateKey,
+    new TextEncoder().encode(revocationMessage)
+  )).toString("base64url");
+  const revoked = await service.revokeMandate(actor, delegated.id, {
+    keyId: signed.keyId,
+    signature: revocationSignature,
+    revokedAt
+  });
+  assert.equal(revoked.mandateStatus, "revoked");
+  assert.equal(revoked.mandateRevocation?.signedPayloadDigest,
+    createHash("sha256").update(revocationMessage).digest("hex"));
+  assert.equal(store.auditEvents().filter((event) => event.eventType === "a2a.mandate.revoked").length, 1);
+  await assert.rejects(
+    () => service.receiveCallback(delegated.callbackId!, `Bearer ${callbackToken}`, statusEvent),
+    /REMOTE_A2A_MANDATE_REVOKED/
+  );
+
+  // Local authority revocation is separate from stopping work at the remote agent.
+  const remotelyCanceled = await service.cancelTask(actor, delegated.id, true);
+  assert.equal(remotelyCanceled.stateCategory, "canceled");
+  assert.equal(remotelyCanceled.mandateStatus, "revoked");
 });
 
 
