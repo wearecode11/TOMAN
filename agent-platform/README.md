@@ -211,7 +211,7 @@ Contract and document draft tools return draft-only Markdown. The orchestrator v
 
 ### PostgreSQL integration and destination-side idempotency
 
-GitHub Actions runs the PostgreSQL Queue integration suite against a real PostgreSQL 16 service. It exercises encrypted payload/result persistence, enqueue deduplication and payload-conflict rejection, owner/tenant isolation, concurrent `SKIP LOCKED` claims, lease expiry/reclaim and stale-worker rejection. Set `TEST_DATABASE_URL` to an isolated test database to run it locally.
+GitHub Actions runs the PostgreSQL integration suite against a real PostgreSQL 16 service. It exercises encrypted job payload/result persistence, enqueue deduplication and payload-conflict rejection, owner/tenant isolation, concurrent `SKIP LOCKED` claims, lease expiry/reclaim and stale-worker rejection. It also races two independent AgentStore pools on one WorkflowRecord revision and verifies that the winning transaction alone persists its linked notification and audit event. The notification and linked compensation approval are stored as AES-256-GCM encrypted AgentStore records; no separate notification plaintext table is introduced. Set `TEST_DATABASE_URL` to an isolated test database to run it locally.
 
 The Execution Gateway now refuses adapters that do not declare a destination-enforced idempotency contract and a reconciliation lookup. This is a mandatory adapter interface, not proof that a future provider implements its promise: each bank, government, tax, carrier, arbitration and blockchain adapter still requires a provider-specific review, sandbox/evidence tests and operational approval. No real external executor is registered or connected in this repository.
 
