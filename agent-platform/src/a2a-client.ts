@@ -13,7 +13,8 @@ import {
 import type {
   AgentStore,
   RemoteA2ACallbackCommitInput,
-  RemoteA2AMandateRevocationCommitInput
+  RemoteA2AMandateRevocationCommitInput,
+  RemoteA2ATaskSyncCommitInput
 } from "./store.ts";
 import type { Principal } from "./types.ts";
 
