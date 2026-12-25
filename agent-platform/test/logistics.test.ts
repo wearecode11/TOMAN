@@ -157,7 +157,7 @@ test("memory store creates shipment and audit atomically, then appends event wit
   const ownerId = "owner-a";
   const shipmentId = "shipment-123";
   const created = await store.createShipmentTracking(tenantId, ownerId, {
-    shipmentId, status: "quoted", events: []
+    shipmentId, status: "booked", events: []
   }, {
     id: "audit-create-1", tenantId, actorId: ownerId, agentId: "logistics-domain",
     eventType: "shipment.created", targetId: shipmentId, outcome: "success",
