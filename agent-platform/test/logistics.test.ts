@@ -144,6 +144,7 @@ test("scopes provider replay detection to the source identity", () => {
     id: "evt-other-source",
     sourceId: "another-provider",
     sourceEventId: "provider-evt-1",
+    status: undefined,
     payloadDigest: "e".repeat(64)
   }));
   assert.equal(second.outcome, "appended");
@@ -171,7 +172,7 @@ test("memory store creates shipment and audit atomically, then appends event wit
     createdAt: "2026-12-25T08:00:00.000Z"
   }), false);
 
-  const appended = await store.appendShipmentTrackingEvent(tenantId, ownerId, shipmentId, event(), {
+  const appended = await store.appendShipmentTrackingEvent(tenantId, ownerId, shipmentId, event({ shipmentId }), {
     id: "audit-event-1", tenantId, actorId: ownerId, agentId: "logistics-domain",
     eventType: "shipment.tracking_event", targetId: shipmentId, inputDigest: digest,
     outcome: "success", createdAt: "2026-12-25T08:00:03.000Z"
@@ -181,7 +182,7 @@ test("memory store creates shipment and audit atomically, then appends event wit
   assert.equal(store.auditEvents().length, 2);
 
   const duplicate = await store.appendShipmentTrackingEvent(tenantId, ownerId, shipmentId, event({
-    id: "evt-replay"
+    id: "evt-replay", shipmentId
   }), {
     id: "audit-event-2", tenantId, actorId: ownerId, agentId: "logistics-domain",
     eventType: "shipment.tracking_event", targetId: shipmentId, inputDigest: digest,
