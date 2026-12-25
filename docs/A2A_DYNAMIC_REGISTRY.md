@@ -44,9 +44,10 @@ is awaiting its CI run.
 `RemoteA2AService` reads tenant-scoped registry records for the catalog and
 only accepts a record for delegation when both `enabled=true` and
 `status=active`; tenant ID is always taken from the caller. New records remain
-`registered_not_activated`. A new read-only administrator preflight endpoint
-(`GET /v1/admin/a2a/agents/:id/preflight`) checks the registered endpoint
-through the same pinned transport without changing either activation field.
+`registered_not_activated`. The administrator preflight endpoint
+(`POST /v1/admin/a2a/agents/:id/preflight`) checks the registered endpoint
+through the same pinned transport and persists a short-lived, digest-bound
+proof. Because it changes registry state and revision, it is a POST operation.
 A missing token, unreachable endpoint, invalid signed Agent Card, missing
 pinned keys, a registered skill absent from the verified Agent Card, or invalid
 callback ingress remains a blocker.
@@ -60,9 +61,13 @@ callback ingress remains a blocker.
   and explicit `confirmActivation: true`.
 - The preflight proof expires after 120 seconds. A changed endpoint, key,
   skill allowlist, credential reference, or credential value invalidates it.
-- Activation is a compare-and-swap write that updates the registration and
-  inserts its audit event in the same PostgreSQL transaction. Concurrent
-  activation attempts have one winner; replay and stale revisions are rejected.
+- Initial registration inserts the encrypted record and its audit event in one
+  PostgreSQL transaction. Concurrent attempts to register the same tenant/agent
+  ID have one winner; an audit insert failure rolls the record insert back.
+- Preflight, activation, update and removal use compare-and-swap writes. In
+  PostgreSQL, each state change and its audit event commit in the same
+  transaction. Concurrent activation attempts have one winner; replay and stale
+  revisions are rejected.
 - Updating a registration always disables it, clears its preflight proof and
   returns it to `registered_not_activated`. Removal is a versioned,
   auditable soft-delete.
