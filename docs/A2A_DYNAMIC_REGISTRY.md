@@ -26,7 +26,7 @@ keys are mandatory. New registrations are disabled by default. HTTP, IP
 literal, localhost, local/internal suffixes, URL credentials, query/fragment,
 and nonstandard ports are rejected.
 
-## Important activation limitation
+## Activation trust boundary
 
 A registration is marked `registered_not_activated`. It is deliberately not
 inserted into the live outbound A2A client registry yet. Domain validation at
@@ -38,8 +38,9 @@ TLS hostname verification, blocks redirects, and bounds request/response sizes.
 The transport also bounds DNS resolution with the request deadline, supports
 abort during DNS lookup, rejects the IPv6 IETF protocol-assignment block
 (`2001::/23`) conservatively, and rejects compressed responses because the
-transport does not implement decompression. The most recent transport hardening
-is awaiting its CI run.
+transport does not implement decompression. Automated tests cover the address
+policy and transport behavior; a live TLS session with an actual partner has not
+been exercised.
 
 `RemoteA2AService` reads tenant-scoped registry records for the catalog and
 only accepts a record for delegation when both `enabled=true` and
@@ -90,6 +91,6 @@ connection or waive per-task mandate acceptance.
 - `DELETE /v1/admin/a2a/agents/:id`
 
 The existing static registry and its outbound behavior are unchanged. Dynamic
-records remain configuration/catalog entries until the separate, audited trust-
-approval flow is implemented; the read-only preflight and pinned transport do
-not activate them.
+records remain disabled until the explicit, audited activation protocol above
+succeeds. Only records with both `enabled=true` and `status=active` are eligible
+for delegation; the preflight itself never activates a connection.
