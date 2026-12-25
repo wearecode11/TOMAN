@@ -878,6 +878,39 @@ test("PostgreSQL tenant A2A registry activation uses encrypted revision CAS and 
   await firstStore.initialize();
   await secondStore.initialize();
 
+  // Force an audit-ID collision after the record INSERT has started. The
+  // method must roll the record back rather than leave a registration without
+  // its matching audit event.
+  const rollbackId = agentId + "-rollback";
+  const collisionAudit: AgentAuditEvent = {
+    id: randomUUID(),
+    tenantId,
+    actorId: actor.subject,
+    agentId: "a2a-registry",
+    eventType: "test.a2a.audit_collision_seed",
+    targetId: rollbackId,
+    inputDigest: createHash("sha256").update("a2a-audit-collision").digest("hex"),
+    outcome: "success",
+    createdAt: new Date().toISOString()
+  };
+  await firstStore.appendAudit(collisionAudit);
+  await assert.rejects(
+    () => firstStore.putIfAbsentWithAudit(
+      tenantId,
+      ownerId,
+      "tenant-a2a-registration",
+      rollbackId,
+      { id: rollbackId, tenantId, ownerId, revision: 1 },
+      collisionAudit
+    ),
+    /duplicate key/i
+  );
+  assert.equal(
+    await firstStore.get(tenantId, ownerId, "tenant-a2a-registration", rollbackId),
+    undefined,
+    "failed audit insert must roll back the newly inserted registration"
+  );
+
   const registrationInput = {
     id: agentId,
     name: "PostgreSQL A2A Integration Partner",
@@ -917,6 +950,24 @@ test("PostgreSQL tenant A2A registry activation uses encrypted revision CAS and 
     Buffer.from(plaintext.rows[0]!.payload_ciphertext).includes(Buffer.from("integration-test-only-token")),
     false
   );
+
+  // Simulate a row written before record_revision was introduced, then
+  // verify lazy migration through two independent PostgreSQL store instances.
+  await adminPool.query(
+    "UPDATE toman_agent_records SET record_revision=NULL WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='tenant-a2a-registration' AND record_id=$3",
+    [tenantId, ownerId, agentId]
+  );
+  const [legacyReadA, legacyReadB] = await Promise.all([
+    firstStore.get<{ revision: number }>(tenantId, ownerId, "tenant-a2a-registration", agentId),
+    secondStore.get<{ revision: number }>(tenantId, ownerId, "tenant-a2a-registration", agentId)
+  ]);
+  assert.equal(legacyReadA?.revision, 1);
+  assert.equal(legacyReadB?.revision, 1);
+  const legacyRevision = await adminPool.query(
+    "SELECT record_revision FROM toman_agent_records WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='tenant-a2a-registration' AND record_id=$3",
+    [tenantId, ownerId, agentId]
+  );
+  assert.equal(Number(legacyRevision.rows[0]?.record_revision), 1);
 
   const proof = await firstRegistry.recordPreflight(actor, agentId, {
     checkedAt: new Date().toISOString(), ready: true, blockers: []
