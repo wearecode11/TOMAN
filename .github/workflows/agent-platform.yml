@@ -1,4 +1,5 @@
 name: TOMAN Agent Platform CI
+# Includes provider-neutral logistics domain validation in the backend test and typecheck jobs.
 
 on:
   push:
