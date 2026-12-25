@@ -16,7 +16,9 @@ Unverified provider callbacks are rejected from the authoritative timeline. A fu
 
 ## Production gates
 
-This is a pure domain module, not yet a REST API, durable database repository, provider adapter, driver PWA or live GPS service. It does not prove physical delivery and must never by itself release escrow. Before live operation, add tenant-scoped PostgreSQL persistence with atomic event+audit writes, provider-specific webhook verification, replay retention, rate limits, authorization, privacy/retention controls and operational reconciliation. Carrier-issued waybill references must remain distinct from TOMAN operational trip records.
+The domain now has tenant/owner-scoped encrypted persistence and authenticated REST routes, but it is not a carrier integration, driver PWA or live GPS service. The operator API and its scope/ownership/idempotency behavior have HTTP integration coverage; PostgreSQL transaction, rollback and concurrency behavior has separate database integration coverage. These tests do not prove physical delivery and must never by themselves release escrow.
+
+Before live operation, add provider-specific webhook signature verification, timestamp tolerance and replay retention, quarantine and operator review, carrier-specific schema normalization, operational reconciliation, privacy/retention controls and an independently reviewed organization/dispatcher/driver authorization policy. Carrier-issued waybill references must remain distinct from TOMAN operational trip records.
 
 ## Implemented persistence and HTTP surface
 
@@ -30,3 +32,8 @@ The authenticated REST surface is:
 The first HTTP write surface intentionally accepts operator events only. It does not expose a public provider webhook that trusts a caller-supplied `verified: true`. Provider ingress requires a separate adapter with provider-specific signature verification, timestamp/replay policy and quarantine handling. The operator endpoint computes a SHA-256 digest server-side from the normalized, schema-validated event fields. This provides a stable integrity reference for the accepted event, but is not proof that the event originated from a carrier.
 
 Tenant and owner IDs come exclusively from the authenticated principal, never from request JSON. The current ownership model is one owner per shipment record; shared organization roles and dispatcher/driver delegation require a separately reviewed authorization policy.
+
+
+## API verification coverage
+
+The HTTP integration suite exercises unauthenticated rejection, independent read/write scopes, shipment creation conflict, owner/tenant partition selection, paired GPS coordinate validation, valid lifecycle progression, invalid transition rejection and exact event replay idempotency. The suite runs with the Agent Platform test command and uses the in-memory store; it complements, rather than replaces, the PostgreSQL integration tests.
