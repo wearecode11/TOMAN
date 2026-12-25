@@ -1005,3 +1005,80 @@ test("PostgreSQL tenant A2A registry activation uses encrypted revision CAS and 
     ["a2a.registry.activated", "a2a.registry.preflight_recorded", "a2a.registry.registered"].sort()
   );
 });
+
+test("PostgreSQL shipment tracking encrypts records and commits event plus audit atomically", {
+  skip: !databaseUrl
+}, async (t) => {
+  if (!databaseUrl) return;
+  const admin = new Pool({ connectionString: databaseUrl, max: 2 });
+  const store = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: encryptionKey });
+  const tenantId = "logistics-pg-tenant";
+  const ownerId = "logistics-pg-owner";
+  const shipmentId = "logistics-pg-" + randomUUID();
+  const createdAt = new Date().toISOString();
+  const createAuditId = randomUUID();
+  await store.initialize();
+  t.after(async () => {
+    await store.close();
+    await admin.query("DELETE FROM toman_agent_records WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='shipment-tracking' AND record_id=$3", [tenantId, ownerId, shipmentId]);
+    await admin.query("DELETE FROM toman_agent_audit WHERE tenant_id=$1 AND actor_id=$2 AND target_id=$3", [tenantId, ownerId, shipmentId]);
+    await admin.end();
+  });
+
+  const created = await store.createShipmentTracking(tenantId, ownerId, {
+    shipmentId, status: "quoted", events: []
+  }, {
+    id: createAuditId, tenantId, actorId: ownerId, agentId: "logistics-domain",
+    eventType: "shipment.created", targetId: shipmentId, outcome: "success", createdAt
+  });
+  assert.equal(created, true);
+  assert.equal(await store.createShipmentTracking(tenantId, ownerId, {
+    shipmentId, status: "quoted", events: []
+  }, {
+    id: randomUUID(), tenantId, actorId: ownerId, agentId: "logistics-domain",
+    eventType: "shipment.created", targetId: shipmentId, outcome: "success", createdAt
+  }), false);
+
+  const raw = await admin.query(
+    "SELECT payload_ciphertext FROM toman_agent_records WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='shipment-tracking' AND record_id=$3",
+    [tenantId, ownerId, shipmentId]
+  );
+  assert.equal(raw.rowCount, 1);
+  assert.ok(Buffer.isBuffer(raw.rows[0]!.payload_ciphertext));
+  assert.notEqual(raw.rows[0]!.payload_ciphertext.toString("utf8"), JSON.stringify({
+    shipmentId, status: "quoted", events: []
+  }));
+
+  const rejectedEvent = {
+    id: randomUUID(), shipmentId, source: "operator" as const, sourceId: ownerId,
+    sourceEventId: "rollback-event", eventType: "note", occurredAt: createdAt,
+    receivedAt: createdAt, payloadDigest: createHash("sha256").update("rollback").digest("hex"),
+    verified: true
+  };
+  await assert.rejects(() => store.appendShipmentTrackingEvent(tenantId, ownerId, shipmentId, rejectedEvent, {
+    id: createAuditId, tenantId, actorId: ownerId, agentId: "logistics-domain",
+    eventType: "shipment.tracking_event", targetId: shipmentId, outcome: "success", createdAt
+  }));
+  assert.equal((await store.get<{status:string;events:unknown[]}>(tenantId, ownerId, "shipment-tracking", shipmentId))?.status, "quoted");
+
+  const makeEvent = (sourceEventId: string) => ({
+    id: randomUUID(), shipmentId, source: "operator" as const, sourceId: ownerId,
+    sourceEventId, eventType: "note", occurredAt: createdAt, receivedAt: createdAt,
+    payloadDigest: createHash("sha256").update(sourceEventId).digest("hex"), verified: true
+  });
+  const [one, two] = await Promise.all([
+    store.appendShipmentTrackingEvent(tenantId, ownerId, shipmentId, makeEvent("parallel-one"), {
+      id: randomUUID(), tenantId, actorId: ownerId, agentId: "logistics-domain",
+      eventType: "shipment.tracking_event", targetId: shipmentId, outcome: "success", createdAt
+    }),
+    store.appendShipmentTrackingEvent(tenantId, ownerId, shipmentId, makeEvent("parallel-two"), {
+      id: randomUUID(), tenantId, actorId: ownerId, agentId: "logistics-domain",
+      eventType: "shipment.tracking_event", targetId: shipmentId, outcome: "success", createdAt
+    })
+  ]);
+  assert.equal(one.outcome, "appended");
+  assert.equal(two.outcome, "appended");
+  const final = await store.get<{status:string;events:unknown[]}>(tenantId, ownerId, "shipment-tracking", shipmentId);
+  assert.equal(final?.status, "quoted");
+  assert.equal(final?.events.length, 2);
+});
