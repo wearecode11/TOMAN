@@ -45,6 +45,24 @@ test("tenant registry stores a pinned, disabled-by-default registration without 
   assert.equal((await registry.list(admin)).length, 1);
 });
 
+test("concurrent tenant registration creates exactly one record and one audit event", async () => {
+  const store = new MemoryAgentStore();
+  const registry = new TenantA2ARegistry(store);
+  const outcomes = await Promise.allSettled([
+    registry.register(admin, input),
+    registry.register(admin, input)
+  ]);
+  assert.equal(outcomes.filter((item) => item.status === "fulfilled").length, 1);
+  const rejected = outcomes.find((item) => item.status === "rejected");
+  assert.ok(rejected && rejected.status === "rejected");
+  assert.match(String(rejected.reason), /A2A_REGISTRY_ENTRY_ALREADY_EXISTS/);
+  assert.equal((await registry.list(admin)).length, 1);
+  assert.equal(
+    store.auditEvents().filter((event) => event.eventType === "a2a.registry.registered").length,
+    1
+  );
+});
+
 test("tenant registry cannot activate outbound connections through registration payloads", async () => {
   const registry = new TenantA2ARegistry(new MemoryAgentStore());
   await assert.rejects(
