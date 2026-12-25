@@ -93,4 +93,4 @@ connection or waive per-task mandate acceptance.
 The existing static registry and its outbound behavior are unchanged. Dynamic
 records remain disabled until the explicit, audited activation protocol above
 succeeds. Only records with both `enabled=true` and `status=active` are eligible
-for delegation; the preflight itself never activates a connection.
+for delegation; preflight itself never activates a connection.
