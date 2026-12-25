@@ -85,3 +85,9 @@ jobs:
       - name: Build Agent UI
         working-directory: agent-ui
         run: npm run build
+      - name: Install Playwright Chromium
+        working-directory: agent-ui
+        run: npx playwright install --with-deps chromium
+      - name: Test browser-held A2A owner keys
+        working-directory: agent-ui
+        run: npm run test:e2e
