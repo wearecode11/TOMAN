@@ -17,3 +17,16 @@ Unverified provider callbacks are rejected from the authoritative timeline. A fu
 ## Production gates
 
 This is a pure domain module, not yet a REST API, durable database repository, provider adapter, driver PWA or live GPS service. It does not prove physical delivery and must never by itself release escrow. Before live operation, add tenant-scoped PostgreSQL persistence with atomic event+audit writes, provider-specific webhook verification, replay retention, rate limits, authorization, privacy/retention controls and operational reconciliation. Carrier-issued waybill references must remain distinct from TOMAN operational trip records.
+
+## Implemented persistence and HTTP surface
+
+The AgentStore now persists the encrypted shipment snapshot under the existing tenant/owner partition and uses AES-256-GCM payload encryption in the PostgreSQL adapter. Shipment creation is an insert-if-absent transaction with its audit row. Appending an event locks the shipment row with `SELECT … FOR UPDATE`, applies the same domain transition function, updates the encrypted snapshot and inserts the audit event in one transaction. A failed audit insert rolls back the state update. Exact duplicate events do not create a second timeline entry or a second audit row.
+
+The authenticated REST surface is:
+- `POST /v1/shipments` — create a quoted shipment (scope `logistics:write`).
+- `GET /v1/shipments/:id` — read the caller-owned shipment (scope `logistics:read`).
+- `POST /v1/shipments/:id/events` — append an operator-attested event (scope `logistics:write`).
+
+The first HTTP write surface intentionally accepts operator events only. It does not expose a public provider webhook that trusts a caller-supplied `verified: true`. Provider ingress requires a separate adapter with provider-specific signature verification, timestamp/replay policy and quarantine handling. The current operator endpoint hashes neither the raw body nor its canonical representation itself: the caller supplies a SHA-256 digest, so the digest is an integrity reference, not proof that the body originated from a carrier. Production API hardening should compute and retain a canonical request digest server-side.
+
+Tenant and owner IDs come exclusively from the authenticated principal, never from request JSON. The current ownership model is one owner per shipment record; shared organization roles and dispatcher/driver delegation require a separately reviewed authorization policy.
