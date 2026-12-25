@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { Pool } from "pg";
 import type { AgentAuditEvent, PendingApproval } from "./types.ts";
 import { pendingApprovalDigest } from "./approvals.ts";
+import { appendShipmentTrackingEvent as applyShipmentTrackingEvent, type AppendTrackingResult, type ShipmentTrackingEvent, type ShipmentTrackingSnapshot } from "./logistics.ts";
 
 export interface AgentStoreCommitOptions {
   linkedRecords?: Array<{ kind: "approval" | "notification"; id: string; value: unknown }>;
@@ -134,6 +135,10 @@ export interface AgentStore {
     nextKey: unknown;
     audit: AgentAuditEvent;
   }): Promise<"rotated" | "conflict" | "not_found">;
+  appendShipmentTrackingEvent(
+    tenantId: string, ownerId: string, shipmentId: string,
+    event: ShipmentTrackingEvent, audit: AgentAuditEvent
+  ): Promise<AppendTrackingResult>;
   appendAudit(event: AgentAuditEvent): Promise<void>;
   close(): Promise<void>;
 }
@@ -494,8 +499,75 @@ export class MemoryAgentStore implements AgentStore {
     return "rotated";
   }
 
+  async appendShipmentTrackingEvent(
+    tenantId: string, ownerId: string, shipmentId: string,
+    event: ShipmentTrackingEvent, audit: AgentAuditEvent
+  ): Promise<AppendTrackingResult> {
+    if (!tenantId || !ownerId || audit.tenantId !== tenantId || audit.actorId !== ownerId ||
+        audit.targetId !== shipmentId || !audit.id) throw new Error("INVALID_SHIPMENT_TRACKING_COMMIT");
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const selected = await client.query(
+        `SELECT payload_ciphertext,payload_iv,payload_tag
+         FROM toman_agent_records
+         WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='shipment-tracking' AND record_id=$3
+         FOR UPDATE`,
+        [tenantId, ownerId, shipmentId]
+      );
+      const row = selected.rows[0] as {payload_ciphertext:Buffer;payload_iv:Buffer;payload_tag:Buffer}|undefined;
+      if (!row) throw new Error("SHIPMENT_TRACKING_NOT_FOUND");
+      const current = this.open<ShipmentTrackingSnapshot>(row);
+      if (current.shipmentId !== shipmentId) throw new Error("SHIPMENT_TRACKING_OWNER_MISMATCH");
+      const result = applyShipmentTrackingEvent(current, event);
+      if (result.outcome === "duplicate") {
+        await client.query("ROLLBACK");
+        return result;
+      }
+      const sealed = this.seal(result.snapshot);
+      await client.query(
+        `UPDATE toman_agent_records
+         SET payload_ciphertext=$4,payload_iv=$5,payload_tag=$6,updated_at=now()
+         WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='shipment-tracking' AND record_id=$3`,
+        [tenantId,ownerId,shipmentId,sealed.ciphertext,sealed.iv,sealed.tag]
+      );
+      await client.query(
+        `INSERT INTO toman_agent_audit
+         (event_id,tenant_id,actor_id,agent_id,event_type,target_id,input_digest,outcome,created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [audit.id,audit.tenantId,audit.actorId,audit.agentId,audit.eventType,
+          audit.targetId ?? null,audit.inputDigest ?? null,audit.outcome,audit.createdAt]
+      );
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   async appendAudit(event: AgentAuditEvent): Promise<void> {
     this.audit.push(structuredClone(event));
+  }
+
+  async appendShipmentTrackingEvent(
+    tenantId: string, ownerId: string, shipmentId: string,
+    event: ShipmentTrackingEvent, audit: AgentAuditEvent
+  ): Promise<AppendTrackingResult> {
+    if (!tenantId || !ownerId || audit.tenantId !== tenantId || audit.actorId !== ownerId ||
+        audit.targetId !== shipmentId || !audit.id) throw new Error("INVALID_SHIPMENT_TRACKING_COMMIT");
+    const kind = "shipment-tracking";
+    const key = recordKey(tenantId, ownerId, kind, shipmentId);
+    const current = this.records.get(key) as ShipmentTrackingSnapshot | undefined;
+    if (!current) throw new Error("SHIPMENT_TRACKING_NOT_FOUND");
+    const result = applyShipmentTrackingEvent(current, event);
+    if (result.outcome === "duplicate") return result;
+    if (this.audit.some((item) => item.id === audit.id)) throw new Error("AUDIT_EVENT_ID_CONFLICT");
+    this.records.set(key, structuredClone(result.snapshot));
+    this.audit.push(structuredClone(audit));
+    return result;
   }
 
   async close(): Promise<void> {}
