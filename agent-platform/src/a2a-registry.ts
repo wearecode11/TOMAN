@@ -136,11 +136,11 @@ export class TenantA2ARegistry {
       updatedAt: now,
       revision: 1
     };
-    const created = await this.store.putIfAbsent(
-      actor.tenantId, REGISTRY_OWNER, RECORD_KIND, registration.id, registration
+    const created = await this.store.putIfAbsentWithAudit(
+      actor.tenantId, REGISTRY_OWNER, RECORD_KIND, registration.id, registration,
+      this.auditEvent(actor, "a2a.registry.registered", registration.id, registration)
     );
     if (!created) throw new Error("A2A_REGISTRY_ENTRY_ALREADY_EXISTS");
-    await this.store.appendAudit(this.auditEvent(actor, "a2a.registry.registered", registration.id, registration));
     return { registration: this.publicView(registration) };
   }
 
