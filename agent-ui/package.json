@@ -7,10 +7,12 @@
     "dev": "vite --host 127.0.0.1 --strictPort",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
-    "preview": "vite preview --host 127.0.0.1"
+    "preview": "vite preview --host 127.0.0.1",
+    "test:e2e": "playwright test"
   },
   "devDependencies": {
     "typescript": "^5.8.3",
-    "vite": "^6.4.1"
+    "vite": "^6.4.1",
+    "@playwright/test": "1.56.1"
   }
 }
