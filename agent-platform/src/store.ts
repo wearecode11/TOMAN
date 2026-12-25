@@ -105,6 +105,7 @@ export interface AgentStore {
   get<T>(tenantId: string, ownerId: string, kind: string, id: string): Promise<T | undefined>;
   put<T>(tenantId: string, ownerId: string, kind: string, id: string, value: T): Promise<void>;
   putIfAbsent<T>(tenantId: string, ownerId: string, kind: string, id: string, value: T): Promise<boolean>;
+  putIfAbsentWithAudit<T>(tenantId: string, ownerId: string, kind: string, id: string, value: T, event: AgentAuditEvent): Promise<boolean>;
   compareAndSwapWithAudit<T>(
     tenantId: string,
     ownerId: string,
@@ -137,6 +138,24 @@ export interface AgentStore {
   close(): Promise<void>;
 }
 
+function validateA2ARegistrationInsert(
+  tenantId: string,
+  ownerId: string,
+  kind: string,
+  id: string,
+  value: unknown,
+  event: AgentAuditEvent
+): void {
+  const candidate = value as { id?: unknown; tenantId?: unknown; ownerId?: unknown; revision?: unknown } | null;
+  if (kind !== "tenant-a2a-registration" || ownerId !== "__tenant_a2a_registry__" ||
+      !candidate || candidate.id !== id || candidate.tenantId !== tenantId ||
+      candidate.ownerId !== ownerId || candidate.revision !== 1 ||
+      event.tenantId !== tenantId || event.targetId !== id ||
+      !event.actorId || !event.agentId || !event.eventType || !event.id) {
+    throw new Error("INVALID_A2A_REGISTRATION_CREATE");
+  }
+}
+
 function recordKey(tenantId: string, ownerId: string, kind: string, id: string): string {
   return [tenantId, ownerId, kind, id].join("\u0000");
 }
@@ -159,6 +178,18 @@ export class MemoryAgentStore implements AgentStore {
     const key = recordKey(tenantId, ownerId, kind, id);
     if (this.records.has(key)) return false;
     this.records.set(key, structuredClone(value));
+    return true;
+  }
+
+  async putIfAbsentWithAudit<T>(
+    tenantId: string, ownerId: string, kind: string, id: string, value: T, event: AgentAuditEvent
+  ): Promise<boolean> {
+    validateA2ARegistrationInsert(tenantId, ownerId, kind, id, value, event);
+    const key = recordKey(tenantId, ownerId, kind, id);
+    if (this.records.has(key)) return false;
+    // The memory adapter has no await between the uniqueness check and both writes.
+    this.records.set(key, structuredClone(value));
+    this.audit.push(structuredClone(event));
     return true;
   }
 
@@ -589,6 +620,42 @@ export class PostgresAgentStore implements AgentStore {
         kind === "tenant-a2a-registration" ? (value as { revision: number }).revision : null]
     );
     return result.rowCount === 1;
+  }
+
+  async putIfAbsentWithAudit<T>(
+    tenantId: string, ownerId: string, kind: string, id: string, value: T, event: AgentAuditEvent
+  ): Promise<boolean> {
+    validateA2ARegistrationInsert(tenantId, ownerId, kind, id, value, event);
+    const sealed = this.seal(value);
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const inserted = await client.query(
+        `INSERT INTO toman_agent_records
+          (tenant_id, owner_id, record_kind, record_id, payload_ciphertext, payload_iv, payload_tag, record_revision)
+         VALUES ($1,$2,'tenant-a2a-registration',$3,$4,$5,$6,1)
+         ON CONFLICT (tenant_id, owner_id, record_kind, record_id) DO NOTHING`,
+        [tenantId, ownerId, id, sealed.ciphertext, sealed.iv, sealed.tag]
+      );
+      if (inserted.rowCount !== 1) {
+        await client.query("ROLLBACK");
+        return false;
+      }
+      await client.query(
+        `INSERT INTO toman_agent_audit
+         (event_id, tenant_id, actor_id, agent_id, event_type, target_id, input_digest, outcome, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [event.id, event.tenantId, event.actorId, event.agentId, event.eventType,
+          event.targetId ?? null, event.inputDigest ?? null, event.outcome, event.createdAt]
+      );
+      await client.query("COMMIT");
+      return true;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   async compareAndSwapWithAudit<T>(
