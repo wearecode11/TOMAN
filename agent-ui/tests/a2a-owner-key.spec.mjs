@@ -200,7 +200,7 @@ window.TOMAN_AGENT_AUTH = { getAccessToken: async () => "${ACCESS_TOKEN}" };`
   await expect(reloadedRotateButton).toBeEnabled();
   await reloadedRotateButton.click();
 
-  await expect(page.getByText(/کلید امضای مالک با موفقیت چرخانده شد/)).toBeVisible();
+  await expect(page.getByText(/کلید امضای مالک با موفقیت چرخید/)).toBeVisible();
   expect(rotationChallenge).not.toBeNull();
   expect(activeKeyId).toBe(rotationChallenge.proposedKeyId);
   expect(allConfirmedDialogs.some((message) => message.includes(rotationChallenge.message))).toBe(true);
