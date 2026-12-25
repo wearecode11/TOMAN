@@ -157,7 +157,7 @@ test("memory store creates shipment and audit atomically, then appends event wit
   const ownerId = "owner-a";
   const shipmentId = "shipment-123";
   const created = await store.createShipmentTracking(tenantId, ownerId, {
-    shipmentId, status: "booked", events: []
+    shipmentId, status: "quoted", events: []
   }, {
     id: "audit-create-1", tenantId, actorId: ownerId, agentId: "logistics-domain",
     eventType: "shipment.created", targetId: shipmentId, outcome: "success",
@@ -172,24 +172,34 @@ test("memory store creates shipment and audit atomically, then appends event wit
     createdAt: "2026-12-25T08:00:00.000Z"
   }), false);
 
+  const booked = await store.appendShipmentTrackingEvent(tenantId, ownerId, shipmentId, event({
+    id: "evt-booked", shipmentId, sourceEventId: "booked-1", status: "booked",
+    eventType: "shipment.booked", payloadDigest: "b".repeat(64)
+  }), {
+    id: "audit-event-booked", tenantId, actorId: ownerId, agentId: "logistics-domain",
+    eventType: "shipment.tracking_event", targetId: shipmentId, inputDigest: "b".repeat(64),
+    outcome: "success", createdAt: "2026-12-25T08:00:03.000Z"
+  });
+  assert.equal(booked.outcome, "appended");
+
   const appended = await store.appendShipmentTrackingEvent(tenantId, ownerId, shipmentId, event({ shipmentId }), {
     id: "audit-event-1", tenantId, actorId: ownerId, agentId: "logistics-domain",
     eventType: "shipment.tracking_event", targetId: shipmentId, inputDigest: digest,
-    outcome: "success", createdAt: "2026-12-25T08:00:03.000Z"
+    outcome: "success", createdAt: "2026-12-25T08:00:04.000Z"
   });
   assert.equal(appended.outcome, "appended");
   assert.equal((await store.get<ShipmentTrackingSnapshot>(tenantId, ownerId, "shipment-tracking", shipmentId))?.status, "assigned");
-  assert.equal(store.auditEvents().length, 2);
+  assert.equal(store.auditEvents().length, 3);
 
   const duplicate = await store.appendShipmentTrackingEvent(tenantId, ownerId, shipmentId, event({
     id: "evt-replay", shipmentId
   }), {
     id: "audit-event-2", tenantId, actorId: ownerId, agentId: "logistics-domain",
     eventType: "shipment.tracking_event", targetId: shipmentId, inputDigest: digest,
-    outcome: "success", createdAt: "2026-12-25T08:00:04.000Z"
+    outcome: "success", createdAt: "2026-12-25T08:00:05.000Z"
   });
   assert.equal(duplicate.outcome, "duplicate");
-  assert.equal(store.auditEvents().length, 2);
+  assert.equal(store.auditEvents().length, 3);
 });
 
 test("shipment tracking records are isolated by tenant and owner", async () => {
