@@ -124,3 +124,27 @@ test("does not mutate the caller's existing snapshot", () => {
   assert.equal(original.status, "booked");
   assert.equal(original.events.length, 0);
 });
+
+test("rejects an internal event id collision even when the provider event id differs", () => {
+  const first = appendShipmentTrackingEvent(base(), event());
+  assert.throws(
+    () => appendShipmentTrackingEvent(first.snapshot, event({
+      sourceEventId: "provider-evt-2",
+      id: "evt-1",
+      payloadDigest: "d".repeat(64)
+    })),
+    /TRACKING_EVENT_ID_ALREADY_EXISTS/
+  );
+});
+
+test("scopes provider replay detection to the source identity", () => {
+  const first = appendShipmentTrackingEvent(base(), event());
+  const second = appendShipmentTrackingEvent(first.snapshot, event({
+    id: "evt-other-source",
+    sourceId: "another-provider",
+    sourceEventId: "provider-evt-1",
+    payloadDigest: "e".repeat(64)
+  }));
+  assert.equal(second.outcome, "appended");
+  assert.equal(second.snapshot.events.length, 2);
+});
