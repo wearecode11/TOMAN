@@ -13,7 +13,7 @@ function makeEvent(id: string, status: ShipmentTrackingEvent["status"], sourceEv
     ...(status === undefined ? {} : { status }),
     occurredAt: "2026-12-25T10:00:00.000Z",
     receivedAt: "2026-12-25T10:00:01.000Z",
-    payloadDigest: id.padEnd(64, "0").slice(0, 64),
+    payloadDigest: Array.from(id).map((character) => character.charCodeAt(0).toString(16).padStart(2, "0")).join("").padEnd(64, "0").slice(0, 64),
     verified: true
   };
 }
