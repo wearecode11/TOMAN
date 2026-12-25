@@ -98,23 +98,32 @@ test("shipment REST API enforces authentication, scopes, ownership, validation a
       shipmentId, status: "quoted", events: []
     });
     const foreignOwnerRead = await request(app.baseUrl, `/v1/shipments/${shipmentId}`);
-    assert.equal(foreignOwnerRead.status, 200, "the authenticated owner should only see their own copy");
+    assert.equal(foreignOwnerRead.status, 200);
+    assert.equal((await foreignOwnerRead.json() as { shipment: { status: string } }).shipment.status, "booked",
+      "the API must resolve the authenticated owner's record, not another owner's record");
     const foreignTenantId = "tenant-other";
     await app.runtime.store.put(foreignTenantId, "owner-logistics", "shipment-tracking", shipmentId, {
       shipmentId, status: "quoted", events: []
     });
-    const isolatedRead = await request(app.baseUrl, "/v1/shipments/not-present");
-    assert.equal(isolatedRead.status, 404);
+    const isolatedRead = await request(app.baseUrl, `/v1/shipments/${shipmentId}`);
+    assert.equal(isolatedRead.status, 200);
+    assert.equal((await isolatedRead.json() as { shipment: { status: string } }).shipment.status, "booked",
+      "the API must resolve the authenticated tenant's record, not another tenant's record");
   } finally {
     await app.close();
   }
 });
 
-test("shipment write routes reject authenticated principals without logistics:write", async () => {
+test("shipment routes enforce independent read and write scopes", async () => {
   const app = await startRuntime("logistics:read");
   try {
-    const response = await request(app.baseUrl, "/v1/shipments", "POST", {});
-    assert.equal(response.status, 403);
+    await app.runtime.store.put("tenant-logistics", "owner-logistics", "shipment-tracking", "scope-test", {
+      shipmentId: "scope-test", status: "quoted", events: []
+    });
+    const read = await request(app.baseUrl, "/v1/shipments/scope-test");
+    assert.equal(read.status, 200);
+    const write = await request(app.baseUrl, "/v1/shipments", "POST", {});
+    assert.equal(write.status, 403);
   } finally {
     await app.close();
   }
