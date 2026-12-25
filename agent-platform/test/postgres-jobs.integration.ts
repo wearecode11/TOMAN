@@ -878,7 +878,7 @@ test("PostgreSQL tenant A2A registry activation uses encrypted revision CAS and 
   await firstStore.initialize();
   await secondStore.initialize();
 
-  const registered = await firstRegistry.register(actor, {
+  const registrationInput = {
     id: agentId,
     name: "PostgreSQL A2A Integration Partner",
     baseUrl: "https://partner.example.org/a2a",
@@ -887,8 +887,24 @@ test("PostgreSQL tenant A2A registry activation uses encrypted revision CAS and 
     mandateAcceptancePublicKeyJwk: jwk,
     agentCardVerificationPublicKeyJwk: jwk,
     enabled: false
-  });
-  assert.equal(registered.registration.enabled, false);
+  };
+  const registrationOutcomes = await Promise.allSettled([
+    firstRegistry.register(actor, registrationInput),
+    secondRegistry.register(actor, registrationInput)
+  ]);
+  assert.equal(registrationOutcomes.filter((result) => result.status === "fulfilled").length, 1);
+  const rejectedRegistration = registrationOutcomes.find((result) => result.status === "rejected");
+  assert.ok(rejectedRegistration && rejectedRegistration.status === "rejected");
+  assert.match(String(rejectedRegistration.reason), /A2A_REGISTRY_ENTRY_ALREADY_EXISTS/);
+  const registered = registrationOutcomes.find((result) => result.status === "fulfilled");
+  assert.ok(registered && registered.status === "fulfilled");
+  assert.equal(registered.value.registration.enabled, false);
+  assert.equal(registered.value.registration.revision, 1);
+  const registrationAudit = await adminPool.query(
+    "SELECT event_type FROM toman_agent_audit WHERE tenant_id=$1 AND target_id=$2 AND event_type='a2a.registry.registered'",
+    [tenantId, agentId]
+  );
+  assert.equal(registrationAudit.rowCount, 1, "the losing concurrent registration must not leave an orphan audit event");
   assert.equal(registered.registration.revision, 1);
 
   const plaintext = await adminPool.query(
