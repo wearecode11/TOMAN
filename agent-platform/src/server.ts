@@ -19,6 +19,7 @@ import { WorkflowService } from "./workflows.ts";
 import { createAgentJobQueue, type AgentJobQueue } from "./jobs.ts";
 import { AgentWorkerPool, ExecutionGateway, type ActionExecutor } from "./execution.ts";
 import { AgentNotificationService } from "./notifications.ts";
+import { SHIPMENT_STATUSES, type ShipmentTrackingEvent, type ShipmentTrackingSnapshot } from "./logistics.ts";
 import type { Principal, AgentArtifactRecord, ConversationRecord, PendingApproval } from "./types.ts";
 import { pendingApprovalDigest } from "./approvals.ts";
 
@@ -284,6 +285,75 @@ export async function createAgentPlatform(
       req.body
     );
     res.json({ workflow, completionBasis: workflow.status === "completed_reported" ? "owner_reported" : undefined });
+  }));
+
+  const shipmentCreateSchema = z.object({
+    id: z.string().uuid().optional()
+  }).strict();
+  const shipmentEventSchema = z.object({
+    sourceEventId: z.string().min(1).max(160),
+    eventType: z.string().min(1).max(80),
+    status: z.enum(SHIPMENT_STATUSES).optional(),
+    occurredAt: z.string().datetime({ offset: true }),
+    payloadDigest: z.string().regex(/^[a-f0-9]{64}$/),
+    latitude: z.number().min(-90).max(90).optional(),
+    longitude: z.number().min(-180).max(180).optional(),
+    accuracyMeters: z.number().min(0).max(100000).optional(),
+    correctsEventId: z.string().min(1).max(160).optional()
+  }).strict().refine((value) => (value.latitude === undefined) === (value.longitude === undefined), {
+    message: "GPS_COORDINATES_MUST_BE_PAIRED"
+  });
+
+  app.post("/v1/shipments", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["logistics:write"]);
+    const parsed = shipmentCreateSchema.parse(req.body ?? {});
+    const actor = req.principal!;
+    const shipmentId = parsed.id ?? crypto.randomUUID();
+    const now = new Date().toISOString();
+    const snapshot: ShipmentTrackingSnapshot = { shipmentId, status: "quoted", events: [] };
+    const created = await store.createShipmentTracking(actor.tenantId, actor.subject, snapshot, {
+      id: crypto.randomUUID(), tenantId: actor.tenantId, actorId: actor.subject,
+      agentId: "logistics-domain", eventType: "shipment.created", targetId: shipmentId,
+      outcome: "success", createdAt: now
+    });
+    if (!created) { res.status(409).json({ error: "SHIPMENT_ALREADY_EXISTS" }); return; }
+    res.status(201).json({ shipment: snapshot });
+  }));
+
+  app.get("/v1/shipments/:id", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["logistics:read"]);
+    const actor = req.principal!;
+    const shipment = await store.get<ShipmentTrackingSnapshot>(
+      actor.tenantId, actor.subject, "shipment-tracking", routeParam(req, "id")
+    );
+    if (!shipment) { res.status(404).json({ error: "SHIPMENT_NOT_FOUND" }); return; }
+    res.json({ shipment });
+  }));
+
+  app.post("/v1/shipments/:id/events", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["logistics:write"]);
+    const actor = req.principal!;
+    const shipmentId = routeParam(req, "id");
+    const parsed = shipmentEventSchema.parse(req.body);
+    const now = new Date().toISOString();
+    const event: ShipmentTrackingEvent = {
+      id: crypto.randomUUID(), shipmentId, source: "operator", sourceId: actor.subject,
+      sourceEventId: parsed.sourceEventId, eventType: parsed.eventType,
+      ...(parsed.status === undefined ? {} : { status: parsed.status }),
+      occurredAt: parsed.occurredAt, receivedAt: now, payloadDigest: parsed.payloadDigest,
+      verified: true,
+      ...(parsed.latitude === undefined ? {} : { latitude: parsed.latitude }),
+      ...(parsed.longitude === undefined ? {} : { longitude: parsed.longitude }),
+      ...(parsed.accuracyMeters === undefined ? {} : { accuracyMeters: parsed.accuracyMeters }),
+      ...(parsed.correctsEventId === undefined ? {} : { correctsEventId: parsed.correctsEventId })
+    };
+    const result = await store.appendShipmentTrackingEvent(actor.tenantId, actor.subject, shipmentId, event, {
+      id: crypto.randomUUID(), tenantId: actor.tenantId, actorId: actor.subject,
+      agentId: "logistics-domain", eventType: "shipment.tracking_event",
+      targetId: shipmentId, inputDigest: parsed.payloadDigest,
+      outcome: "success", createdAt: now
+    });
+    res.status(result.outcome === "duplicate" ? 200 : 201).json(result);
   }));
 
   app.get("/v1/agents", authenticated, asyncRoute(async (req, res) => {
