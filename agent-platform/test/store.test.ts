@@ -34,9 +34,21 @@ test("tenant A2A registry compare-and-swap is atomic and binds audit to the winn
     id: "partner-cas", tenantId: "tenant-cas", ownerId,
     status: "registered_not_activated", enabled: false, revision: 1
   };
-  assert.equal(await store.putIfAbsent(
-    initial.tenantId, ownerId, "tenant-a2a-registration", initial.id, initial
+  const createdAt = new Date().toISOString();
+  assert.equal(await store.putIfAbsentWithAudit(
+    initial.tenantId, ownerId, "tenant-a2a-registration", initial.id, initial,
+    {
+      id: randomUUID(), tenantId: initial.tenantId, actorId: "admin-seed",
+      agentId: "a2a-registry", eventType: "a2a.registry.registered",
+      targetId: initial.id, outcome: "success", createdAt
+    }
   ), true);
+  await assert.rejects(
+    () => store.putIfAbsent(initial.tenantId, ownerId, "tenant-a2a-registration", "unsafe-insert", {
+      ...initial, id: "unsafe-insert"
+    }),
+    /A2A_REGISTRATION_REQUIRES_ATOMIC_AUDIT_INSERT/
+  );
   const commit = (actorId: string) => {
     const next = { ...initial, revision: 2, name: actorId };
     return store.compareAndSwapWithAudit(
@@ -55,6 +67,10 @@ test("tenant A2A registry compare-and-swap is atomic and binds audit to the winn
   );
   assert.equal(saved?.revision, 2);
   assert.ok(saved?.name === "admin-one" || saved?.name === "admin-two");
+  const matchingAudit = store.auditEvents().filter((event) =>
+    event.tenantId === initial.tenantId && event.targetId === initial.id
+  );
+  assert.equal(matchingAudit.length, 2, "one creation audit and one winning CAS audit must exist");
 });
 
 test("approval decisions are owner-scoped, digest-bound and single-winner under concurrency", async () => {
