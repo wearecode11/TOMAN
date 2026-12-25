@@ -575,10 +575,18 @@ export class PostgresAgentStore implements AgentStore {
     } | undefined;
     if (!row) return undefined;
     const value = this.open<T>(row);
-    if (kind === "workflow" && row.record_revision === null) {
-      const revision = (value as { revision?: unknown }).revision;
-      if (!Number.isSafeInteger(revision) || (revision as number) < 1) {
-        throw new Error("WORKFLOW_REVISION_METADATA_INVALID");
+    if ((kind === "workflow" || kind === "tenant-a2a-registration") && row.record_revision === null) {
+      const candidate = value as {
+        revision?: unknown; tenantId?: unknown; ownerId?: unknown; id?: unknown;
+      };
+      const revision = candidate.revision;
+      const validA2ABinding = kind !== "tenant-a2a-registration" ||
+        (ownerId === "__tenant_a2a_registry__" && candidate.tenantId === tenantId &&
+          candidate.ownerId === ownerId && candidate.id === id);
+      if (!validA2ABinding || !Number.isSafeInteger(revision) || (revision as number) < 1) {
+        throw new Error(kind === "workflow"
+          ? "WORKFLOW_REVISION_METADATA_INVALID"
+          : "A2A_REGISTRY_REVISION_METADATA_INVALID");
       }
       // Backfill older encrypted rows lazily. Competing readers set the same
       // revision, and the conditional update prevents overwriting a newer writer.
