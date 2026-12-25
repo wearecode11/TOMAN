@@ -896,7 +896,7 @@ export async function createAgentPlatform(
       message === "REMOTE_A2A_CALLBACK_NOT_FOUND" || message === "REMOTE_A2A_CALLBACK_BINDING_NOT_FOUND" ||
       message === "REMOTE_A2A_MANDATE_BINDING_NOT_FOUND" || message === "A2A_OWNER_KEY_CHALLENGE_NOT_FOUND" ||
       message === "A2A_OWNER_KEY_ROTATION_CHALLENGE_NOT_FOUND" ||
-      message === "CONVERSATION_NOT_FOUND" || message === "WORKFLOW_NOT_FOUND" || message === "APPROVAL_NOT_FOUND" ||
+      message === "CONVERSATION_NOT_FOUND" || message === "SHIPMENT_TRACKING_NOT_FOUND" || message === "WORKFLOW_NOT_FOUND" || message === "APPROVAL_NOT_FOUND" ||
       message === "EXECUTION_JOB_NOT_FOUND" || message === "NOTIFICATION_NOT_FOUND" ? 404 :
       message === "REMOTE_A2A_CALLBACK_EXPIRED" || message === "REMOTE_A2A_MANDATE_REVOKED" ||
       message === "A2A_OWNER_KEY_CHALLENGE_EXPIRED" || message === "A2A_PREFLIGHT_PROOF_EXPIRED" ? 410 :
@@ -904,7 +904,9 @@ export async function createAgentPlatform(
       message === "A2A_MANDATE_SIGNATURE_REPLAYED" || message === "A2A_OWNER_SIGNING_KEY_ROTATION_CONFLICT" || message === "A2A_REGISTRY_ENTRY_ALREADY_EXISTS" ||
       message === "A2A_OWNER_SIGNING_KEY_UNCHANGED" || message === "WORKFLOW_REVISION_CONFLICT" ||
       message === "A2A_REGISTRY_REVISION_CONFLICT" || message === "A2A_PREFLIGHT_PROOF_MISSING_OR_STALE" ||
-      message === "A2A_REGISTRY_NOT_ACTIVATABLE" ? 409 :
+      message === "A2A_REGISTRY_NOT_ACTIVATABLE" || message === "SHIPMENT_ALREADY_EXISTS" ||
+      message === "TRACKING_EVENT_IDEMPOTENCY_CONFLICT" || message === "TRACKING_EVENT_ID_ALREADY_EXISTS" ||
+      message === "AUDIT_EVENT_ID_CONFLICT" ? 409 :
       message === "A2A_REGISTRY_ENDPOINT_INVALID" || message === "A2A_REGISTRY_ENDPOINT_HOST_INVALID" ||
       message === "A2A_REGISTRY_PUBLIC_KEY_INVALID" || message === "A2A_ACTIVATION_CONFIRMATION_INVALID" ||
       message === "A2A_PREFLIGHT_BLOCKERS_PRESENT" || message === "REMOTE_A2A_CALLBACK_TASK_ID_MISMATCH" || message === "APPROVAL_DIGEST_CONFLICT" ||
