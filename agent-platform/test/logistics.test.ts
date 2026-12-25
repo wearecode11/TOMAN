@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { MemoryAgentStore } from "../src/store.ts";
 import {
   appendShipmentTrackingEvent,
   type ShipmentTrackingEvent,
@@ -147,4 +148,57 @@ test("scopes provider replay detection to the source identity", () => {
   }));
   assert.equal(second.outcome, "appended");
   assert.equal(second.snapshot.events.length, 2);
+});
+
+test("memory store creates shipment and audit atomically, then appends event with audit", async () => {
+  const store = new MemoryAgentStore();
+  const tenantId = "tenant-a";
+  const ownerId = "owner-a";
+  const shipmentId = "shipment-123";
+  const created = await store.createShipmentTracking(tenantId, ownerId, {
+    shipmentId, status: "quoted", events: []
+  }, {
+    id: "audit-create-1", tenantId, actorId: ownerId, agentId: "logistics-domain",
+    eventType: "shipment.created", targetId: shipmentId, outcome: "success",
+    createdAt: "2026-12-25T08:00:00.000Z"
+  });
+  assert.equal(created, true);
+  assert.equal(await store.createShipmentTracking(tenantId, ownerId, {
+    shipmentId, status: "quoted", events: []
+  }, {
+    id: "audit-create-2", tenantId, actorId: ownerId, agentId: "logistics-domain",
+    eventType: "shipment.created", targetId: shipmentId, outcome: "success",
+    createdAt: "2026-12-25T08:00:00.000Z"
+  }), false);
+
+  const appended = await store.appendShipmentTrackingEvent(tenantId, ownerId, shipmentId, event(), {
+    id: "audit-event-1", tenantId, actorId: ownerId, agentId: "logistics-domain",
+    eventType: "shipment.tracking_event", targetId: shipmentId, inputDigest: digest,
+    outcome: "success", createdAt: "2026-12-25T08:00:03.000Z"
+  });
+  assert.equal(appended.outcome, "appended");
+  assert.equal((await store.get<ShipmentTrackingSnapshot>(tenantId, ownerId, "shipment-tracking", shipmentId))?.status, "assigned");
+  assert.equal(store.auditEvents().length, 2);
+
+  const duplicate = await store.appendShipmentTrackingEvent(tenantId, ownerId, shipmentId, event({
+    id: "evt-replay"
+  }), {
+    id: "audit-event-2", tenantId, actorId: ownerId, agentId: "logistics-domain",
+    eventType: "shipment.tracking_event", targetId: shipmentId, inputDigest: digest,
+    outcome: "success", createdAt: "2026-12-25T08:00:04.000Z"
+  });
+  assert.equal(duplicate.outcome, "duplicate");
+  assert.equal(store.auditEvents().length, 2);
+});
+
+test("shipment tracking records are isolated by tenant and owner", async () => {
+  const store = new MemoryAgentStore();
+  const snapshot: ShipmentTrackingSnapshot = { shipmentId: "shipment-isolated", status: "quoted", events: [] };
+  await store.createShipmentTracking("tenant-a", "owner-a", snapshot, {
+    id: "audit-isolated", tenantId: "tenant-a", actorId: "owner-a", agentId: "logistics-domain",
+    eventType: "shipment.created", targetId: snapshot.shipmentId, outcome: "success",
+    createdAt: "2026-12-25T08:00:00.000Z"
+  });
+  assert.equal(await store.get("tenant-b", "owner-a", "shipment-tracking", snapshot.shipmentId), undefined);
+  assert.equal(await store.get("tenant-a", "owner-b", "shipment-tracking", snapshot.shipmentId), undefined);
 });
