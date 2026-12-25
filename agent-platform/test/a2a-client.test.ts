@@ -1432,9 +1432,12 @@ test("tenant A2A registry is visible per tenant but only active records are dele
   const pinnedKey = {
     kty: "EC" as const, crv: "P-256" as const, x: exported.x!, y: exported.y!
   };
+  const registryOwnerId = "__tenant_a2a_registry__";
+  const createdAt = new Date().toISOString();
   const registration = {
     id: "dynamic-partner",
     tenantId: actor.tenantId,
+    ownerId: registryOwnerId,
     name: "Dynamic Partner",
     baseUrl: "https://dynamic-agent.example.com",
     tokenEnv: "AGENT_REMOTE_A2A_TOKEN_DYNAMIC",
@@ -1444,12 +1447,20 @@ test("tenant A2A registry is visible per tenant but only active records are dele
     agentCardVerificationPublicKeyJwk: pinnedKey,
     agentCardSignatureRequired: true as const,
     enabled: false,
-    status: "registered_not_activated" as const
+    status: "registered_not_activated" as const,
+    createdBy: actor.subject,
+    createdAt,
+    updatedAt: createdAt,
+    revision: 1
   };
-  await store.put(
-    actor.tenantId, "__tenant_a2a_registry__", "tenant-a2a-registration",
-    registration.id, registration
-  );
+  assert.equal(await store.putIfAbsentWithAudit(
+    actor.tenantId, registryOwnerId, "tenant-a2a-registration", registration.id, registration,
+    {
+      id: randomUUID(), tenantId: actor.tenantId, actorId: actor.subject,
+      agentId: "a2a-registry", eventType: "a2a.registry.registered",
+      targetId: registration.id, outcome: "success", createdAt
+    }
+  ), true);
   const service = new RemoteA2AService("[]", {}, store);
   const catalog = await service.list(actor);
   assert.equal(catalog.length, 1);
@@ -1481,11 +1492,24 @@ test("tenant A2A registry is visible per tenant but only active records are dele
     /REMOTE_A2A_AGENT_NOT_FOUND_OR_DISABLED/
   );
 
-  const active = { ...registration, enabled: true, status: "active" as const };
-  await store.put(
-    actor.tenantId, "__tenant_a2a_registry__", "tenant-a2a-registration",
-    registration.id, active
-  );
+  const activatedAt = new Date().toISOString();
+  const active = {
+    ...registration,
+    enabled: true,
+    status: "active" as const,
+    revision: 2,
+    activatedAt,
+    activatedBy: adminActor.subject,
+    updatedAt: activatedAt
+  };
+  assert.equal(await store.compareAndSwapWithAudit(
+    actor.tenantId, registryOwnerId, "tenant-a2a-registration", registration.id, 1, active,
+    {
+      id: randomUUID(), tenantId: actor.tenantId, actorId: adminActor.subject,
+      agentId: "a2a-registry", eventType: "a2a.registry.activated",
+      targetId: registration.id, outcome: "success", createdAt: activatedAt
+    }
+  ), true);
   const handoff = await service.createOwnerSigningHandoff(actor, {
     integrationId: registration.id,
     task: "Review a contract",
