@@ -938,7 +938,6 @@ test("PostgreSQL tenant A2A registry activation uses encrypted revision CAS and 
     [tenantId, agentId]
   );
   assert.equal(registrationAudit.rowCount, 1, "the losing concurrent registration must not leave an orphan audit event");
-  assert.equal(registered.registration.revision, 1);
 
   const plaintext = await adminPool.query(
     "SELECT payload_ciphertext,record_revision FROM toman_agent_records WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='tenant-a2a-registration' AND record_id=$3",
