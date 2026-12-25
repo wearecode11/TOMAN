@@ -135,6 +135,9 @@ export interface AgentStore {
     nextKey: unknown;
     audit: AgentAuditEvent;
   }): Promise<"rotated" | "conflict" | "not_found">;
+  createShipmentTracking(
+    tenantId: string, ownerId: string, snapshot: ShipmentTrackingSnapshot, audit: AgentAuditEvent
+  ): Promise<boolean>;
   appendShipmentTrackingEvent(
     tenantId: string, ownerId: string, shipmentId: string,
     event: ShipmentTrackingEvent, audit: AgentAuditEvent
@@ -499,57 +502,22 @@ export class MemoryAgentStore implements AgentStore {
     return "rotated";
   }
 
-  async appendShipmentTrackingEvent(
-    tenantId: string, ownerId: string, shipmentId: string,
-    event: ShipmentTrackingEvent, audit: AgentAuditEvent
-  ): Promise<AppendTrackingResult> {
-    if (!tenantId || !ownerId || audit.tenantId !== tenantId || audit.actorId !== ownerId ||
-        audit.targetId !== shipmentId || !audit.id) throw new Error("INVALID_SHIPMENT_TRACKING_COMMIT");
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
-      const selected = await client.query(
-        `SELECT payload_ciphertext,payload_iv,payload_tag
-         FROM toman_agent_records
-         WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='shipment-tracking' AND record_id=$3
-         FOR UPDATE`,
-        [tenantId, ownerId, shipmentId]
-      );
-      const row = selected.rows[0] as {payload_ciphertext:Buffer;payload_iv:Buffer;payload_tag:Buffer}|undefined;
-      if (!row) throw new Error("SHIPMENT_TRACKING_NOT_FOUND");
-      const current = this.open<ShipmentTrackingSnapshot>(row);
-      if (current.shipmentId !== shipmentId) throw new Error("SHIPMENT_TRACKING_OWNER_MISMATCH");
-      const result = applyShipmentTrackingEvent(current, event);
-      if (result.outcome === "duplicate") {
-        await client.query("ROLLBACK");
-        return result;
-      }
-      const sealed = this.seal(result.snapshot);
-      await client.query(
-        `UPDATE toman_agent_records
-         SET payload_ciphertext=$4,payload_iv=$5,payload_tag=$6,updated_at=now()
-         WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='shipment-tracking' AND record_id=$3`,
-        [tenantId,ownerId,shipmentId,sealed.ciphertext,sealed.iv,sealed.tag]
-      );
-      await client.query(
-        `INSERT INTO toman_agent_audit
-         (event_id,tenant_id,actor_id,agent_id,event_type,target_id,input_digest,outcome,created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-        [audit.id,audit.tenantId,audit.actorId,audit.agentId,audit.eventType,
-          audit.targetId ?? null,audit.inputDigest ?? null,audit.outcome,audit.createdAt]
-      );
-      await client.query("COMMIT");
-      return result;
-    } catch (error) {
-      await client.query("ROLLBACK").catch(() => undefined);
-      throw error;
-    } finally {
-      client.release();
-    }
-  }
-
   async appendAudit(event: AgentAuditEvent): Promise<void> {
     this.audit.push(structuredClone(event));
+  }
+
+  async createShipmentTracking(
+    tenantId: string, ownerId: string, snapshot: ShipmentTrackingSnapshot, audit: AgentAuditEvent
+  ): Promise<boolean> {
+    if (!tenantId || !ownerId || snapshot.shipmentId.length < 8 || snapshot.status !== "quoted" ||
+        snapshot.events.length !== 0 || audit.tenantId !== tenantId || audit.actorId !== ownerId ||
+        audit.targetId !== snapshot.shipmentId || !audit.id) throw new Error("INVALID_SHIPMENT_TRACKING_CREATE");
+    const key = recordKey(tenantId, ownerId, "shipment-tracking", snapshot.shipmentId);
+    if (this.records.has(key)) return false;
+    if (this.audit.some((item) => item.id === audit.id)) throw new Error("AUDIT_EVENT_ID_CONFLICT");
+    this.records.set(key, structuredClone(snapshot));
+    this.audit.push(structuredClone(audit));
+    return true;
   }
 
   async appendShipmentTrackingEvent(
@@ -1358,6 +1326,85 @@ export class PostgresAgentStore implements AgentStore {
       );
       await client.query("COMMIT");
       return "rotated";
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally { client.release(); }
+  }
+
+  async createShipmentTracking(
+    tenantId: string, ownerId: string, snapshot: ShipmentTrackingSnapshot, audit: AgentAuditEvent
+  ): Promise<boolean> {
+    if (!tenantId || !ownerId || snapshot.shipmentId.length < 8 || snapshot.status !== "quoted" ||
+        snapshot.events.length !== 0 || audit.tenantId !== tenantId || audit.actorId !== ownerId ||
+        audit.targetId !== snapshot.shipmentId || !audit.id) throw new Error("INVALID_SHIPMENT_TRACKING_CREATE");
+    const sealed = this.seal(snapshot);
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const inserted = await client.query(
+        `INSERT INTO toman_agent_records
+         (tenant_id,owner_id,record_kind,record_id,payload_ciphertext,payload_iv,payload_tag)
+         VALUES ($1,$2,'shipment-tracking',$3,$4,$5,$6)
+         ON CONFLICT (tenant_id,owner_id,record_kind,record_id) DO NOTHING`,
+        [tenantId,ownerId,snapshot.shipmentId,sealed.ciphertext,sealed.iv,sealed.tag]
+      );
+      if (inserted.rowCount !== 1) { await client.query("ROLLBACK"); return false; }
+      await client.query(
+        `INSERT INTO toman_agent_audit
+         (event_id,tenant_id,actor_id,agent_id,event_type,target_id,input_digest,outcome,created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [audit.id,audit.tenantId,audit.actorId,audit.agentId,audit.eventType,
+          audit.targetId ?? null,audit.inputDigest ?? null,audit.outcome,audit.createdAt]
+      );
+      await client.query("COMMIT");
+      return true;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally { client.release(); }
+  }
+
+  async appendShipmentTrackingEvent(
+    tenantId: string, ownerId: string, shipmentId: string,
+    event: ShipmentTrackingEvent, audit: AgentAuditEvent
+  ): Promise<AppendTrackingResult> {
+    if (!tenantId || !ownerId || audit.tenantId !== tenantId || audit.actorId !== ownerId ||
+        audit.targetId !== shipmentId || !audit.id) throw new Error("INVALID_SHIPMENT_TRACKING_COMMIT");
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const selected = await client.query(
+        `SELECT payload_ciphertext,payload_iv,payload_tag
+         FROM toman_agent_records
+         WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='shipment-tracking' AND record_id=$3
+         FOR UPDATE`,
+        [tenantId, ownerId, shipmentId]
+      );
+      const row = selected.rows[0] as {payload_ciphertext:Buffer;payload_iv:Buffer;payload_tag:Buffer}|undefined;
+      if (!row) throw new Error("SHIPMENT_TRACKING_NOT_FOUND");
+      const current = this.open<ShipmentTrackingSnapshot>(row);
+      if (current.shipmentId !== shipmentId) throw new Error("SHIPMENT_TRACKING_OWNER_MISMATCH");
+      const result = applyShipmentTrackingEvent(current, event);
+      if (result.outcome === "duplicate") {
+        await client.query("ROLLBACK");
+        return result;
+      }
+      const sealed = this.seal(result.snapshot);
+      await client.query(
+        `UPDATE toman_agent_records SET payload_ciphertext=$4,payload_iv=$5,payload_tag=$6,updated_at=now()
+         WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='shipment-tracking' AND record_id=$3`,
+        [tenantId,ownerId,shipmentId,sealed.ciphertext,sealed.iv,sealed.tag]
+      );
+      await client.query(
+        `INSERT INTO toman_agent_audit
+         (event_id,tenant_id,actor_id,agent_id,event_type,target_id,input_digest,outcome,created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [audit.id,audit.tenantId,audit.actorId,audit.agentId,audit.eventType,
+          audit.targetId ?? null,audit.inputDigest ?? null,audit.outcome,audit.createdAt]
+      );
+      await client.query("COMMIT");
+      return result;
     } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);
       throw error;
