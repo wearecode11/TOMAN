@@ -171,10 +171,12 @@ export class MemoryAgentStore implements AgentStore {
   }
 
   async put<T>(tenantId: string, ownerId: string, kind: string, id: string, value: T): Promise<void> {
+    if (kind === "tenant-a2a-registration") throw new Error("A2A_REGISTRATION_REQUIRES_ATOMIC_AUDIT_INSERT");
     this.records.set(recordKey(tenantId, ownerId, kind, id), structuredClone(value));
   }
 
   async putIfAbsent<T>(tenantId: string, ownerId: string, kind: string, id: string, value: T): Promise<boolean> {
+    if (kind === "tenant-a2a-registration") throw new Error("A2A_REGISTRATION_REQUIRES_ATOMIC_AUDIT_INSERT");
     const key = recordKey(tenantId, ownerId, kind, id);
     if (this.records.has(key)) return false;
     this.records.set(key, structuredClone(value));
@@ -599,6 +601,7 @@ export class PostgresAgentStore implements AgentStore {
   }
 
   async put<T>(tenantId: string, ownerId: string, kind: string, id: string, value: T): Promise<void> {
+    if (kind === "tenant-a2a-registration") throw new Error("A2A_REGISTRATION_REQUIRES_ATOMIC_AUDIT_INSERT");
     const sealed = this.seal(value);
     const revision = ["workflow", "tenant-a2a-registration"].includes(kind)
       ? (value as { revision?: unknown }).revision : null;
@@ -618,6 +621,7 @@ export class PostgresAgentStore implements AgentStore {
   }
 
   async putIfAbsent<T>(tenantId: string, ownerId: string, kind: string, id: string, value: T): Promise<boolean> {
+    if (kind === "tenant-a2a-registration") throw new Error("A2A_REGISTRATION_REQUIRES_ATOMIC_AUDIT_INSERT");
     const sealed = this.seal(value);
     const result = await this.pool.query(
       `INSERT INTO toman_agent_records
