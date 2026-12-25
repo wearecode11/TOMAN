@@ -46,10 +46,10 @@ async function request(baseUrl: string, path: string, method = "GET", body?: unk
 test("shipment REST API enforces authentication, scopes, ownership, validation and idempotency", async () => {
   const app = await startRuntime();
   try {
-    const unauthorized = await fetch(app.baseUrl + "/v1/shipments");
+    const shipmentId = "d7d86f4e-c9f4-4a1c-9e3c-54e33c3d4f12";
+    const unauthorized = await fetch(app.baseUrl + `/v1/shipments/${shipmentId}`);
     assert.equal(unauthorized.status, 401);
 
-    const shipmentId = "d7d86f4e-c9f4-4a1c-9e3c-54e33c3d4f12";
     const created = await request(app.baseUrl, "/v1/shipments", "POST", { id: shipmentId });
     assert.equal(created.status, 201);
     assert.equal((await created.json() as { shipment: { status: string } }).shipment.status, "quoted");
