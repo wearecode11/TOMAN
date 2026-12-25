@@ -1,6 +1,7 @@
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { TokenAuthenticator, readAuthConfig, AuthenticationError } from "./auth.ts";
 import { createAgentStore, type AgentStore } from "./store.ts";
@@ -295,7 +296,6 @@ export async function createAgentPlatform(
     eventType: z.string().min(1).max(80),
     status: z.enum(SHIPMENT_STATUSES).optional(),
     occurredAt: z.string().datetime({ offset: true }),
-    payloadDigest: z.string().regex(/^[a-f0-9]{64}$/),
     latitude: z.number().min(-90).max(90).optional(),
     longitude: z.number().min(-180).max(180).optional(),
     accuracyMeters: z.number().min(0).max(100000).optional(),
@@ -336,11 +336,13 @@ export async function createAgentPlatform(
     const shipmentId = routeParam(req, "id");
     const parsed = shipmentEventSchema.parse(req.body);
     const now = new Date().toISOString();
+    const canonicalPayload = JSON.stringify(Object.fromEntries(Object.entries(parsed).sort(([left], [right]) => left.localeCompare(right))));
+    const payloadDigest = createHash("sha256").update(canonicalPayload).digest("hex");
     const event: ShipmentTrackingEvent = {
       id: crypto.randomUUID(), shipmentId, source: "operator", sourceId: actor.subject,
       sourceEventId: parsed.sourceEventId, eventType: parsed.eventType,
       ...(parsed.status === undefined ? {} : { status: parsed.status }),
-      occurredAt: parsed.occurredAt, receivedAt: now, payloadDigest: parsed.payloadDigest,
+      occurredAt: parsed.occurredAt, receivedAt: now, payloadDigest,
       verified: true,
       ...(parsed.latitude === undefined ? {} : { latitude: parsed.latitude }),
       ...(parsed.longitude === undefined ? {} : { longitude: parsed.longitude }),
@@ -350,7 +352,7 @@ export async function createAgentPlatform(
     const result = await store.appendShipmentTrackingEvent(actor.tenantId, actor.subject, shipmentId, event, {
       id: crypto.randomUUID(), tenantId: actor.tenantId, actorId: actor.subject,
       agentId: "logistics-domain", eventType: "shipment.tracking_event",
-      targetId: shipmentId, inputDigest: parsed.payloadDigest,
+      targetId: shipmentId, inputDigest: payloadDigest,
       outcome: "success", createdAt: now
     });
     res.status(result.outcome === "duplicate" ? 200 : 201).json(result);
