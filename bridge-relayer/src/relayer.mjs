@@ -1006,6 +1006,33 @@ async function relayMessageUnlocked(body){
   return {messageId:id,status:"relayed",transactionHash:hash,blockNumber:receipt.blockNumber.toString(),confirmations:destinationFinality.confirmations};
 }
 
+const relayerWalletLockDirectory=resolve(process.env.RELAYER_WALLET_LOCK_DIR?.trim()||dirname(statePath));
+const relayerWalletLockPath=walletAccount
+  ? resolve(relayerWalletLockDirectory,"toman-relayer-wallet-"+destinationChainId+"-"+walletAccount.address.toLowerCase()+".lock")
+  : null;
+let relayerWalletLockHandle;
+if(relayerWalletLockPath){
+  try{
+    await mkdir(relayerWalletLockDirectory,{recursive:true});
+    relayerWalletLockHandle=await open(relayerWalletLockPath,"wx",0o600);
+    await relayerWalletLockHandle.writeFile(JSON.stringify({
+      pid:process.pid,
+      startedAt:new Date().toISOString(),
+      chainId:destinationChainId.toString(),
+      account:walletAccount.address
+    }));
+    await relayerWalletLockHandle.sync();
+  }catch(error){
+    if(relayerWalletLockHandle){
+      await relayerWalletLockHandle.close().catch(()=>undefined);
+      await unlink(relayerWalletLockPath).catch(()=>undefined);
+    }
+    await relayerLockHandle.close().catch(()=>undefined);
+    await unlink(relayerLockPath).catch(()=>undefined);
+    if(error?.code==="EEXIST")throw new Error("Another local relayer is using this destination-chain wallet. Configure all route instances with the same RELAYER_WALLET_LOCK_DIR; verify the lock PID before removing a stale lock.");
+    throw error;
+  }
+}
 const server=http.createServer(async(request,response)=>{
   try{
     const url=new URL(request.url||"/","http://localhost");
@@ -1061,7 +1088,11 @@ try{
 }finally{
   if(server.listening)await new Promise(resolve=>server.close(resolve));
   await saving.catch(()=>undefined);
+  if(relayerWalletLockHandle){
+    await relayerWalletLockHandle.close();
+    await unlink(relayerWalletLockPath).catch(error=>log("error","Unable to remove bridge relayer wallet lock",{lockPath:relayerWalletLockPath,error:String(error)}));
+  }
   await relayerLockHandle.close();
-  await unlink(relayerLockPath).catch(error=>log("error","Unable to remove bridge relayer lock",{lockPath:relayerLockPath,error:String(error)}));
+  await unlink(relayerLockPath).catch(error=>log("error","Unable to remove bridge relayer state lock",{lockPath:relayerLockPath,error:String(error)}));
 }
 log("info","Bridge relayer stopped");
