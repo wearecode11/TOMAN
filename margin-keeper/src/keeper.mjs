@@ -784,18 +784,20 @@ try {
   await keeperLockHandle.sync();
   for(const lockPath of walletLockPaths) {
     const handle=await open(lockPath,"wx",0o600);
+    walletLockHandles.push({path:lockPath,handle});
     const account=walletAccounts.find(value=>lockPath.endsWith(value+".lock"));
     await handle.writeFile(JSON.stringify({pid:process.pid,startedAt:new Date().toISOString(),chainId,account,kind:"wallet"}));
     await handle.sync();
-    walletLockHandles.push({path:lockPath,handle});
   }
 } catch(error) {
   for(const item of walletLockHandles) {
     await item.handle.close().catch(()=>undefined);
     await unlink(item.path).catch(()=>undefined);
   }
-  await keeperLockHandle?.close().catch(()=>undefined);
-  await unlink(keeperLockPath).catch(()=>undefined);
+  if(keeperLockHandle) {
+    await keeperLockHandle.close().catch(()=>undefined);
+    await unlink(keeperLockPath).catch(()=>undefined);
+  }
   if(error?.code==="EEXIST") {
     throw new Error("Another TOMAN margin keeper owns this journal or one of its execution-wallet locks. Verify the recorded PID before removing a stale lock. Set KEEPER_WALLET_LOCK_DIR to the same shared local directory for all shards using the same execution wallet.");
   }
