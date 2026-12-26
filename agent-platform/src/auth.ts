@@ -15,9 +15,14 @@ export interface AuthConfig {
   jwksUrl: string;
   issuer: string;
   audience: string;
+  maxTokenAgeSeconds: number;
 }
 
 export function readAuthConfig(env: NodeJS.ProcessEnv): AuthConfig {
+  const maxTokenAgeSeconds = Number(env.AGENT_TOKEN_MAX_AGE_SECONDS ?? "3600");
+  if (!Number.isSafeInteger(maxTokenAgeSeconds) || maxTokenAgeSeconds < 60 || maxTokenAgeSeconds > 86_400) {
+    throw new Error("AGENT_TOKEN_MAX_AGE_SECONDS must be an integer between 60 and 86400");
+  }
   return {
     nodeEnv: env.NODE_ENV ?? "development",
     devToken: env.AGENT_DEV_BEARER_TOKEN ?? "",
@@ -27,7 +32,8 @@ export function readAuthConfig(env: NodeJS.ProcessEnv): AuthConfig {
     devRoles: (env.AGENT_DEV_ROLES ?? "user legal_editor").split(/\s+/).filter(Boolean),
     jwksUrl: env.AGENT_JWKS_URL ?? "",
     issuer: env.AGENT_TOKEN_ISSUER ?? "",
-    audience: env.AGENT_TOKEN_AUDIENCE ?? ""
+    audience: env.AGENT_TOKEN_AUDIENCE ?? "",
+    maxTokenAgeSeconds
   };
 }
 
@@ -77,7 +83,9 @@ export class TokenAuthenticator {
       const verified = await jwtVerify(token, this.jwks, {
         issuer: this.config.issuer,
         audience: this.config.audience,
-        algorithms: ["RS256", "ES256", "EdDSA"]
+        algorithms: ["RS256", "ES256", "EdDSA"],
+        requiredClaims: ["exp", "iat"],
+        maxTokenAge: this.config.maxTokenAgeSeconds
       });
       return this.principalFromClaims(verified.payload);
     } catch {

@@ -68,10 +68,11 @@ AGENT_DATA_ENCRYPTION_KEY=<32-byte-hex-key-from-a-secret-manager>
 AGENT_JWKS_URL=https://identity.example/.well-known/jwks.json
 AGENT_TOKEN_ISSUER=https://identity.example/
 AGENT_TOKEN_AUDIENCE=https://agent-api.example.com
+AGENT_TOKEN_MAX_AGE_SECONDS=3600
 AGENT_PUBLIC_BASE_URL=https://agent-api.example.com
 ```
 
-Production requires a HTTPS JWKS endpoint, issuer, audience, PostgreSQL and a 32-byte encryption key. The DB encryption key is currently supplied as one service secret; a production KMS envelope-encryption/key-rotation design is still required. Use separate database migration privileges and restricted runtime credentials.
+Production requires a HTTPS JWKS endpoint, issuer, audience, PostgreSQL and a 32-byte encryption key. JWT access tokens must include both `iat` and `exp`; the verifier rejects tokens older than `AGENT_TOKEN_MAX_AGE_SECONDS` (default 3,600 seconds, configurable from 60 to 86,400 seconds), in addition to normal issuer, audience, signature and expiry checks. The DB encryption key is currently supplied as one service secret; a production KMS envelope-encryption/key-rotation design is still required. Use separate database migration privileges and restricted runtime credentials.
 
 ### A2A and MCP
 
