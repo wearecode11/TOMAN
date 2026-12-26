@@ -51,7 +51,7 @@ No real delivery provider, independent arbitration institution, legal opinion or
 
 - `TomanMarginEngine` implements isolated synthetic exposure with canonical TOMAN collateral/settlement, capped leverage, insurance-backed profit reserves, bounded losses, funding charges, maintenance margin and liquidation.
 - Deployment and verification include the margin engine and its Emergency Council roles. The Council can apply a temporary emergency settlement price after a circuit breaker; new positions remain blocked until Timelock governance resets and reseeds the market.
-- `margin-ui/`, `margin-sdk/` and `margin-keeper/` provide a MetaMask workspace, typed viem client and monitor-first position watcher. The keeper submits liquidations only with explicit opt-in and a dedicated environment key. Independent feed operations and high-availability monitoring remain open.
+- `margin-ui/`, `margin-sdk/` and `margin-keeper/` provide a MetaMask workspace, typed viem client and monitor-first position watcher. The keeper submits liquidations only with explicit opt-in and a dedicated environment key; submitted liquidation hashes are journaled and reconciled before another attempt. Independent feed operations and high-availability monitoring remain open.
 - No market is enabled by default and no real asset is purchased or delivered by this synthetic engine. See [docs/LEVERAGED_TRADING.md](docs/LEVERAGED_TRADING.md).
 
 ## Dual-chamber governance
@@ -186,4 +186,4 @@ Leveraged markets must remain disabled until market feeds are configured, insura
 
 ## Operational packaging
 
-The Bridge Relayer and Margin Keeper each include a Dockerfile and Docker Compose deployment. The relayer Compose service publishes only on host loopback and persists its queue/cursor in a named volume. The keeper runs as a non-root user with a read-only container filesystem and remains monitor-only by default. See the service READMEs for configuration and operational constraints.
+The Bridge Relayer and Margin Keeper each include a Dockerfile and Docker Compose deployment. The relayer Compose service publishes only on host loopback and persists its queue/cursor in a named volume. The keeper runs as a non-root user with a read-only container filesystem, persists its pending-liquidation journal in a named volume and remains monitor-only by default. See the service READMEs for configuration and operational constraints.
