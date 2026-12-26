@@ -15,6 +15,7 @@ import {
 const CHAIN_ID = 505n;
 const ENGINE_DEFAULT = import.meta.env.VITE_TOMAN_MARGIN_ENGINE_ADDRESS || "";
 const TOKEN_DEFAULT = import.meta.env.VITE_TOMAN_TOKEN_ADDRESS || "";
+const COUNCIL_DEFAULT = import.meta.env.VITE_TOMAN_EMERGENCY_COUNCIL_ADDRESS || "";
 const ENGINE_ABI = [
   "function toman() view returns (address)",
   "function insuranceBalance() view returns (uint256)",
@@ -495,6 +496,7 @@ $("signEmergency").addEventListener("click",()=>run(signEmergencyAction));
 $("submitEmergency").addEventListener("click",()=>run(submitEmergencyAction));
 $("engineAddress").value=ENGINE_DEFAULT;
 $("tokenAddress").value=TOKEN_DEFAULT;
+$("councilAddress").value=COUNCIL_DEFAULT;
 try {
   const saved=JSON.parse(localStorage.getItem("toman-margin-addresses")||"null");
   if(saved?.engine&&saved?.token) {

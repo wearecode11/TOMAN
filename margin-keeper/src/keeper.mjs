@@ -78,6 +78,8 @@ for(const id of marketIds) {
 const refreshMarkets=boolEnv("REFRESH_MARKET_PRICES",false);
 const executeLiquidations=boolEnv("EXECUTE_LIQUIDATIONS",false);
 const webhook=process.env.ALERT_WEBHOOK_URL?.trim()||"";
+const alertCooldownMs=positiveInt(process.env.ALERT_COOLDOWN_MS,"ALERT_COOLDOWN_MS",900000);
+const lastAlertAt=new Map();
 if(webhook && !/^https:\/\//i.test(webhook)) throw new Error("ALERT_WEBHOOK_URL must use HTTPS");
 const pollInterval=positiveInt(process.env.POLL_INTERVAL_MS,"POLL_INTERVAL_MS",30000);
 if(pollInterval<5000) throw new Error("POLL_INTERVAL_MS must be at least 5000ms");
@@ -97,6 +99,7 @@ if(executeLiquidations) {
 } else {
   log("info","Starting in monitoring-only mode. No transactions will be submitted.",{engine,chainId});
 }
+if(refreshMarkets && marketIds.length===0) throw new Error("REFRESH_MARKET_PRICES=true requires at least one TOMAN_MARGIN_MARKET_IDS entry");
 if(refreshMarkets && !walletClient) {
   throw new Error("REFRESH_MARKET_PRICES requires EXECUTE_LIQUIDATIONS=true and a configured PRIVATE_KEY; leave it false for read-only mode");
 }
@@ -170,10 +173,14 @@ async function scanAndRefresh() {
 
       if(!health.liquidatable) {
         healthy++;
+        lastAlertAt.delete(id.toString());
         continue;
       }
 
       liquidatable++;
+      const nowMs=Date.now();
+      const lastSent=lastAlertAt.get(id.toString())??0;
+      const shouldAlert=nowMs-lastSent>=alertCooldownMs;
       const alert={
         type:"toman.margin.position_liquidatable",
         chainId,
@@ -194,10 +201,13 @@ async function scanAndRefresh() {
         equityToman:toman(health.equityWad),
         maintenanceToman:toman(health.maintenanceMarginWad)
       });
-      try {
-        await sendAlert(webhook,alert);
-      } catch(error) {
-        log("error","Alert webhook failed",{positionId:id.toString(),error:String(error)});
+      if(shouldAlert) {
+        try {
+          await sendAlert(webhook,alert);
+          lastAlertAt.set(id.toString(),nowMs);
+        } catch(error) {
+          log("error","Alert webhook failed",{positionId:id.toString(),error:String(error)});
+        }
       }
 
       if(executeLiquidations) {
