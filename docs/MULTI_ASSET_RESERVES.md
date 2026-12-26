@@ -23,7 +23,7 @@ The contract exposes:
 - `availableBacking()` — `max(verifiedBacking() - token.totalSupply(), 0)`.
 - `assetValuation(assetId)` — price, gross value, eligible value, and observation timestamp for one enabled reserve asset.
 
-`IssuanceController.issue` remains the only mint entry point and uses `availableBacking()`.
+`IssuanceController.issue` remains the only mint entry point and uses `availableBacking()`. If an attested custody snapshot, fresh oracle correction or governance-approved policy tightening (higher haircut, asset disablement, lower per-asset cap or lower aggregate cap) reveals that existing TOMAN supply is under-backed, the Registry records that updated quantity/policy instead of reverting to preserve an obsolete solvency ratio. `availableBacking()` becomes zero (or its valuation call fails closed when data is stale/invalid), so new issuance stops; `isFullyBacked()` exposes the shortfall. A decrease cannot consume quantities already locked for pending redemptions.
 
 ## 2. Supported asset identifiers and price orientation
 
