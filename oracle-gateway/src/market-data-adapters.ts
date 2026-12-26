@@ -242,7 +242,7 @@ export interface DotOneSwapDotoAdapterOptions extends HttpAdapterOptions {
   /** Must be supplied from an independently verified DotOne deployment manifest. */
   readonly expectedPoolAddress: Address;
   /** Optional wrapped-DOTO token address allowlist from the verified deployment manifest. */
-  readonly expectedWrappedTokenAddress?: Address;
+  readonly expectedWrappedTokenAddress: Address;
 }
 
 /**
@@ -253,7 +253,7 @@ export interface DotOneSwapDotoAdapterOptions extends HttpAdapterOptions {
  */
 export class DotOneSwapDotoUsdtAdapter extends HttpPriceSourceAdapter {
   private readonly expectedPoolAddress: Address;
-  private readonly expectedWrappedTokenAddress: Address | undefined;
+  private readonly expectedWrappedTokenAddress: Address;
 
   constructor(
     sourceId: Hex,
@@ -261,6 +261,12 @@ export class DotOneSwapDotoUsdtAdapter extends HttpPriceSourceAdapter {
     options: DotOneSwapDotoAdapterOptions,
   ) {
     super(sourceId, pairId, options);
+    if (!/^0x[0-9a-fA-F]{40}$/.test(options.expectedPoolAddress)) {
+      throw new MarketDataAdapterError("INVALID_CONFIG", "expectedPoolAddress must be a verified EVM address");
+    }
+    if (!/^0x[0-9a-fA-F]{40}$/.test(options.expectedWrappedTokenAddress)) {
+      throw new MarketDataAdapterError("INVALID_CONFIG", "expectedWrappedTokenAddress is required and must be a verified EVM address");
+    }
     this.expectedPoolAddress = options.expectedPoolAddress;
     this.expectedWrappedTokenAddress = options.expectedWrappedTokenAddress;
   }
@@ -284,9 +290,8 @@ export class DotOneSwapDotoUsdtAdapter extends HttpPriceSourceAdapter {
 
     const wrapped = record(payload.wrappedToken, "DotOne wrapped token");
     if (
-      this.expectedWrappedTokenAddress &&
-      (typeof wrapped.contractAddress !== "string" ||
-        wrapped.contractAddress.toLowerCase() !== this.expectedWrappedTokenAddress.toLowerCase())
+      typeof wrapped.contractAddress !== "string" ||
+      wrapped.contractAddress.toLowerCase() !== this.expectedWrappedTokenAddress.toLowerCase()
     ) {
       throw new MarketDataAdapterError("UNVERIFIED_WRAPPED_TOKEN", "DotOne wrapped-DOTO token does not match the configured verified address");
     }
