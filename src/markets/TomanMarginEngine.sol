@@ -448,7 +448,7 @@ contract TomanMarginEngine is AccessControl, Pausable, ReentrancyGuard {
         Position storage position = _activePosition(positionId);
         Market storage market = _market(position.marketId);
         _accrueMarketFunding(market);
-        uint256 priceWad = _validatedPrice(position.marketId, market);
+        uint256 priceWad = _validatedSettlementPrice(position.marketId, market);
 
         (uint256 equityWad, uint256 maintenanceMarginWad) =
             _positionEquity(market, position, priceWad, market.fundingIndexWad);
