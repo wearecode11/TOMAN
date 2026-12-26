@@ -117,6 +117,11 @@ contract TomanMarginEngine is AccessControl, Pausable, ReentrancyGuard {
     error EmergencySettlementPriceExpired(bytes32 marketId, uint64 validUntil);
 
     event MarketConfigured(bytes32 indexed marketId, bytes32 indexed pricePairId, bool enabled);
+    event MarketPriceReferenceInvalidated(
+        bytes32 indexed marketId,
+        bytes32 indexed previousPairId,
+        bytes32 indexed newPairId
+    );
     event MarketPriceRefreshed(bytes32 indexed marketId, uint256 priceWad, uint64 observedAt);
     event MarketCircuitBreakerTriggered(
         bytes32 indexed marketId,
@@ -210,13 +215,20 @@ contract TomanMarginEngine is AccessControl, Pausable, ReentrancyGuard {
         if (config.maintenanceMarginBps >= initialMarginBps) revert InvalidMarketConfig();
 
         Market storage market = _markets[marketId];
-        if (
-            market.openInterestWad != 0 &&
-            market.config.pricePairId != bytes32(0) &&
-            market.config.pricePairId != config.pricePairId
-        ) revert InvalidMarketConfig();
+        bytes32 previousPairId = market.config.pricePairId;
+        bool pricePairChanged = previousPairId != bytes32(0) && previousPairId != config.pricePairId;
+        if (market.openInterestWad != 0 && pricePairChanged) revert InvalidMarketConfig();
+
         if (market.fundingUpdatedAt != 0) _accrueMarketFunding(market);
         else market.fundingUpdatedAt = uint64(block.timestamp);
+
+        if (pricePairChanged) {
+            // A reference price is denominated in its old pair and must never seed a different pair.
+            market.lastMarkPriceWad = 0;
+            delete emergencySettlementPrices[marketId];
+            emit MarketPriceReferenceInvalidated(marketId, previousPairId, config.pricePairId);
+            // Preserve a previously tripped breaker. Governance must explicitly review and reset it.
+        }
 
         market.config = config;
         emit MarketConfigured(marketId, config.pricePairId, config.enabled);
