@@ -767,17 +767,37 @@ process.on("SIGINT",()=>{stopping=true;log("info","SIGINT received; stopping aft
 process.on("SIGTERM",()=>{stopping=true;log("info","SIGTERM received; stopping after current scan");});
 
 const keeperLockPath=keeperStatePath+".lock";
+const walletLockDirectory=resolve(process.env.KEEPER_WALLET_LOCK_DIR?.trim()||dirname(keeperStatePath));
+const walletAccounts=[liquidationWalletClient?.account?.address,marketRefreshWalletClient?.account?.address]
+  .filter(Boolean)
+  .map(value=>getAddress(value).toLowerCase());
+const walletLockPaths=[...new Set(walletAccounts)]
+  .sort()
+  .map(account=>resolve(walletLockDirectory,"toman-margin-wallet-"+chainId+"-"+account+".lock"));
 let keeperLockHandle;
+const walletLockHandles=[];
 try {
   await mkdir(dirname(keeperStatePath),{recursive:true});
+  await mkdir(walletLockDirectory,{recursive:true});
   keeperLockHandle=await open(keeperLockPath,"wx",0o600);
-  await keeperLockHandle.writeFile(JSON.stringify({pid:process.pid,startedAt:new Date().toISOString()}));
+  await keeperLockHandle.writeFile(JSON.stringify({pid:process.pid,startedAt:new Date().toISOString(),kind:"journal"}));
   await keeperLockHandle.sync();
+  for(const lockPath of walletLockPaths) {
+    const handle=await open(lockPath,"wx",0o600);
+    const account=walletAccounts.find(value=>lockPath.endsWith(value+".lock"));
+    await handle.writeFile(JSON.stringify({pid:process.pid,startedAt:new Date().toISOString(),chainId,account,kind:"wallet"}));
+    await handle.sync();
+    walletLockHandles.push({path:lockPath,handle});
+  }
 } catch(error) {
+  for(const item of walletLockHandles) {
+    await item.handle.close().catch(()=>undefined);
+    await unlink(item.path).catch(()=>undefined);
+  }
   await keeperLockHandle?.close().catch(()=>undefined);
+  await unlink(keeperLockPath).catch(()=>undefined);
   if(error?.code==="EEXIST") {
-    throw new Error("Another TOMAN margin keeper already owns this journal lock: "+keeperLockPath+
-      ". Verify the owner process before removing a stale lock.");
+    throw new Error("Another TOMAN margin keeper owns this journal or one of its execution-wallet locks. Verify the recorded PID before removing a stale lock. Set KEEPER_WALLET_LOCK_DIR to the same shared local directory for all shards using the same execution wallet.");
   }
   throw error;
 }
@@ -793,9 +813,15 @@ try {
     await new Promise(resolve=>setTimeout(resolve,pollInterval));
   } while(!stopping);
 } finally {
+  for(const item of walletLockHandles) {
+    await item.handle.close();
+    await unlink(item.path).catch(error=>{
+      log("error","Unable to remove margin keeper wallet lock file",{lockPath:item.path,error:String(error)});
+    });
+  }
   await keeperLockHandle.close();
   await unlink(keeperLockPath).catch(error=>{
-    log("error","Unable to remove margin keeper lock file",{lockPath:keeperLockPath,error:String(error)});
+    log("error","Unable to remove margin keeper journal lock file",{lockPath:keeperLockPath,error:String(error)});
   });
 }
 
