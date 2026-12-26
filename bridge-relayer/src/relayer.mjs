@@ -240,7 +240,7 @@ function pendingSummary(){
     const right=BigInt(b.sourceBlockNumber??"0");
     if(left<right)return -1;
     if(left>right)return 1;
-    return a.messageId.localeCompare(b.messageId);
+    return a.messageId<b.messageId?-1:a.messageId>b.messageId?1:0;
   });
 }
 
@@ -462,7 +462,11 @@ async function relayMessageUnlocked(body){
   const digest=await destinationClient.readContract({
     address:destinationBridge,abi:DESTINATION_ABI,functionName:"bridgeMessageDigest",args:[message]
   });
-  const approvals=[...(item.approvals??[])].sort((a,b)=>a.validator.toLowerCase().localeCompare(b.validator.toLowerCase()));
+  const approvals=[...(item.approvals??[])].sort((a,b)=>{
+    const left=BigInt(validAddress(a.validator,"validator"));
+    const right=BigInt(validAddress(b.validator,"validator"));
+    return left<right?-1:left>right?1:0;
+  });
   if(approvals.length<signatureThreshold)throw new Error("Insufficient validator approvals");
   const seen=new Set();
   const signatures=[];

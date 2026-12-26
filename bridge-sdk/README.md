@@ -36,7 +36,7 @@ const bridge = new TomanBridgeSdk({
 - A relayer or any account collects the distinct validator approvals and calls `completeLock(message, approvals)` on the wrapped-token endpoint.
 - Returning users approve wrapped TOMAN and call `burnToOrigin(recipient, amount)`; validators attest to the finalized burn message, then any account calls `completeBurn(message, approvals)` on the canonical endpoint.
 
-The SDK sorts signatures by signer address and checks uniqueness, enabled validator status, signature recovery and digest equality before submitting. The contract repeats quorum and replay checks on-chain.
+The SDK sorts signatures by the numeric EVM address value (matching Solidity's ascending `address` comparison) and checks uniqueness, enabled validator status, signature recovery and digest equality before submitting. The contract repeats quorum and replay checks on-chain.
 
 ## Operations
 

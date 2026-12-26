@@ -325,7 +325,11 @@ export class TomanBridgeSdk {
     if(approvals.length<threshold) throw new Error("Not enough validator approvals for endpoint threshold");
     if(approvals.length>10) throw new Error("Too many validator approvals");
 
-    const sorted=[...approvals].sort((a,b)=>a.validator.toLowerCase().localeCompare(b.validator.toLowerCase()));
+    const sorted=[...approvals].sort((a,b)=>{
+      const left=BigInt(address(a.validator,"Validator"));
+      const right=BigInt(address(b.validator,"Validator"));
+      return left<right?-1:left>right?1:0;
+    });
     const seen=new Set<string>();
     const signatures:Hex[]=[];
     for(const approval of sorted){
