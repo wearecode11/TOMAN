@@ -35,6 +35,8 @@ All endpoints except `GET /health` require `Authorization: Bearer <RELAYER_API_T
 
 A reverted destination transaction is quarantined as `reverted`; it is not automatically retried. Review the revert reason and destination state before explicitly calling `/v1/requeue`.
 
+Requests that mutate one message (approval, relay and requeue) are serialized per message ID in-process, so concurrent API calls cannot race the same local queue record or submit competing relay transactions. This is process-local protection, not distributed locking; run exactly one active instance for a given state file.
+
 The process stores a durable JSON cursor and approval queue under `RELAYER_STATE_PATH`. Back up this file securely; it contains public signatures and message data, not private keys. Run behind a TLS-terminating reverse proxy if exposed outside loopback. Keep the API token in a secret manager.
 
 ## Run modes

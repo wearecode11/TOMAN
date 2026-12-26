@@ -175,6 +175,22 @@ try{
   if(error?.code!=="ENOENT")throw new Error("Unable to read relayer state: "+String(error));
 }
 let saving=Promise.resolve();
+const messageLocks=new Map();
+async function withMessageLock(messageId,operation){
+  const previous=messageLocks.get(messageId)??Promise.resolve();
+  let release;
+  const current=new Promise(resolve=>{release=resolve;});
+  messageLocks.set(messageId,current);
+  await previous;
+  try{
+    return await operation();
+  }finally{
+    release();
+    if(messageLocks.get(messageId)===current)messageLocks.delete(messageId);
+  }
+}
+
+
 async function saveState(){
   const snapshot=JSON.stringify(state,null,2);
   saving=saving.catch(()=>undefined).then(async()=>{
@@ -219,7 +235,13 @@ function pendingSummary(){
     approvals:item.approvals?.length??0,threshold:signatureThreshold,
     validUntil:item.message.validUntil,sourceBlockNumber:item.sourceBlockNumber,
     sourceTransactionHash:item.sourceTransactionHash,destinationTransactionHash:item.destinationTransactionHash
-  })).sort((a,b)=>BigInt(a.sourceBlockNumber??"0")<BigInt(b.sourceBlockNumber??"0")?-1:1);
+  })).sort((a,b)=>{
+    const left=BigInt(a.sourceBlockNumber??"0");
+    const right=BigInt(b.sourceBlockNumber??"0");
+    if(left<right)return -1;
+    if(left>right)return 1;
+    return a.messageId.localeCompare(b.messageId);
+  });
 }
 
 async function sourceBlockStillCanonical(item){
@@ -311,6 +333,10 @@ async function processFinalizedEvents(){
 
 async function acceptApproval(body){
   const id=bytes32(body.messageId,"messageId");
+  return withMessageLock(id,()=>acceptApprovalUnlocked(body));
+}
+async function acceptApprovalUnlocked(body){
+  const id=bytes32(body.messageId,"messageId");
   const item=state.messages[id];
   if(!item||item.status!=="finalized")throw new Error("Unknown or non-finalized message");
   const sourceStatus=await sourceBlockStillCanonical(item);
@@ -343,6 +369,10 @@ async function acceptApproval(body){
 
 async function requeueRevertedMessage(body){
   const id=bytes32(body.messageId,"messageId");
+  return withMessageLock(id,()=>requeueRevertedMessageUnlocked(body));
+}
+async function requeueRevertedMessageUnlocked(body){
+  const id=bytes32(body.messageId,"messageId");
   const item=state.messages[id];
   if(!item)throw new Error("Unknown bridge message");
   if(item.status!=="reverted")throw new Error("Only a reverted relay can be requeued");
@@ -369,6 +399,10 @@ async function requeueRevertedMessage(body){
 }
 
 async function relayMessage(body){
+  const id=bytes32(body.messageId,"messageId");
+  return withMessageLock(id,()=>relayMessageUnlocked(body));
+}
+async function relayMessageUnlocked(body){
   if(!walletClient)throw new Error("Relay transaction key is not configured; service is in collect-only mode");
   const id=bytes32(body.messageId,"messageId");
   const item=state.messages[id];
