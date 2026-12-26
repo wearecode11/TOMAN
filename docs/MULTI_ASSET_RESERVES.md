@@ -2,9 +2,9 @@
 
 ## Status
 
-**Implemented in the development branch:** per-asset reserve balances and evidence reports, oracle-based valuation, haircuts, quantity and value caps, concentration limits, a global aggregate cap, and issuance-capacity calculation.
+**Implemented in the development branch:** per-asset reserve balances and evidence reports, oracle-based valuation, haircuts, quantity and value caps, concentration limits, a global aggregate cap, issuance-capacity calculation, and a 3-of-5 EIP-712 ReserveAttestationController with timestamp-bound complete-balance snapshots.
 
-**Not operational:** no reserve custodian/bank account is connected; no live price polling/signing/submission service is connected; the supported DotOne-side USDT/DAI/WDOTO token addresses have not all been independently verified; no independent reserve audit or production attestor quorum is in place.
+**Not operational:** no reserve custodian/bank account or independent reconciliation provider is connected; no production reserve signer/KMS/HSM service or key ceremony is connected; no live price polling/signing/submission service is connected; the supported DotOne-side USDT/DAI/WDOTO token addresses have not all been independently verified; no independent reserve audit is complete.
 
 ## 1. Canonical denomination and liability
 
@@ -56,12 +56,13 @@ Each configured asset has:
 | `haircutBps` | Conservative reserve discount, 0 to 10,000 |
 | `maxConcentrationBps` | Maximum share of the aggregate eligible reserve value |
 | `maxPriceAgeSeconds` | Maximum age for the source price; IRR uses zero because its conversion is fixed |
+| `maxReportAgeSeconds` | Maximum age for a reserve custody snapshot; required for each asset and capped at 30 days |
 | `maxQuantity` | Maximum reported quantity in native smallest units |
 | `maxEligibleValueIrrWad` | Maximum eligible value counted for that asset, in IRR WAD |
 | `pricePairId` | Exact pair ID for the price-oracle contract |
 | `enabled` | Whether the asset contributes to backing and can accept new reports |
 
-The policy is configured through `configureAsset`. For ERC-20 assets, the contract requires deployed bytecode and reads `decimals()` from the token; the configured decimal count must match the on-chain value. This check prevents an incorrect decimal setting from artificially inflating or shrinking reserve valuation. Asset identity (kind, token address, decimals, and price pair) cannot change while a balance is recorded. Haircuts, risk caps, price age, and enabled status can be adjusted by the admin; on mainnet that admin is intended to be the governance timelock.
+The policy is configured through `configureAsset`. For ERC-20 assets, the contract requires deployed bytecode and reads `decimals()` from the token; the configured decimal count must match the on-chain value. This check prevents an incorrect decimal setting from artificially inflating or shrinking reserve valuation. Asset identity (kind, token address, decimals, and price pair) cannot change while a balance is recorded. Haircuts, risk caps, price age, and enabled status can be adjusted by the admin; on mainnet that admin is intended to be the governance timelock. The `maxReportAgeSeconds` policy is separate from oracle price freshness: it limits how long the last custody observation may support backing. The value is also enforced when a new signed snapshot is submitted.
 
 The global `aggregateReserveCapIrrWad` is set separately by `setAggregateReserveCap`. A zero global cap is invalid and prevents backing/issuance calculation.
 
