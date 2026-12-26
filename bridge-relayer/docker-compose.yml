@@ -1,0 +1,30 @@
+services:
+  bridge-relayer:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: toman-bridge-relayer:local
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      # Binding to all interfaces is required inside the container.
+      # The host publishes only on loopback; terminate TLS at a reverse proxy.
+      RELAYER_BIND: 0.0.0.0
+      RELAYER_PORT: 8790
+      RELAYER_STATE_PATH: /app/.state/relayer.json
+    ports:
+      - "127.0.0.1:8790:8790"
+    volumes:
+      - relayer-state:/app/.state
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    init: true
+
+volumes:
+  relayer-state:

@@ -1,0 +1,17 @@
+services:
+  margin-keeper:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: toman-margin-keeper:local
+    restart: unless-stopped
+    env_file:
+      - .env
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    init: true
