@@ -10,7 +10,7 @@
     "test": "tsx --test test/*.test.ts",
     "typecheck": "tsc --noEmit",
     "start": "node --experimental-strip-types src/server.ts",
-    "test:postgres": "tsx --test test/postgres-jobs.integration.ts"
+    "test:postgres": "tsx --test test/*.integration.ts"
   },
   "dependencies": {
     "@a2a-js/sdk": "^1.3.0",
