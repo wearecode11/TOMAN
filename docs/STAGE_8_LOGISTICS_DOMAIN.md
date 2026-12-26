@@ -37,3 +37,31 @@ Tenant and owner IDs come exclusively from the authenticated principal, never fr
 ## API verification coverage
 
 The HTTP integration suite exercises unauthenticated rejection, independent read/write scopes, shipment creation conflict, owner/tenant partition selection, paired GPS coordinate validation, valid lifecycle progression, invalid transition rejection and exact event replay idempotency. The suite runs with the Agent Platform test command and uses the in-memory store; it complements, rather than replaces, the PostgreSQL integration tests.
+
+## 4. Implemented organization, fleet and webhook foundation
+
+The Agent Platform now includes a tenant-scoped organization membership/role model and shipment ACLs. `org_admin` and `logistics_operator` can dispatch; `driver` can respond only to their own offer; `inspector` can review driver/vehicle credentials and carrier callbacks; `observer` has no fleet-registry visibility. Organization membership is stored in the encrypted, revisioned organization record. Role mutations, share mutations and fleet updates write Audit records through CAS or purpose-specific transactions.
+
+### Driver and vehicle registry
+
+- Driver onboarding records a subject-bound license expiry and SHA-256 evidence digest. Vehicle onboarding records vehicle type, capacity, capabilities, registration/insurance expiry and evidence digests.
+- Profiles start in `pending`; only an organization admin or inspector can set `verified`, `rejected` or `suspended`. TOMAN validates expiry/capacity/capability rules, but a digest is not a document verification service. Credential evidence still needs an independently authenticated upload/review channel before real operations.
+- Assignment offers bind a booked shipment, driver, vehicle, schedule, declared weight, capabilities and freight amount into a terms digest. Offers expire within 24 hours or before pickup. A driver accepts or declines; acceptance atomically advances shipment state to `assigned`, updates the organization assignment, writes an encrypted driver/shipment lookup record and emits Audit events.
+- Driver and vehicle resources cannot be assigned to more than one offered/active trip in an organization. Decline, expiration and terminal closure release the reservation.
+- An accepted driver may submit only `source=driver` events for that assigned active trip. Driver events are marked `verified=false` and are not independent proof of delivery.
+
+### Trip record and carrier waybill
+
+TOMAN generates a separate operational trip record labelled `NOT_AN_OFFICIAL_TRANSPORT_WAYBILL`. A carrier-issued waybill serial can be recorded only as an external reference with `verificationStatus=unverified`. No official transport document is issued by TOMAN in this foundation.
+
+### Carrier webhook verification and quarantine
+
+- Public ingress: `POST /v1/carriers/:providerId/webhooks`, using raw JSON bytes and the headers `x-toman-event-id`, `x-toman-timestamp` (Unix seconds), and `x-toman-signature: sha256=<hex>`.
+- HMAC-SHA256 is calculated over `timestamp.eventId.rawBody`; the timestamp must be inside the configured 30–900 second window. The adapter checks signature length and uses constant-time comparison. Event IDs are deduplicated per provider/tenant; a repeat with a different payload digest is rejected as a replay conflict.
+- Signed payloads are stored in the existing AES-256-GCM encrypted AgentStore quarantine and Audit is inserted atomically. Invalid signatures/stale timestamps are not persisted. Signed malformed JSON is quarantined with the reason `INVALID_JSON`.
+- Review: `GET /v1/organizations/:id/carrier-webhooks/quarantine` and `POST /v1/organizations/:id/carrier-webhooks/quarantine/:webhookId/review`. Only active organization admins/inspectors can review. Approval changes the record to `accepted_for_mapping`; it intentionally does not append an authoritative tracking event.
+- `TOMAN_CARRIER_WEBHOOK_CONFIG_JSON` is empty by default and stores provider signing secrets only in deployment secrets. No provider is configured, no external request is sent, and no Postex/DotOne/SnappBox/Iran Post/Tipax connector is claimed.
+
+## 5. Production gates still open
+
+Official provider API schemas, partner contracts/sandbox credentials, provider-specific signature canonicalization, external shipment-reference mapping, independent callback identity, automated reconciliation, rate limiting/WAF, evidence upload/scanning/retention, live GPS device integration and operational incident procedures remain required. Webhook review is not the final normalization step. Delivery evidence must be verified independently and reviewed by authorized humans before it can enter any escrow release or arbitration workflow.
