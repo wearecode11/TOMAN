@@ -9,6 +9,8 @@ import {
   getAddress
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 
 const ABI = parseAbi([
   "function nextPositionId() view returns (uint256)",
@@ -85,6 +87,12 @@ for(const id of marketIds) {
 }
 const refreshMarkets=boolEnv("REFRESH_MARKET_PRICES",false);
 const executeLiquidations=boolEnv("EXECUTE_LIQUIDATIONS",false);
+const keeperStatePath=resolve(process.env.KEEPER_STATE_PATH?.trim()||"./.state/keeper.json");
+const liquidationRetryCooldownMs=positiveInt(
+  process.env.LIQUIDATION_RETRY_COOLDOWN_MS,
+  "LIQUIDATION_RETRY_COOLDOWN_MS",
+  300000
+);
 const webhook=process.env.ALERT_WEBHOOK_URL?.trim()||"";
 const alertCooldownMs=positiveInt(process.env.ALERT_COOLDOWN_MS,"ALERT_COOLDOWN_MS",900000);
 const lastAlertAt=new Map();
@@ -97,6 +105,53 @@ if(configuredEnd && !/^\d+$/.test(configuredEnd)) throw new Error("POSITION_SCAN
 const maxScan=positiveInt(process.env.MAX_POSITION_SCAN,"MAX_POSITION_SCAN",5000);
 if(maxScan>50000) throw new Error("MAX_POSITION_SCAN may not exceed 50000");
 const once=process.argv.includes("--once");
+
+let keeperState={pendingLiquidations:{},lastLiquidationAttemptAt:{}};
+try {
+  const raw=await readFile(keeperStatePath,"utf8");
+  const parsed=JSON.parse(raw);
+  if(!parsed||typeof parsed!=="object"||Array.isArray(parsed)) {
+    throw new Error("Keeper state must be a JSON object");
+  }
+  const pending=parsed.pendingLiquidations??{};
+  const attempts=parsed.lastLiquidationAttemptAt??{};
+  if(!pending||typeof pending!=="object"||Array.isArray(pending)) {
+    throw new Error("pendingLiquidations must be an object");
+  }
+  if(!attempts||typeof attempts!=="object"||Array.isArray(attempts)) {
+    throw new Error("lastLiquidationAttemptAt must be an object");
+  }
+  for(const [positionId,hash] of Object.entries(pending)) {
+    if(!/^\d+$/.test(positionId)||typeof hash!=="string"||!/^0x[0-9a-fA-F]{64}$/.test(hash)) {
+      throw new Error("Keeper state contains an invalid pending liquidation entry");
+    }
+  }
+  for(const [positionId,timestamp] of Object.entries(attempts)) {
+    if(!/^\d+$/.test(positionId)||!Number.isSafeInteger(timestamp)||timestamp<0) {
+      throw new Error("Keeper state contains an invalid liquidation attempt timestamp");
+    }
+  }
+  keeperState={pendingLiquidations:pending,lastLiquidationAttemptAt:attempts};
+} catch(error) {
+  if(error?.code!=="ENOENT") throw new Error("Unable to load margin keeper state: "+String(error));
+}
+const pendingLiquidations=new Map(Object.entries(keeperState.pendingLiquidations));
+const lastLiquidationAttemptAt=new Map(Object.entries(keeperState.lastLiquidationAttemptAt));
+let stateSaving=Promise.resolve();
+async function saveKeeperState() {
+  const snapshot=JSON.stringify({
+    version:1,
+    pendingLiquidations:Object.fromEntries(pendingLiquidations),
+    lastLiquidationAttemptAt:Object.fromEntries(lastLiquidationAttemptAt)
+  },null,2);
+  stateSaving=stateSaving.catch(()=>undefined).then(async()=>{
+    await mkdir(dirname(keeperStatePath),{recursive:true});
+    const temporary=keeperStatePath+".tmp";
+    await writeFile(temporary,snapshot,{encoding:"utf8",mode:0o600});
+    await rename(temporary,keeperStatePath);
+  });
+  return stateSaving;
+}
 
 let liquidationWalletClient;
 let marketRefreshWalletClient;
@@ -163,6 +218,32 @@ async function scanAndRefresh() {
         log("warn","Position read failed",{positionId:id.toString(),error:String(error)});
         continue;
       }
+      const positionKey=id.toString();
+      const pendingHash=pendingLiquidations.get(positionKey);
+      if(pendingHash) {
+        try {
+          const priorReceipt=await publicClient.getTransactionReceipt({hash:pendingHash});
+          pendingLiquidations.delete(positionKey);
+          if(priorReceipt.status==="success") {
+            lastLiquidationAttemptAt.delete(positionKey);
+            executed++;
+            log("warn","Previously submitted liquidation confirmed",{
+              positionId:positionKey,transactionHash:pendingHash,blockNumber:priorReceipt.blockNumber.toString()
+            });
+          } else {
+            lastLiquidationAttemptAt.set(positionKey,Date.now());
+            log("error","Previously submitted liquidation reverted; retry cooldown started",{
+              positionId:positionKey,transactionHash:pendingHash,blockNumber:priorReceipt.blockNumber.toString()
+            });
+          }
+          await saveKeeperState();
+        } catch(error) {
+          log("info","Liquidation receipt is still unavailable; duplicate submission suppressed",{
+            positionId:positionKey,transactionHash:pendingHash,error:String(error)
+          });
+        }
+        continue;
+      }
       if(!position.active) continue;
       active++;
       const marketId=position.marketId;
@@ -221,18 +302,38 @@ async function scanAndRefresh() {
       }
 
       if(executeLiquidations) {
+        const lastAttempt=lastLiquidationAttemptAt.get(positionKey)??0;
+        const retryInMs=liquidationRetryCooldownMs-(Date.now()-lastAttempt);
+        if(retryInMs>0) {
+          log("warn","Liquidation retry is cooling down after a reverted transaction",{
+            positionId:positionKey,retryInMs
+          });
+          continue;
+        }
         try {
           const hash=await liquidationWalletClient.writeContract({
             address:engine,abi:ABI,functionName:"liquidatePosition",args:[id]
           });
+          pendingLiquidations.set(positionKey,hash);
+          await saveKeeperState();
+          log("info","Liquidation transaction submitted; receipt journaled",{
+            positionId:positionKey,transactionHash:hash
+          });
           const receipt=await publicClient.waitForTransactionReceipt({hash});
-          if(receipt.status!=="success") throw new Error("Liquidation transaction reverted");
+          pendingLiquidations.delete(positionKey);
+          if(receipt.status!=="success") {
+            lastLiquidationAttemptAt.set(positionKey,Date.now());
+            await saveKeeperState();
+            throw new Error("Liquidation transaction reverted; retry cooldown started");
+          }
+          lastLiquidationAttemptAt.delete(positionKey);
+          await saveKeeperState();
           executed++;
           log("warn","Position liquidation confirmed",{
-            positionId:id.toString(),transactionHash:hash,blockNumber:receipt.blockNumber.toString()
+            positionId:positionKey,transactionHash:hash,blockNumber:receipt.blockNumber.toString()
           });
         } catch(error) {
-          log("error","Liquidation execution failed",{positionId:id.toString(),error:String(error)});
+          log("error","Liquidation execution failed",{positionId:positionKey,error:String(error)});
         }
       }
     }

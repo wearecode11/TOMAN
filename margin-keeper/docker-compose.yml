@@ -7,6 +7,10 @@ services:
     restart: unless-stopped
     env_file:
       - .env
+    environment:
+      KEEPER_STATE_PATH: /app/.state/keeper.json
+    volumes:
+      - keeper-state:/app/.state
     read_only: true
     tmpfs:
       - /tmp
@@ -15,3 +19,6 @@ services:
     security_opt:
       - no-new-privileges:true
     init: true
+
+volumes:
+  keeper-state:

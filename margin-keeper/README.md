@@ -31,12 +31,13 @@ To submit liquidations, set both:
 - `EXECUTE_LIQUIDATIONS=true`
 - `LIQUIDATION_PRIVATE_KEY` to a dedicated funded liquidation EOA loaded through the process environment or secret manager.
 
-The process checks on-chain health before every liquidation; the contract repeats the maintenance-margin check atomically. Use a dedicated key with only the gas funds required for keeper operations. Do not store the private key in Git or a committed `.env`. Keep the flag false for monitoring-only.
+The process checks on-chain health before every liquidation; the contract repeats the maintenance-margin check atomically. Submitted transaction hashes are written to an atomic local journal at `KEEPER_STATE_PATH` before receipt polling. If the receipt is not yet available (including after a process restart), the keeper suppresses another transaction for that position until the previous hash can be reconciled. A confirmed revert starts the `LIQUIDATION_RETRY_COOLDOWN_MS` before another attempt. If an RPC never returns a receipt, operator reconciliation is required; do not delete the pending journal entry until the transaction hash/nonce has been checked on-chain. Use a dedicated key with only the gas funds required for keeper operations. Do not store the private key in Git or a committed `.env`. Keep the flag false for monitoring-only.
 
 Market reference refresh is a separate transaction capability. Set `REFRESH_MARKET_PRICES=true`, `MARKET_REFRESH_PRIVATE_KEY` and `TOMAN_MARGIN_MARKET_IDS` to submit `refreshMarketPrice` for explicitly named markets before each scan. This key is independent from `LIQUIDATION_PRIVATE_KEY`; enabling market refresh does not enable liquidation, and enabling liquidation does not enable market refresh. This can trip a market circuit breaker when the observed price deviates too far from the prior reference. Do not enable this casually or run it on a production system until oracle and emergency settlement operations have been reviewed.
 
 ## Important boundaries
 
+- The transaction journal protects against duplicate submissions from this single process/state volume; it is not distributed locking. Run only one active instance against a given journal file.
 - This keeper is a simple polling process, not a high-availability service. Run redundant instances with separate RPC providers, alerting and monitoring before production.
 - No liquidation transaction is submitted unless `EXECUTE_LIQUIDATIONS=true` and `LIQUIDATION_PRIVATE_KEY` is provided. Market refresh transactions require the independent `REFRESH_MARKET_PRICES=true` and `MARKET_REFRESH_PRIVATE_KEY` settings.
 - It does not configure or change any market, oracle pair, leverage, margin, insurance, breaker, settlement price or governance role.
@@ -57,4 +58,4 @@ docker compose up -d --build
 docker compose logs -f
 ```
 
-The default deployment is monitoring-only. Do not set `EXECUTE_LIQUIDATIONS=true` unless a dedicated keeper key has been provisioned through a secret manager and the operator intentionally accepts transaction risk. Keep market reference refresh disabled unless there is an approved oracle operations process. The included Compose file is single-instance, not HA.
+Compose mounts a persistent named volume at `/app/.state` for the pending-transaction journal. The default deployment is monitoring-only. Do not set `EXECUTE_LIQUIDATIONS=true` unless a dedicated keeper key has been provisioned through a secret manager and the operator intentionally accepts transaction risk. Keep market reference refresh disabled unless there is an approved oracle operations process. The included Compose file is single-instance, not HA.
