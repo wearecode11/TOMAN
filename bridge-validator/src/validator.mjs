@@ -450,9 +450,21 @@ const once=process.argv.includes("--once");
 let stopping=false;
 process.on("SIGINT",()=>{stopping=true;if(server.listening)server.close();log("info","SIGINT received");});
 process.on("SIGTERM",()=>{stopping=true;if(server.listening)server.close();log("info","SIGTERM received");});
-if(!once)server.listen(port,bind,()=>log("info","TOMAN validator API listening",{bind,port}));
-log("info","Validator started without a local private key",{validator,sourceId,destinationId,threshold:Number(threshold),sourceRpcCount:sourceInfo.rpcCount,destinationRpcCount:destinationInfo.rpcCount});
 try{
+  if(!once){
+    await new Promise((resolve,reject)=>{
+      const onError=error=>{server.off("listening",onListening);reject(error);};
+      const onListening=()=>{
+        server.off("error",onError);
+        log("info","TOMAN validator API listening",{bind,port});
+        resolve();
+      };
+      server.once("error",onError);
+      server.once("listening",onListening);
+      server.listen(port,bind);
+    });
+  }
+  log("info","Validator started without a local private key",{validator,sourceId,destinationId,threshold:Number(threshold),sourceRpcCount:sourceInfo.rpcCount,destinationRpcCount:destinationInfo.rpcCount});
   do{
     try{await scan();await retryDeferred();await submitSigned();log("info","Validator scan cycle completed",{cursor:state.lastScannedBlock});}
     catch(error){log("error","Validator cycle failed; cursor remains at last committed block",{error:String(error)});}
