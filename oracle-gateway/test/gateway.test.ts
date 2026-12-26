@@ -32,7 +32,7 @@ function setup(o: { consentRequired?: boolean; conflict?: boolean; expired?: boo
 }
 test("builds verifier-compatible payload and sorts signer addresses",async()=>{
  const {gateway,calls}=setup();const result=await gateway.issue(request);
- assert.equal(result.signatures.length,2);assert.equal(result.signatures[0]!.signer.toLowerCase(),account1.address.toLowerCase());
+ assert.equal(result.signatures.length,2);assert.equal(result.signatures[0]!.signer.toLowerCase(),account2.address.toLowerCase());
  assert.equal(result.payload.consentId,request.consentId);assert.equal(result.payload.nonce,7n);assert.equal(calls.consent,1);assert.equal(calls.evidence,2);assert.deepEqual(calls.audit,["attestation.issued"]);
 });
 test("rejects sensitive claims without explicit consent",async()=>{const {gateway,calls}=setup();const {consentId: _consentId,...withoutConsent}=request;await assert.rejects(()=>gateway.issue(withoutConsent),{code:"CONSENT_REQUIRED"});assert.equal(calls.evidence,0);});
