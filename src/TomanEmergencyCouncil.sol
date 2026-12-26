@@ -7,6 +7,7 @@ import {EIP712} from "@openzeppelin/contracts/utils/cryptography/EIP712.sol";
 
 interface ITomanEmergencyMarginEngine {
     function pauseEngine() external;
+    function setEmergencySettlementPrice(bytes32 marketId, uint256 priceWad, uint64 validUntil) external;
 }
 
 interface ITomanEmergencyToken {
@@ -43,6 +44,9 @@ contract TomanEmergencyCouncil is AccessControl, EIP712 {
         keccak256("FreezeAppealResolution(uint256 nonce,address account,uint64 appealId,bool release,bytes32 decisionHash,uint64 validUntil)");
     bytes32 public constant MARGIN_PAUSE_TYPEHASH =
         keccak256("EmergencyMarginPause(uint256 nonce,bytes32 reasonHash,uint64 validUntil)");
+    bytes32 public constant MARGIN_SETTLEMENT_PRICE_TYPEHASH = keccak256(
+        "EmergencyMarginSettlementPrice(uint256 nonce,bytes32 marketId,uint256 priceWad,uint64 settlementValidUntil,uint64 authorizationValidUntil,bytes32 reasonHash)"
+    );
 
     ITomanEmergencyToken public immutable token;
     ITomanEmergencyMarginEngine public marginEngine;
@@ -68,6 +72,15 @@ contract TomanEmergencyCouncil is AccessControl, EIP712 {
     event EmergencySignerReplaced(address indexed previousSigner, address indexed newSigner);
     event MarginEngineConfigured(address indexed marginEngine);
     event EmergencyMarginPaused(bytes32 indexed reasonHash, uint256 indexed nonce, address indexed submitter, uint8 approvals);
+    event EmergencyMarginSettlementPriceSet(
+        bytes32 indexed marketId,
+        uint256 priceWad,
+        uint64 settlementValidUntil,
+        bytes32 indexed reasonHash,
+        uint256 nonce,
+        address submitter,
+        uint8 approvals
+    );
     event EmergencyPaused(bytes32 indexed reasonHash, uint256 indexed nonce, address indexed submitter, uint8 approvals);
     event EmergencyUnpaused(bytes32 indexed reasonHash, uint256 indexed nonce, address indexed submitter, uint8 approvals);
     event EmergencyAccountFrozen(
@@ -212,6 +225,65 @@ contract TomanEmergencyCouncil is AccessControl, EIP712 {
         nonce = actionNonce + 1;
         marginEngine.pauseEngine();
         emit EmergencyMarginPaused(reasonHash, actionNonce, msg.sender, uint8(signatures.length));
+    }
+
+    function marginSettlementPriceDigest(
+        bytes32 marketId,
+        uint256 priceWad,
+        uint64 settlementValidUntil,
+        uint64 authorizationValidUntil,
+        bytes32 reasonHash
+    ) public view returns (bytes32) {
+        return _hashTypedDataV4(
+            keccak256(
+                abi.encode(
+                    MARGIN_SETTLEMENT_PRICE_TYPEHASH,
+                    nonce,
+                    marketId,
+                    priceWad,
+                    settlementValidUntil,
+                    authorizationValidUntil,
+                    reasonHash
+                )
+            )
+        );
+    }
+
+    /// @notice Apply a short-lived settlement price after a market circuit breaker, using 3-of-5 signatures.
+    /// @dev The signing deadline and the settlement-price expiry are separate: the former is short,
+    ///      while the latter is bounded by the MarginEngine to at most 24 hours.
+    function setMarginEmergencySettlementPrice(
+        bytes32 marketId,
+        uint256 priceWad,
+        uint64 settlementValidUntil,
+        uint64 authorizationValidUntil,
+        bytes32 reasonHash,
+        bytes[] calldata signatures
+    ) external {
+        _checkAction(reasonHash, authorizationValidUntil);
+        if (address(marginEngine) == address(0)) revert MarginEngineNotConfigured();
+        uint256 actionNonce = nonce;
+        _verifyThreshold(
+            marginSettlementPriceDigest(
+                marketId,
+                priceWad,
+                settlementValidUntil,
+                authorizationValidUntil,
+                reasonHash
+            ),
+            signatures
+        );
+        nonce = actionNonce + 1;
+        marginEngine.setEmergencySettlementPrice(marketId, priceWad, settlementValidUntil);
+        emit EmergencyMarginSettlementPriceSet(
+            marketId,
+            priceWad,
+            settlementValidUntil,
+            reasonHash,
+            actionNonce,
+            msg.sender,
+            uint8(signatures.length)
+        );
     }
 
     function pauseToken(bytes32 reasonHash, uint64 validUntil, bytes[] calldata signatures) external {

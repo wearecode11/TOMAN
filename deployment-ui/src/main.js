@@ -753,6 +753,7 @@ async function verifySystem() {
   if (!(await priceOracle.hasRole(await priceOracle.PRICE_ADMIN_ROLE(), a.TomanTimelock))) throw new Error("TomanPriceOracle PRICE_ADMIN_ROLE is not held by Timelock.");
   if (!(await marginEngine.hasRole(await marginEngine.PAUSER_ROLE(), a.TomanEmergencyCouncil))) throw new Error("EmergencyCouncil margin PAUSER role is missing.");
   if (!(await marginEngine.hasRole(await marginEngine.UNPAUSER_ROLE(), a.TomanTimelock))) throw new Error("Timelock margin UNPAUSER role is missing.");
+  if (!(await marginEngine.hasRole(await marginEngine.EMERGENCY_SETTLEMENT_ROLE(), a.TomanEmergencyCouncil))) throw new Error("EmergencyCouncil margin EMERGENCY_SETTLEMENT_ROLE is missing.");
   if (await priceOracle.hasRole(admin, deployer) || await priceOracle.hasRole(await priceOracle.PRICE_ADMIN_ROLE(), deployer)) {
     throw new Error("Deployer still retains a TomanPriceOracle administration role.");
   }

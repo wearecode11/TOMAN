@@ -28,6 +28,7 @@ contract TomanMarginEngine is AccessControl, Pausable, ReentrancyGuard {
 
     bytes32 public constant PAUSER_ROLE = keccak256("PAUSER_ROLE");
     bytes32 public constant UNPAUSER_ROLE = keccak256("UNPAUSER_ROLE");
+    bytes32 public constant EMERGENCY_SETTLEMENT_ROLE = keccak256("EMERGENCY_SETTLEMENT_ROLE");
 
     struct MarketConfig {
         bytes32 pricePairId;
@@ -179,6 +180,7 @@ contract TomanMarginEngine is AccessControl, Pausable, ReentrancyGuard {
         _grantRole(DEFAULT_ADMIN_ROLE, governance);
         _grantRole(PAUSER_ROLE, emergencyPauser);
         _grantRole(UNPAUSER_ROLE, governance);
+        _grantRole(EMERGENCY_SETTLEMENT_ROLE, emergencyPauser);
     }
 
     /// @notice Create or update an oracle-priced TOMAN market.
@@ -279,7 +281,7 @@ contract TomanMarginEngine is AccessControl, Pausable, ReentrancyGuard {
     /// @dev This never re-enables new positions. The value is visible on-chain and expires within 24 hours.
     function setEmergencySettlementPrice(bytes32 marketId, uint256 priceWad, uint64 validUntil)
         external
-        onlyRole(DEFAULT_ADMIN_ROLE)
+        onlyRole(EMERGENCY_SETTLEMENT_ROLE)
     {
         Market storage market = _market(marketId);
         if (!market.circuitBroken) revert EmergencySettlementRequiresCircuitBreaker(marketId);
