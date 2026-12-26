@@ -19,13 +19,13 @@ This is an implementation foundation, **not a live bridge**. A single-route conf
 2. Deploy `TomanWrappedToken` on a supported destination chain; deploy that chain's `TomanBridge` with `canonicalMode=false`, the wrapped token and the same origin chain ID; configure the wrapped token's one-time bridge address.
 3. Through governance, configure each endpoint's exact peer address, maximum single transfer and daily transfer cap. Keep the route disabled until both sides have been verified.
 4. A holder approves the canonical bridge and calls `lockTo(destinationChainId, recipient, amount)`. The contract takes the exact TOMAN amount and emits the complete message payload. Canonical TOMAN is held in the vault and counted in `totalLocked`.
-5. Validators independently observe the finalized canonical event and sign `bridgeMessageDigest(message)` using the destination endpoint address and chain as the EIP-712 domain.
+5. Validators independently observe and verify the source receipt/event, block hash, source and destination peer routes, and their own chain-finality policy using the Bridge SDK's `verifySourceMessage` / `signVerifiedSourceMessage` helper, then sign `bridgeMessageDigest(message)` using the destination endpoint address and chain as the EIP-712 domain.
 6. Anyone submits the payload and signatures to `completeLock` on the destination endpoint. The contract checks the configured source peer, origin/destination chains, expiry, transfer limits, validator quorum and replay status before minting the exact wrapped amount.
 
 ### Destination wrapped TOMAN → canonical TOMAN
 
 1. A wrapped-token holder calls `burnToOrigin(recipient, amount)`; the bridge takes and burns the exact wrapped amount and emits a `BURN_AND_RELEASE` message.
-2. Validators independently verify the finalized destination burn and sign the digest for the canonical endpoint.
+2. Validators independently verify the destination burn receipt/event, both peer routes and their own chain-finality policy with the Bridge SDK helper, then sign the digest for the canonical endpoint.
 3. Anyone submits the message and signatures to `completeBurn` on the canonical endpoint. It checks the configured destination peer, the original chain and bridge, expiry, route caps, quorum, replay status and available locked balance before releasing canonical TOMAN.
 
 Message signatures are destination-specific. Validators must not sign until their own independent finality policy has elapsed. The contract's signature quorum is an authorization layer; it is **not** a substitute for source-chain finality proofs or an independent light client.
@@ -36,7 +36,7 @@ Message signatures are destination-specific. Validators must not sign until thei
 - The bridge never calls `IssuanceController` and cannot mint canonical TOMAN. Canonical supply is locked before a wrapped representation can be minted.
 - Wrapped mint authority is a one-time bridge binding. The wrapped token deliberately exposes no public `burn` or `burnFrom`; only the configured bridge can burn its escrowed balance after `burnToOrigin` emits the return message. The bridge has no generic withdrawal, arbitrary-call or emergency asset-sweep function.
 - Messages bind action, origin/source/destination chain IDs, both bridge addresses, sender, recipient, amount, nonce and expiry. Destination endpoint replay protection is keyed by both the full message and the source/destination peer nonce.
-- Validator signatures are ECDSA EOA signatures and are required in strictly ascending signer-address order. ERC-1271 validator contracts are not supported in this version.
+- Validator signatures are ECDSA EOA signatures and are required in strictly ascending signer-address order. The SDK's verified-signing workflow checks the exact source event and receipt, but remains RPC-based and does not replace a cryptographic light client or a validator's independent consensus/finality rules. ERC-1271 validator contracts are not supported in this version.
 - Daily limits are enforced independently on each endpoint. They are defense-in-depth limits, not a globally synchronized cross-chain quota.
 - A governance peer rotation can strand messages signed for a previous peer. Route changes must be planned with a drain window and outstanding-message reconciliation.
 - Emergency pause stops new locks, burns and message completions on that endpoint. Pausing one endpoint does not automatically pause its counterpart.

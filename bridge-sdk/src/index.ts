@@ -49,6 +49,25 @@ export interface SignedBridgeMessage {
   signature: Hex;
   digest: Hex;
 }
+export interface BridgeSourceEventReference {
+  transactionHash: Hex;
+  blockNumber: bigint;
+  blockHash: Hex;
+}
+
+export type BridgeSourceFinalityPolicy =
+  | { mode: "confirmations"; minConfirmations: number }
+  | { mode: "finalized_tag" };
+
+export interface BridgeSourceVerification {
+  messageId: Hex;
+  sourceBlockNumber: bigint;
+  sourceBlockHash: Hex;
+  sourceTransactionHash: Hex;
+  finalityMode: BridgeSourceFinalityPolicy["mode"];
+  confirmations?: bigint;
+  finalizedBlockNumber?: bigint;
+}
 
 export interface TomanBridgeSdkConfig {
   publicClient: PublicClient;
@@ -144,6 +163,159 @@ export class TomanBridgeSdk {
     return this.config.publicClient.readContract({
       address:this.bridge,abi:bridgeAbi,functionName:"messageId",args:[message]
     });
+  }
+
+  /// @notice Independently reconcile a BridgeMessage with its source-chain receipt/event and finality policy.
+  /// @dev This is an RPC-backed verification helper, not a light client or cryptographic consensus proof.
+  async verifySourceMessage(
+    message: BridgeMessage,
+    sourceClient: PublicClient,
+    eventReference: BridgeSourceEventReference,
+    finalityPolicy: BridgeSourceFinalityPolicy
+  ): Promise<BridgeSourceVerification> {
+    await this.assertChain();
+    this.validateMessageShape(message);
+    bytes32(eventReference.transactionHash);
+    bytes32(eventReference.blockHash);
+    if(eventReference.blockNumber<0n) throw new Error("Source block number cannot be negative");
+    if(message.destinationChainId!==BigInt(this.config.chainId)) {
+      throw new Error("Message destination chain ID does not match this validator endpoint");
+    }
+    if(address(message.destinationBridge,"Destination bridge")!==this.bridge) {
+      throw new Error("Message destination bridge does not match this SDK endpoint");
+    }
+    if(message.validUntil<=BigInt(Math.floor(Date.now()/1000))) {
+      throw new Error("Bridge message is already expired");
+    }
+    if(finalityPolicy.mode==="confirmations"&&
+      (!Number.isSafeInteger(finalityPolicy.minConfirmations)||finalityPolicy.minConfirmations<1||finalityPolicy.minConfirmations>100000)) {
+      throw new Error("minConfirmations must be a safe integer between 1 and 100000");
+    }
+    if(finalityPolicy.mode!=="confirmations"&&finalityPolicy.mode!=="finalized_tag") {
+      throw new Error("Unsupported source finality policy");
+    }
+
+    const actualSourceChainId=BigInt(await sourceClient.getChainId());
+    if(actualSourceChainId!==message.sourceChainId) {
+      throw new Error("Source RPC chain ID does not match the BridgeMessage sourceChainId");
+    }
+    if(sourceClient.chain&&sourceClient.chain.id!==Number(message.sourceChainId)) {
+      throw new Error("Source PublicClient is configured for a different chain");
+    }
+    const sourceBridge=address(message.sourceBridge,"Source bridge");
+    const sourceCode=await sourceClient.getBytecode({address:sourceBridge});
+    if(!sourceCode||sourceCode==="0x") throw new Error("Source bridge has no deployed bytecode");
+
+    const [sourceCanonicalMode,sourceOriginChainId,sourceRoute,destinationEndpoint,destinationRoute,sourceMessageId,destinationMessageId]=await Promise.all([
+      sourceClient.readContract({address:sourceBridge,abi:bridgeAbi,functionName:"canonicalMode"}),
+      sourceClient.readContract({address:sourceBridge,abi:bridgeAbi,functionName:"originChainId"}),
+      sourceClient.readContract({address:sourceBridge,abi:bridgeAbi,functionName:"routes",args:[message.destinationChainId]}),
+      this.readEndpoint(),
+      this.readRoute(message.sourceChainId),
+      sourceClient.readContract({address:sourceBridge,abi:bridgeAbi,functionName:"messageId",args:[message]}),
+      this.readMessageId(message)
+    ]);
+    if(sourceOriginChainId!==message.originChainId||destinationEndpoint.originChainId!==message.originChainId) {
+      throw new Error("BridgeMessage origin chain ID does not match both endpoints");
+    }
+    if(sourceCanonicalMode!==(message.sourceChainId===message.originChainId)) {
+      throw new Error("Source bridge canonical mode does not match its origin-chain direction");
+    }
+    if(destinationEndpoint.canonicalMode!==(message.destinationChainId===message.originChainId)) {
+      throw new Error("Destination bridge canonical mode does not match its origin-chain direction");
+    }
+    if(message.action===1&&message.sourceChainId!==message.originChainId) {
+      throw new Error("LOCK_AND_MINT must originate on the canonical chain");
+    }
+    if(message.action===2&&(message.sourceChainId===message.originChainId||message.destinationChainId!==message.originChainId)) {
+      throw new Error("BURN_AND_RELEASE must originate on a wrapped chain and target the canonical chain");
+    }
+    if(!sourceRoute[3]||address(sourceRoute[0],"Configured destination peer")!==address(message.destinationBridge,"Destination bridge")) {
+      throw new Error("Source bridge route is not enabled for this destination endpoint");
+    }
+    if(!destinationRoute.enabled||destinationRoute.peer!==sourceBridge) {
+      throw new Error("Destination bridge route is not enabled for this source endpoint");
+    }
+    if(message.amount>sourceRoute[1]||message.amount>destinationRoute.maxTransfer) {
+      throw new Error("Message amount exceeds a configured endpoint transfer cap");
+    }
+    if(sourceMessageId.toLowerCase()!==destinationMessageId.toLowerCase()) {
+      throw new Error("Source and destination endpoints derive different message IDs");
+    }
+
+    const [receipt,block]=await Promise.all([
+      sourceClient.getTransactionReceipt({hash:eventReference.transactionHash}),
+      sourceClient.getBlock({blockNumber:eventReference.blockNumber})
+    ]);
+    if(receipt.status!=="success") throw new Error("Source transaction did not succeed");
+    if(receipt.blockNumber!==eventReference.blockNumber||
+      receipt.blockHash.toLowerCase()!==eventReference.blockHash.toLowerCase()||
+      block.hash?.toLowerCase()!==eventReference.blockHash.toLowerCase()) {
+      throw new Error("Source transaction receipt or block hash does not match the supplied event reference");
+    }
+
+    const events=await sourceClient.getContractEvents({
+      address:sourceBridge,
+      abi:bridgeAbi,
+      eventName:"BridgeMessageSent",
+      args:{messageId:sourceMessageId},
+      fromBlock:eventReference.blockNumber,
+      toBlock:eventReference.blockNumber
+    });
+    const exactEvent=events.some(entry=>{
+      const args=entry.args;
+      return entry.transactionHash?.toLowerCase()===eventReference.transactionHash.toLowerCase()&&
+        entry.blockHash?.toLowerCase()===eventReference.blockHash.toLowerCase()&&
+        Number(args.action)===message.action&&
+        BigInt(args.destinationChainId??0n)===message.destinationChainId&&
+        address(args.destinationBridge,"Event destination bridge")===this.bridge&&
+        address(args.sender,"Event sender")===address(message.sender,"Message sender")&&
+        address(args.recipient,"Event recipient")===address(message.recipient,"Message recipient")&&
+        BigInt(args.amount??0n)===message.amount&&
+        BigInt(args.nonce??0n)===message.nonce&&
+        BigInt(args.validUntil??0n)===message.validUntil;
+    });
+    if(!exactEvent) throw new Error("The referenced source transaction does not contain the exact BridgeMessageSent event");
+
+    if(finalityPolicy.mode==="finalized_tag") {
+      const finalizedBlock=await sourceClient.getBlock({blockTag:"finalized"});
+      if(finalizedBlock.number===null||finalizedBlock.number<eventReference.blockNumber) {
+        throw new Error("Source event block is not covered by the RPC finalized tag");
+      }
+      return {
+        messageId:sourceMessageId,
+        sourceBlockNumber:eventReference.blockNumber,
+        sourceBlockHash:eventReference.blockHash,
+        sourceTransactionHash:eventReference.transactionHash,
+        finalityMode:"finalized_tag",
+        finalizedBlockNumber:finalizedBlock.number
+      };
+    }
+    const head=await sourceClient.getBlockNumber();
+    const confirmations=head>=eventReference.blockNumber?head-eventReference.blockNumber+1n:0n;
+    if(confirmations<BigInt(finalityPolicy.minConfirmations)) {
+      throw new Error("Source event does not meet the configured confirmation threshold");
+    }
+    return {
+      messageId:sourceMessageId,
+      sourceBlockNumber:eventReference.blockNumber,
+      sourceBlockHash:eventReference.blockHash,
+      sourceTransactionHash:eventReference.transactionHash,
+      finalityMode:"confirmations",
+      confirmations
+    };
+  }
+
+  /// @notice Sign only after the caller has supplied and verified an exact source event reference.
+  async signVerifiedSourceMessage(
+    message: BridgeMessage,
+    sourceClient: PublicClient,
+    eventReference: BridgeSourceEventReference,
+    finalityPolicy: BridgeSourceFinalityPolicy
+  ): Promise<{ approval: SignedBridgeMessage; verification: BridgeSourceVerification }> {
+    const verification=await this.verifySourceMessage(message,sourceClient,eventReference,finalityPolicy);
+    const approval=await this.signMessage(message);
+    return {approval,verification};
   }
 
   async signMessage(message: BridgeMessage): Promise<SignedBridgeMessage> {

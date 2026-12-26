@@ -4,7 +4,7 @@ Repository-local TypeScript/viem helper for the TOMAN bridge endpoints. It suppo
 
 ## What it does not do
 
-The SDK is not a relayer, light client, proof verifier, validator service, finality watcher or key-management system. It does not decide when a source-chain event is final. A validator must independently inspect the source-chain event, confirm the expected source bridge/chain and amount, apply its finality and incident policies, and only then sign the exact message for the destination endpoint. Never sign a message supplied by an untrusted caller without this independent verification.
+The SDK is not a relayer, light client, cryptographic proof verifier, validator service, production finality watcher or key-management system. Its source verification helper validates RPC responses and does not prove consensus finality, canonical inclusion or source-state correctness independently of the supplied RPC. It does not decide when a source-chain event is final. A validator must independently inspect the source-chain event, confirm the expected source bridge/chain and amount, apply its finality and incident policies, and only then sign the exact message for the destination endpoint. Never sign a message supplied by an untrusted caller without this independent verification.
 
 ## Initialization
 
@@ -32,7 +32,7 @@ const bridge = new TomanBridgeSdk({
 
 - Origin-side users approve canonical TOMAN and call `lockTo(destinationChainId, recipient, amount)`.
 - Destination validators verify the finalized `BridgeMessageSent` source event off-chain and construct the exact `BridgeMessage`.
-- Each validator independently calls `signMessage(message)` with its configured EOA. The SDK compares the local EIP-712 digest with `bridgeMessageDigest(message)` on the destination endpoint.
+- Each validator independently verifies the source event/receipt and finality policy using `verifySourceMessage(message, sourceClient, eventReference, policy)`, then calls `signVerifiedSourceMessage(...)` to run the same checks immediately before signing with its configured EOA. The helper reconciles the exact event, transaction receipt, source/destination route peers, both endpoint message IDs, chain direction and either a minimum confirmation count or the RPC `finalized` tag. The SDK compares the local EIP-712 digest with `bridgeMessageDigest(message)` on the destination endpoint.
 - A relayer or any account collects the distinct validator approvals and calls `completeLock(message, approvals)` on the wrapped-token endpoint.
 - Returning users approve wrapped TOMAN and call `burnToOrigin(recipient, amount)`; validators attest to the finalized burn message, then any account calls `completeBurn(message, approvals)` on the canonical endpoint.
 
