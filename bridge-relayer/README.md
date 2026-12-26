@@ -9,7 +9,7 @@ Single-route event watcher and signature relay service. Run one instance for eac
 3. Reconstructs the exact `BridgeMessage` tuple and checks its message ID against the destination contract.
 4. Checks the destination chain ID, canonical/wrapped direction, origin chain ID and configured route peer.
 5. Exposes a token-protected API for validator signatures. Each approval must recover to an enabled validator on the destination endpoint and match the destination EIP-712 digest.
-6. Relays only after the destination endpoint's signature threshold is met, then waits for `MIN_DESTINATION_CONFIRMATIONS` and rechecks the destination receipt block hash before marking the message relayed. The contract repeats signature, peer, expiry, cap and replay checks.
+6. Relays only after the destination endpoint's signature threshold is met, then waits for `MIN_DESTINATION_CONFIRMATIONS` and rechecks the destination receipt block hash before marking the message relayed. If another account has already executed the message, `processedMessages` is also checked at a safe block with the configured destination confirmation depth before it is treated as complete. The contract repeats signature, peer, expiry, cap and replay checks.
 
 The confirmation threshold is an operator setting, not a light client or consensus proof. The optional `finalized_tag` mode trusts the source RPC's finalized-tag response; it still does not independently verify consensus or prove source-state inclusion. Validators must independently verify the source event, block finality, transaction receipt, route, amount and recipient before signing. Do not treat the relayer's pending queue as a source of truth for signing authorization.
 

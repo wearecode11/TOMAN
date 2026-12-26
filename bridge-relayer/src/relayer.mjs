@@ -465,6 +465,41 @@ async function destinationReceiptStillFinal(receipt){
   return {ok:true,confirmations:confirmations.toString(),blockNumber:receipt.blockNumber.toString()};
 }
 
+async function destinationProcessedStatus(messageId){
+  const [head,latestProcessed]=await Promise.all([
+    destinationClient.getBlockNumber(),
+    destinationClient.readContract({
+      address:destinationBridge,abi:DESTINATION_ABI,functionName:"processedMessages",args:[messageId]
+    })
+  ]);
+  if(head<BigInt(minDestinationConfirmations-1)) {
+    return {status:latestProcessed?"pending":"not-processed",latestProcessed,safeBlockNumber:null};
+  }
+  const safeBlockNumber=head-BigInt(minDestinationConfirmations)+1n;
+  const [safeBlock,safeProcessed]=await Promise.all([
+    destinationClient.getBlock({blockNumber:safeBlockNumber}),
+    destinationClient.readContract({
+      address:destinationBridge,abi:DESTINATION_ABI,functionName:"processedMessages",
+      args:[messageId],blockNumber:safeBlockNumber
+    })
+  ]);
+  if(safeBlock.number!==safeBlockNumber||!safeBlock.hash) {
+    throw new Error("Destination RPC did not return the expected safe block identity");
+  }
+  if(safeProcessed) return {
+    status:"confirmed",
+    latestProcessed,
+    safeBlockNumber:safeBlockNumber.toString(),
+    safeBlockHash:safeBlock.hash
+  };
+  return {
+    status:latestProcessed?"pending":"not-processed",
+    latestProcessed,
+    safeBlockNumber:safeBlockNumber.toString(),
+    safeBlockHash:safeBlock.hash
+  };
+}
+
 async function processFinalizedEvents(){
   let safeHead;
   if(sourceFinalityMode==="finalized_tag") {
@@ -609,14 +644,21 @@ async function requeueRevertedMessageUnlocked(body){
   if(!sourceStatus.ok)throw new Error("Source finality check failed: "+sourceStatus.reason);
   const message=messageFromJson(item.message);
   if(BigInt(Math.floor(Date.now()/1000))>message.validUntil)throw new Error("Bridge message has expired");
-  const processed=await destinationClient.readContract({
-    address:destinationBridge,abi:DESTINATION_ABI,functionName:"processedMessages",args:[id]
-  });
-  if(processed){
+  const processed=await destinationProcessedStatus(id);
+  if(processed.status==="confirmed"){
     item.status="relayed";
     item.relayedAt=new Date().toISOString();
+    item.destinationProcessedAtBlock=processed.safeBlockNumber;
     await saveState();
-    return {messageId:id,status:"already-processed-on-chain"};
+    return {messageId:id,status:"already-processed-on-chain",safeBlockNumber:processed.safeBlockNumber};
+  }
+  if(processed.status==="pending"){
+    return {
+      messageId:id,
+      status:"reverted",
+      detail:"Destination reports the message processed at its latest head, but it is not yet visible at the configured safe block; retry this operator check after more confirmations",
+      safeBlockNumber:processed.safeBlockNumber
+    };
   }
   item.status="finalized";
   item.destinationTransactionHash=null;
@@ -680,13 +722,22 @@ async function relayMessageUnlocked(body){
     address:destinationBridge,abi:DESTINATION_ABI,functionName:"messageId",args:[message]
   });
   if(onchainId.toLowerCase()!==id)throw new Error("Message ID mismatch");
-  if(await destinationClient.readContract({
-    address:destinationBridge,abi:DESTINATION_ABI,functionName:"processedMessages",args:[id]
-  })){
+  const processed=await destinationProcessedStatus(id);
+  if(processed.status==="confirmed"){
     item.status="relayed";
     item.destinationTransactionHash=null;
+    item.destinationProcessedAtBlock=processed.safeBlockNumber;
+    item.relayedAt=new Date().toISOString();
     await saveState();
-    return {messageId:id,status:"already-processed-on-chain"};
+    return {messageId:id,status:"already-processed-on-chain",safeBlockNumber:processed.safeBlockNumber};
+  }
+  if(processed.status==="pending"){
+    return {
+      messageId:id,
+      status:"awaiting-destination-finality",
+      detail:"The destination reports this message processed at its latest head, but not yet at the configured safe block",
+      safeBlockNumber:processed.safeBlockNumber
+    };
   }
   const route=await destinationClient.readContract({
     address:destinationBridge,abi:DESTINATION_ABI,functionName:"routes",args:[sourceChainId]
