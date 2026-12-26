@@ -302,6 +302,10 @@ export class TomanBridgeSdk {
         BigInt(args.validUntil??0n)===message.validUntil;
     });
     if(!exactEvent) throw new Error("The referenced source transaction does not contain the exact BridgeMessageSent event");
+    const canonicalRecheck=await sourceClient.getBlock({blockNumber:eventReference.blockNumber});
+    if(canonicalRecheck.hash?.toLowerCase()!==eventReference.blockHash.toLowerCase()) {
+      throw new Error("Source block hash changed while validating the BridgeMessageSent event");
+    }
 
     if(finalityPolicy.mode==="finalized_tag") {
       const finalizedBlock=await sourceClient.getBlock({blockTag:"finalized"});

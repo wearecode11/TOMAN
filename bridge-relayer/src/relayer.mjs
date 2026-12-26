@@ -431,6 +431,10 @@ async function sourceBlockStillCanonical(item){
       : sourceClient.getBlockNumber()
   ]);
   if(block.hash?.toLowerCase()!==item.sourceBlockHash.toLowerCase())return {ok:false,reason:"source block hash changed"};
+  const canonicalRecheck=await sourceClient.getBlock({blockNumber});
+  if(canonicalRecheck.hash?.toLowerCase()!==item.sourceBlockHash.toLowerCase()) {
+    return {ok:false,reason:"source block hash changed during finality verification"};
+  }
   if(sourceFinalityMode==="finalized_tag") {
     if(finality.number===null||finality.number<blockNumber) {
       return {ok:false,reason:"source block is not covered by the RPC finalized tag"};
@@ -453,6 +457,10 @@ async function destinationReceiptStillFinal(receipt){
   ]);
   if(block.hash?.toLowerCase()!==receipt.blockHash.toLowerCase()) {
     return {ok:false,reason:"destination receipt block hash is no longer canonical"};
+  }
+  const canonicalRecheck=await destinationClient.getBlock({blockNumber:receipt.blockNumber});
+  if(canonicalRecheck.hash?.toLowerCase()!==receipt.blockHash.toLowerCase()) {
+    return {ok:false,reason:"destination receipt block changed during confirmation verification"};
   }
   const confirmations=head>=receipt.blockNumber?head-receipt.blockNumber+1n:0n;
   if(confirmations<BigInt(minDestinationConfirmations)) {
@@ -485,6 +493,10 @@ async function destinationProcessedStatus(messageId){
   ]);
   if(safeBlock.number!==safeBlockNumber||!safeBlock.hash) {
     throw new Error("Destination RPC did not return the expected safe block identity");
+  }
+  const safeBlockRecheck=await destinationClient.getBlock({blockNumber:safeBlockNumber});
+  if(safeBlockRecheck.hash?.toLowerCase()!==safeBlock.hash.toLowerCase()) {
+    throw new Error("Destination safe block changed while verifying processed message state");
   }
   if(safeProcessed) return {
     status:"confirmed",
@@ -647,8 +659,10 @@ async function requeueRevertedMessageUnlocked(body){
   const processed=await destinationProcessedStatus(id);
   if(processed.status==="confirmed"){
     item.status="relayed";
+    item.destinationTransactionHash=null;
     item.relayedAt=new Date().toISOString();
     item.destinationProcessedAtBlock=processed.safeBlockNumber;
+    item.destinationProcessedAtBlockHash=processed.safeBlockHash;
     await saveState();
     return {messageId:id,status:"already-processed-on-chain",safeBlockNumber:processed.safeBlockNumber};
   }
@@ -727,6 +741,7 @@ async function relayMessageUnlocked(body){
     item.status="relayed";
     item.destinationTransactionHash=null;
     item.destinationProcessedAtBlock=processed.safeBlockNumber;
+    item.destinationProcessedAtBlockHash=processed.safeBlockHash;
     item.relayedAt=new Date().toISOString();
     await saveState();
     return {messageId:id,status:"already-processed-on-chain",safeBlockNumber:processed.safeBlockNumber};
