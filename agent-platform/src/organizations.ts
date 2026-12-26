@@ -478,34 +478,50 @@ export class OrganizationAccessService {
       return { ownerId: actor.subject, snapshot: own };
     }
 
+    const driverIndexId = recordId(actor.tenantId, actor.subject, shipmentId);
+    const driverIndex = await this.store.get<{
+      id: string; tenantId: string; ownerId: string; organizationId: string;
+      shipmentId: string; shipmentOwnerId: string; driverSubjectId: string; assignmentId: string;
+    }>(actor.tenantId, "__toman_fleet_registry__", "fleet-driver-assignment", driverIndexId);
+    if (driverIndex && driverIndex.tenantId === actor.tenantId &&
+        driverIndex.ownerId === "__toman_fleet_registry__" &&
+        driverIndex.shipmentId === shipmentId && driverIndex.driverSubjectId === actor.subject) {
+      const organization = await this.load(actor.tenantId, driverIndex.organizationId).catch(() => undefined);
+      const member = organization ? memberOf(organization, actor.subject) : undefined;
+      const assignment = organization?.fleet?.assignments[shipmentId];
+      const assignedDriver = member?.roles.includes("driver") &&
+        assignment?.status === "active" && assignment.id === driverIndex.assignmentId &&
+        assignment.driverSubjectId === actor.subject &&
+        assignment.shipmentOwnerId === driverIndex.shipmentOwnerId;
+      if (assignedDriver) {
+        const snapshot = await this.store.get<ShipmentTrackingSnapshot>(
+          actor.tenantId, driverIndex.shipmentOwnerId, "shipment-tracking", shipmentId
+        );
+        if (snapshot?.shipmentId === shipmentId &&
+            snapshot.organizationId === driverIndex.organizationId) {
+          return { ownerId: driverIndex.shipmentOwnerId, snapshot };
+        }
+      }
+    }
+
     const id = recordId(shipmentId, actor.subject);
     const grant = await this.store.get<ShipmentAccessGrant>(
       actor.tenantId, SHIPMENT_ACCESS_OWNER, "shipment-access", id
     );
-    if (grant && (grant.status !== "active" || grant.shipmentId !== shipmentId ||
-        grant.subjectId !== actor.subject || grant.tenantId !== actor.tenantId)) return undefined;
-    const organizationId = grant?.organizationId;
-    if (!organizationId) return undefined;
-    const organization = await this.load(actor.tenantId, organizationId).catch(() => undefined);
+    if (!grant || grant.status !== "active" || grant.shipmentId !== shipmentId ||
+        grant.subjectId !== actor.subject || grant.tenantId !== actor.tenantId) return undefined;
+    const organization = await this.load(actor.tenantId, grant.organizationId).catch(() => undefined);
     const member = organization ? memberOf(organization, actor.subject) : undefined;
     if (!organization || !member) return undefined;
-    const assignment = organization.fleet?.assignments[shipmentId];
-    const assignedDriver = member.roles.includes("driver") &&
-      assignment?.status === "active" && assignment.driverSubjectId === actor.subject;
-    if (permission === "write" && !assignedDriver &&
-        (!grant || grant.permission !== "write" || !isWriter(member))) {
-      if (!isWriter(member)) throw new Error("SHIPMENT_ACCESS_DENIED");
+    if (permission === "write" && (grant.permission !== "write" || !isWriter(member))) {
       throw new Error("SHIPMENT_ACCESS_DENIED");
     }
-    if (!grant && !assignedDriver) return undefined;
-    const shipmentOwnerId = assignment?.shipmentOwnerId ?? grant?.shipmentOwnerId;
-    if (!shipmentOwnerId) return undefined;
     const snapshot = await this.store.get<ShipmentTrackingSnapshot>(
-      actor.tenantId, shipmentOwnerId, "shipment-tracking", shipmentId
+      actor.tenantId, grant.shipmentOwnerId, "shipment-tracking", shipmentId
     );
-    if (!snapshot || snapshot.shipmentId !== shipmentId || snapshot.organizationId !== organizationId) {
+    if (!snapshot || snapshot.shipmentId !== shipmentId || snapshot.organizationId !== grant.organizationId) {
       return undefined;
     }
-    return { ownerId: shipmentOwnerId, snapshot };
+    return { ownerId: grant.shipmentOwnerId, snapshot };
   }
 }
