@@ -15,7 +15,7 @@ The on-chain contract remains authoritative. It repeats signer membership, order
 
 ## Example
 
-    import { createPublicClient, http } from "viem";
+    import { createPublicClient, http, type Address, type Hex } from "viem";
     import { ReserveAttestationClient } from "@toman/reserve-sdk";
 
     const chain = {
