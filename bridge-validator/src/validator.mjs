@@ -19,8 +19,8 @@ const DST_ABI=parseAbi([
   "function signatureThreshold() view returns (uint8)",
   "function validators(address) view returns (bool)",
   "function routes(uint256) view returns (address peer,uint128 maxTransfer,uint128 dailyLimit,bool enabled)",
-  "function bridgeMessageDigest((uint8 action,uint256 originChainId,uint256 sourceChainId,uint256 destinationChainId,address sourceBridge,address destinationBridge,address sender,address recipient,uint256 amount,uint256 nonce,uint64 validUntil)) view returns (bytes32)",
-  "function messageId((uint8 action,uint256 originChainId,uint256 sourceChainId,uint256 destinationChainId,address sourceBridge,address destinationBridge,address sender,address recipient,uint256 amount,uint256 nonce,uint64 validUntil)) pure returns (bytes32)",
+  "function bridgeMessageDigest((uint8 action,uint256 originChainId,uint256 sourceChainId,uint256 destinationChainId,address sourceBridge,address destinationBridge,address sender,address recipient,uint256 amount,uint256 nonce,uint64 validUntil) message) view returns (bytes32)",
+  "function messageId((uint8 action,uint256 originChainId,uint256 sourceChainId,uint256 destinationChainId,address sourceBridge,address destinationBridge,address sender,address recipient,uint256 amount,uint256 nonce,uint64 validUntil) message) pure returns (bytes32)",
   "function processedMessages(bytes32) view returns (bool)",
   "function consumedNonces(bytes32) view returns (bool)",
   "function spentPerDay(uint256,uint256) view returns (uint256)"
@@ -197,6 +197,7 @@ try{
   try{state=validateState(JSON.parse(await readFile(statePath,"utf8")));}
   catch(error){if(error?.code==="ENOENT")state=emptyState();else throw new Error("Invalid validator state; signing is disabled: "+String(error));}
 }catch(error){await lock.close();await unlink(lockPath).catch(()=>undefined);throw error;}
+const nonceOwners=new Map(Object.entries(state.messages).map(([id,item])=>[getNonceKey(fromJson(item.message)),id]));
 let saving=Promise.resolve();
 async function save(){
   const data=JSON.stringify(state,null,2);
@@ -311,16 +312,32 @@ async function verifyAndSign(m,id,ref){
   const result=JSON.parse(raw);
   if(!obj(result)||typeof result.signature!=="string"||!/^0x[0-9a-fA-F]{130}$/.test(result.signature))throw new Error("Signer response has no valid 65-byte signature");
   if(getAddress(await recoverAddress({hash:digest,signature:result.signature}))!==validator)throw new Error("Signer signature does not recover the configured validator");
-  const [stillMember,currentDigest,sourceAgain]=await Promise.all([
+  const [stillMember,currentDigest,sourceAgain,sourceRouteAgain,destinationRouteAgain,processedAgain,nonceConsumedAgain]=await Promise.all([
     destination.readContract({address:destinationBridge,abi:DST_ABI,functionName:"validators",args:[validator]}),
     destination.readContract({address:destinationBridge,abi:DST_ABI,functionName:"bridgeMessageDigest",args:[m]}),
-    source.getBlock({blockNumber:bn})
+    source.getBlock({blockNumber:bn}),
+    source.readContract({address:sourceBridge,abi:SRC_ABI,functionName:"routes",args:[BigInt(destinationId)]}),
+    destination.readContract({address:destinationBridge,abi:DST_ABI,functionName:"routes",args:[BigInt(sourceId)]}),
+    destination.readContract({address:destinationBridge,abi:DST_ABI,functionName:"processedMessages",args:[id]}),
+    destination.readContract({address:destinationBridge,abi:DST_ABI,functionName:"consumedNonces",args:[getNonceKey(m)]})
   ]);
-  if(!stillMember||currentDigest.toLowerCase()!==digest.toLowerCase()||sourceAgain.hash?.toLowerCase()!==bh)throw new Error("Validator membership, destination digest or source block changed during signing");
+  if(!stillMember||currentDigest.toLowerCase()!==digest.toLowerCase()||sourceAgain.hash?.toLowerCase()!==bh||
+    !sourceRouteAgain[3]||getAddress(sourceRouteAgain[0])!==destinationBridge||
+    !destinationRouteAgain[3]||getAddress(destinationRouteAgain[0])!==sourceBridge||
+    processedAgain||nonceConsumedAgain)throw new Error("Validator, route, replay or source state changed during signing");
+  if(finalityMode==="finalized_tag"){
+    const finalityAgain=await source.getBlock({blockTag:"finalized"});
+    if(finalityAgain.number===null||finalityAgain.number<bn)throw new Error("Source finalized tag regressed during external signing");
+  }else{
+    const headAgain=await source.getBlockNumber();
+    if((headAgain>=bn?headAgain-bn+1n:0n)<BigInt(minConfirmations))throw new Error("Source confirmation depth regressed during external signing");
+  }
   return {signature:result.signature,digest,confirmations:confirmations?.toString()??null,finalizedBlock:finalityMode==="finalized_tag"?finalityBlock.toString():null};
 }
 async function processEvent(entry){
   const m=fromEvent(entry),id=b32(entry.args.messageId,"message ID"),ref=sourceRef(entry);
+  const nonce=getNonceKey(m),nonceOwner=nonceOwners.get(nonce);
+  if(nonceOwner&&nonceOwner!==id)throw new Error("Different source messages reuse one route nonce");
   if(state.messages[id]){
     const old=state.messages[id];
     if(JSON.stringify(old.message)!==JSON.stringify(toJson(m))||old.source.transactionHash!==ref.transactionHash||old.source.blockHash!==ref.blockHash)throw new Error("Message ID collision with different source data");
@@ -330,12 +347,14 @@ async function processEvent(entry){
     const signed=await verifyAndSign(m,id,ref);
     state.messages[id]={message:toJson(m),source:ref,status:"signed",validator,signature:signed.signature,digest:signed.digest,
       confirmations:signed.confirmations,finalizedBlock:signed.finalizedBlock,signedAt:new Date().toISOString(),submitAttempts:0,nextSubmitAt:0};
+    nonceOwners.set(nonce,id);
     await save();
     log("info","Bridge message verified and signed",{messageId:id,blockNumber:ref.blockNumber});
   }catch(error){
     if(!(error instanceof PolicyError))throw error;
     const status=error.code==="daily"?"deferred":error.code==="processed"||error.code==="nonce"?"processed":error.code==="expired"?"expired":"rejected";
     state.messages[id]={message:toJson(m),source:ref,status,policyCode:error.code,policyReason:error.message,retryAt:error.retryAt||0};
+    nonceOwners.set(nonce,id);
     await save();
     log("info","Message was not signed under validator policy",{messageId:id,status,reason:error.message});
   }
