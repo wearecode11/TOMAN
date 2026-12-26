@@ -201,8 +201,18 @@ contract MultiAssetReserveRegistryTest is Test {
         assertEq(reserves.verifiedBacking(), 0.5 ether);
     }
 
-    function testConcentrationLimitRejectsExcessiveSingleAssetExposure() public {
+    function testConcentrationLimitRejectsValuationButRecordsCustodySnapshot() public {
         _configureUsdt(6_000, 0, type(uint256).max);
+
+        reserves.recordAssetIncrease(
+            keccak256("usdt-concentration"),
+            USDT_ID,
+            1_500e6,
+            keccak256("usdt-evidence")
+        );
+
+        (uint256 recordedQuantity,,) = reserves.assetBalances(USDT_ID);
+        assertEq(recordedQuantity, 1_500e6, "custody snapshot must not be discarded");
 
         vm.expectRevert(
             abi.encodeWithSelector(
@@ -212,12 +222,21 @@ contract MultiAssetReserveRegistryTest is Test {
                 900_000_000 ether
             )
         );
-        reserves.recordAssetIncrease(keccak256("usdt-concentration"), USDT_ID, 1_500e6, keccak256("usdt-evidence"));
+        reserves.availableBacking();
     }
 
-    function testStalePricePreventsAssetValuationAndIssuanceCapacity() public {
+    function testStalePricePreventsValuationButDoesNotDiscardCustodySnapshot() public {
         _configureUsdt(10_000, 0, type(uint256).max);
         oracle.setPrice(IRR_PER_USDT_ID, 1_000_000 ether, uint64(block.timestamp - 301));
+
+        reserves.recordAssetIncrease(
+            keccak256("stale-usdt"),
+            USDT_ID,
+            1e6,
+            keccak256("evidence")
+        );
+        (uint256 recordedQuantity,,) = reserves.assetBalances(USDT_ID);
+        assertEq(recordedQuantity, 1e6, "attested quantity remains visible");
 
         vm.expectRevert(
             abi.encodeWithSelector(
@@ -226,7 +245,7 @@ contract MultiAssetReserveRegistryTest is Test {
                 uint64(block.timestamp - 301)
             )
         );
-        reserves.recordAssetIncrease(keccak256("stale-usdt"), USDT_ID, 1e6, keccak256("evidence"));
+        reserves.availableBacking();
     }
 
     function testUSDTAssetRequiresConfiguredPriceOracle() public {
@@ -246,8 +265,17 @@ contract MultiAssetReserveRegistryTest is Test {
                 IRR_PER_USDT_ID
             )
         );
+        withoutOracle.recordAssetIncrease(
+            keccak256("no-oracle"),
+            USDT_ID,
+            1e6,
+            keccak256("evidence")
+        );
+        (uint256 recordedQuantity,,) = withoutOracle.assetBalances(USDT_ID);
+        assertEq(recordedQuantity, 1e6, "custody snapshot remains recorded without a configured price feed");
+
         vm.expectRevert(ReserveRegistry.PriceOracleNotConfigured.selector);
-        withoutOracle.recordAssetIncrease(keccak256("no-oracle"), USDT_ID, 1e6, keccak256("evidence"));
+        withoutOracle.availableBacking();
     }
 
     function testReserveDecreaseRecordsShortfallAndBlocksFurtherIssuance() public {
