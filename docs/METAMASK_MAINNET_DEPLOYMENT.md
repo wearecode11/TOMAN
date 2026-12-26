@@ -2,9 +2,11 @@
 
 ## Scope and mainnet safety
 
-The local deployment UI deploys fifteen TOMAN top-level contracts through MetaMask: the reserve/governance core, shared OracleRegistry, TomanPriceOracle, V3 MarketRegistry, governed liquidity-position vault and Timelock-administered TradeFactory. TradeFactory deploys the shared TradeEscrow implementation from its constructor. It does not request, import, store or transmit a private key or seed phrase. Every contract creation and configuration transaction is sent by the connected MetaMask account and must be approved individually.
+The local deployment UI v6 deploys seventeen TOMAN top-level contracts through MetaMask, including the 3-of-5 ReserveAttestationController: the reserve/governance core, shared OracleRegistry, TomanPriceOracle, V3 MarketRegistry, governed liquidity-position vault and Timelock-administered TradeFactory. TradeFactory deploys the shared TradeEscrow implementation from its constructor. It does not request, import, store or transmit a private key or seed phrase. Every contract creation and configuration transaction is sent by the connected MetaMask account and must be approved individually.
 
 **Mainnet deployment is irreversible.** The repository currently states that the contracts are unaudited and that reserve custody, legal approvals, banking integrations and fiat redemption operations are incomplete. Deploying the contracts does not create verified reserves or make TOMAN redeemable. Do not issue or distribute TOMAN, accept fiat, or promise redemption until those controls exist and the code has received independent security and legal review.
+
+**Reserve controller v6 is not an in-place upgrade.** The new ReserveRegistry report-age field and timestamp-bound reconciliation method are part of the deployed contract code, and the controller calls that new method. Existing ReserveRegistry deployments from earlier versions do not acquire this behavior by granting them a role. The v6 browser deployer detects v5 and earlier deployment records and blocks automatic resume; reconcile any prior deployment manifest and transactions before approving a replacement/migration plan. Never clear browser state or redeploy over an existing system merely to bypass this guard.
 
 ## DotOne network parameters
 
@@ -90,7 +92,7 @@ OpenZeppelin TimelockController grants the Timelock contract itself the `DEFAULT
 
 The verifier blocks completion unless it confirms these role assignments and the 72-hour minimum delay on-chain.
 
-The initial five redemption signer addresses and threshold are constructor parameters. The Emergency Council also receives five independent signer addresses and has a fixed 3-of-5 threshold. Redemption signer membership/threshold changes and emergency signer rotations are controlled by their respective contract admins, which the deployment flow transfers to TomanTimelock. Subsequent changes therefore require the two-chamber governance/timelock path. Emergency freezes expire automatically within 72 hours; longer-term account restrictions require a two-chamber governance proposal and the same timelock delay. See [EMERGENCY_COUNCIL.md](EMERGENCY_COUNCIL.md).
+The initial five reserve attestation signer addresses and 3-of-5 threshold are constructor parameters of ReserveAttestationController. The initial five redemption signer addresses and threshold are constructor parameters of RedemptionController. The Emergency Council also receives five independent signer addresses and has a fixed 3-of-5 threshold. Reserve signer membership/threshold changes, redemption signer membership/threshold changes and emergency signer rotations are controlled by their respective contract admins, which the deployment flow transfers to TomanTimelock. Subsequent changes therefore require the two-chamber governance/timelock path. Emergency freezes expire automatically within 72 hours; longer-term account restrictions require a two-chamber governance proposal and the same timelock delay. See [EMERGENCY_COUNCIL.md](EMERGENCY_COUNCIL.md).
 
 ## Contracts not included in this core deployment
 
