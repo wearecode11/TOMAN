@@ -266,7 +266,7 @@ function validateState(raw){
   if(cursor< -1n)throw new Error("Relayer state cursor cannot be below -1");
   if(!isRecord(raw.messages))throw new Error("Relayer state messages must be an object");
   const messages={};
-  const nonceOwners=new Map();
+  const seenNonceOwners=new Map();
   const knownStatuses=new Set(["finalized","submitted","reverted","relayed"]);
   for(const [rawId,item] of Object.entries(raw.messages)){
     const id=bytes32(rawId,"Stored message ID");
@@ -296,11 +296,11 @@ function validateState(raw){
     bytes32(item.sourceBlockHash,"Stored source block hash");
     bytes32(item.sourceTransactionHash,"Stored source transaction hash");
     const nonceKey=bridgeNonceKey(message);
-    const previousMessage=nonceOwners.get(nonceKey);
+    const previousMessage=seenNonceOwners.get(nonceKey);
     if(previousMessage&&previousMessage!==id) {
       throw new Error("Stored messages "+previousMessage+" and "+id+" reuse the same source/destination nonce");
     }
-    nonceOwners.set(nonceKey,id);
+    seenNonceOwners.set(nonceKey,id);
     if(!Array.isArray(item.approvals)||item.approvals.length>10) {
       throw new Error("Stored message "+id+" has an invalid approvals array");
     }
@@ -338,6 +338,9 @@ try{
 }catch(error){
   if(error?.code!=="ENOENT")throw new Error("Unable to load valid relayer state; refusing to scan or relay: "+String(error));
 }
+const nonceOwners=new Map(
+  Object.entries(state.messages).map(([id,item])=>[bridgeNonceKey(item.message),id])
+);
 let saving=Promise.resolve();
 const messageLocks=new Map();
 async function withMessageLock(messageId,operation){
