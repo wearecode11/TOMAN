@@ -408,9 +408,11 @@ async function scanAndRefresh() {
         const marketSnapshot=await publicClient.readContract({
           address:engine,abi:ABI,functionName:"getMarket",args:[marketId]
         });
-        const marketRecord=marketSnapshot&&typeof marketSnapshot==="object"&&"market" in marketSnapshot
-          ? marketSnapshot.market
-          : marketSnapshot;
+        const marketRecord=Array.isArray(marketSnapshot)
+          ? marketSnapshot[0]
+          : marketSnapshot&&typeof marketSnapshot==="object"&&"market" in marketSnapshot
+            ? marketSnapshot.market
+            : marketSnapshot;
         const isCircuitBroken=marketRecord&&typeof marketRecord==="object"&&"circuitBroken" in marketRecord
           ? marketRecord.circuitBroken
           : Array.isArray(marketRecord)?marketRecord[5]:undefined;
