@@ -184,10 +184,17 @@ export class TomanBridgeSdk {
     });
   }
 
-  private async assertRouteCapacity(remoteChainId: bigint, amount: bigint): Promise<void> {
+  private async assertRouteCapacity(
+    remoteChainId: bigint,
+    amount: bigint,
+    expectedPeer?: Address
+  ): Promise<void> {
     const route=await this.readRoute(remoteChainId);
     if(!route.enabled||route.peer==="0x0000000000000000000000000000000000000000") {
       throw new Error("Bridge route is not enabled for chain "+remoteChainId.toString());
+    }
+    if(expectedPeer&&route.peer!==address(expectedPeer,"Expected route peer")) {
+      throw new Error("Bridge route peer does not match the message's source endpoint");
     }
     if(amount>route.maxTransfer) {
       throw new Error("Transfer amount exceeds the configured per-transfer route cap");
@@ -449,6 +456,14 @@ export class TomanBridgeSdk {
     const endpoint=await this.readEndpoint();
     if (endpoint.canonicalMode) throw new Error("completeLock must be submitted to a destination wrapped-token endpoint");
     if (message.action !== 1) throw new Error("Message action must be LOCK_AND_MINT (1)");
+    this.validateMessageShape(message);
+    if(message.originChainId!==endpoint.originChainId||
+      message.sourceChainId!==endpoint.originChainId||
+      message.destinationChainId!==BigInt(this.config.chainId)||
+      address(message.destinationBridge,"Destination bridge")!==this.bridge) {
+      throw new Error("LOCK_AND_MINT message does not target this wrapped endpoint from the canonical origin");
+    }
+    await this.assertRouteCapacity(message.sourceChainId,message.amount,message.sourceBridge);
     return this.complete("completeLock",message,approvals,endpoint.signatureThreshold);
   }
 
@@ -456,6 +471,14 @@ export class TomanBridgeSdk {
     const endpoint=await this.readEndpoint();
     if (!endpoint.canonicalMode) throw new Error("completeBurn must be submitted to the canonical TOMAN endpoint");
     if (message.action !== 2) throw new Error("Message action must be BURN_AND_RELEASE (2)");
+    this.validateMessageShape(message);
+    if(message.originChainId!==endpoint.originChainId||
+      message.sourceChainId===endpoint.originChainId||
+      message.destinationChainId!==endpoint.originChainId||
+      address(message.destinationBridge,"Destination bridge")!==this.bridge) {
+      throw new Error("BURN_AND_RELEASE message does not target this canonical endpoint from a wrapped chain");
+    }
+    await this.assertRouteCapacity(message.sourceChainId,message.amount,message.sourceBridge);
     return this.complete("completeBurn",message,approvals,endpoint.signatureThreshold);
   }
 
