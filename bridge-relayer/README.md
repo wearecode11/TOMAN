@@ -37,6 +37,8 @@ A reverted destination transaction is quarantined as `reverted`; it is not autom
 
 Requests that mutate one message (approval, relay and requeue) are serialized per message ID in-process, so concurrent API calls cannot race the same local queue record or submit competing relay transactions. This is process-local protection, not distributed locking; run exactly one active instance for a given state file.
 
+A source event that cannot be validated or reconciled against the destination contract stops that scan batch before the cursor is advanced. This fail-closed behavior may pause scanning until the RPC/configuration issue is fixed, but it prevents transient destination RPC failures or unexpected event data from being silently skipped.
+
 The process stores a durable JSON cursor and approval queue under `RELAYER_STATE_PATH`. Back up this file securely; it contains public signatures and message data, not private keys. Run behind a TLS-terminating reverse proxy if exposed outside loopback. Keep the API token in a secret manager.
 
 ## Run modes

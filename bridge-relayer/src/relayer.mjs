@@ -278,8 +278,7 @@ async function processFinalizedEvents(){
         if(getAddress(args.destinationBridge)!==destinationBridge)continue;
         if(action!==1&&action!==2)continue;
         if((action===1&&originChainId!==sourceChainId)||(action===2&&originChainId!==destinationChainId)){
-          log("warn","Bridge event action does not match configured direction",{messageId:id,action});
-          continue;
+          throw new Error("Bridge event action does not match the configured origin and route direction");
         }
         const message={
           action,
@@ -322,7 +321,15 @@ async function processFinalizedEvents(){
           log("info","Finalized BridgeMessageSent event queued",{messageId:id,action,amount:message.amount.toString(),sourceBlockNumber:sourceBlockNumber.toString()});
         }
       }catch(error){
-        log("error","Unable to enqueue source bridge event",{transactionHash:entry.transactionHash,error:String(error)});
+        log("error","Unable to enqueue source bridge event; scan cursor will not advance",{
+          transactionHash:entry.transactionHash,
+          blockNumber:entry.blockNumber?.toString(),
+          error:String(error)
+        });
+        throw new Error(
+          "Bridge event ingestion failed at block "+String(entry.blockNumber)+
+          " transaction "+String(entry.transactionHash)+": "+String(error)
+        );
       }
     }
     cursor=toBlock;
