@@ -112,7 +112,6 @@ contract ReserveRegistry is AccessControl {
     error InsufficientAssetQuantity(bytes32 assetId, uint256 requested, uint256 available);
     error ConcentrationLimitExceeded(bytes32 assetId, uint256 eligibleValueIrrWad, uint256 maximumValueIrrWad);
     error AggregateCapNotConfigured();
-    error InsufficientBackingAfterReduction(uint256 proposedBackingToman, uint256 outstandingSupply);
     error AssetIdentityImmutable(bytes32 assetId);
     error AssetSpecificRedemptionRequired();
     error InvalidRedemptionId();
@@ -178,7 +177,6 @@ contract ReserveRegistry is AccessControl {
         address previous = address(priceOracle);
         priceOracle = IReservePriceOracle(oracle);
         emit PriceOracleChanged(previous, oracle);
-        _assertSolvent();
     }
 
     /// @notice Set the maximum aggregate eligible reserve value counted for issuance, denominated in IRR WAD.
@@ -187,7 +185,6 @@ contract ReserveRegistry is AccessControl {
         uint256 previous = aggregateReserveCapIrrWad;
         aggregateReserveCapIrrWad = capIrrWad;
         emit AggregateReserveCapChanged(previous, capIrrWad);
-        _assertSolvent();
     }
 
     /// @notice Add or update an asset's risk policy. Asset identity cannot change while a balance is recorded.
@@ -214,7 +211,6 @@ contract ReserveRegistry is AccessControl {
         }
         assetConfig[assetId] = config;
         emit AssetConfigured(assetId, keccak256(abi.encode(config)));
-        _assertSolvent();
     }
 
     /// @notice Record newly received and independently reconciled reserve quantity.
@@ -694,17 +690,5 @@ contract ReserveRegistry is AccessControl {
         if (amount == 0) revert ZeroAmount();
     }
 
-    function _assertSolvent() internal view {
-        // Always evaluate configured reserves, even before the first mint. This enforces
-        // oracle freshness and concentration before issuance. During bootstrap, the global
-        // cap may not yet be configured; issuance views remain disabled until it is set.
-        uint256 backingIrrWad = aggregateReserveCapIrrWad == 0
-            ? aggregateEligibleBackingIrrWad()
-            : eligibleBackingIrrWad();
-        uint256 backingToman = backingIrrWad / IRR_PER_TOMAN;
-        uint256 supply = token.totalSupply();
-        if (backingToman < supply) {
-            revert InsufficientBackingAfterReduction(backingToman, supply);
-        }
-    }
+
 }
