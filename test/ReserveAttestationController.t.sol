@@ -304,7 +304,7 @@ contract ReserveAttestationControllerTest is Test {
         ];
         for (uint256 i; i < recovered.length; ++i) {
             for (uint256 j = i + 1; j < recovered.length; ++j) {
-                if (recovered[j] < recovered[i]) {
+                if (uint160(recovered[j]) < uint160(recovered[i])) {
                     (recovered[i], recovered[j]) = (recovered[j], recovered[i]);
                     (raw[i], raw[j]) = (raw[j], raw[i]);
                 }
