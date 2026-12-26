@@ -189,9 +189,11 @@ function normalizeCapabilities(values: readonly string[]): FleetCapability[] {
 
 function activeReservation(assignments: Record<string, FleetAssignmentRecord>, shipmentId: string,
   driverSubjectId: string, vehicleId: string): boolean {
+  const now = Date.now();
   return Object.values(assignments).some((assignment) =>
     assignment.shipmentId !== shipmentId &&
-    (assignment.status === "offered" || assignment.status === "active") &&
+    (assignment.status === "active" ||
+      (assignment.status === "offered" && Date.parse(assignment.offerExpiresAt) > now)) &&
     (assignment.driverSubjectId === driverSubjectId || assignment.vehicleId === vehicleId)
   );
 }
