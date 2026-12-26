@@ -56,13 +56,16 @@ contract TradeFactory is AccessControl, EIP712, Pausable {
         address seller,
         address arbitrator,
         address deliveryAttestor,
-        uint8 deliveryReviewQuorum,
-        bytes32 deliveryReviewersHash,
         uint128 totalAmount,
         uint64 fundingDeadline,
         uint64 refundAfter,
         bytes32 agreementHash,
         bytes32 agreementDigest
+    );
+    event TradeDeliveryReviewersConfigured(
+        uint256 indexed tradeId,
+        bytes32 indexed reviewerSetHash,
+        uint8 reviewQuorum
     );
     event TradeCreationPaused(address indexed authority);
     event TradeCreationUnpaused(address indexed authority);
@@ -176,13 +179,16 @@ contract TradeFactory is AccessControl, EIP712, Pausable {
             terms.seller,
             terms.arbitrator,
             terms.deliveryAttestor,
-            terms.deliveryReviewQuorum,
-            keccak256(abi.encode(terms.deliveryReviewers)),
             terms.totalAmount,
             terms.fundingDeadline,
             terms.refundAfter,
             terms.agreementHash,
             agreementDigest
+        );
+        emit TradeDeliveryReviewersConfigured(
+            tradeId,
+            keccak256(abi.encode(terms.deliveryReviewers)),
+            terms.deliveryReviewQuorum
         );
 
         TradeEscrow.InitializationParams memory initialization = TradeEscrow.InitializationParams({
