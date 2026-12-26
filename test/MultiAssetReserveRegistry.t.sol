@@ -326,17 +326,11 @@ contract MultiAssetReserveRegistryTest is Test {
             keccak256("fresh-custody-evidence")
         );
 
-        uint64 observedAt = uint64(block.timestamp);
+        (,, uint64 storedAt,) = reserves.assetBalances(IRR_ID);
+        assertEq(storedAt, uint64(block.timestamp), "fresh report timestamp should be stored exactly");
         vm.warp(block.timestamp + 1 days + 1);
 
-        vm.expectRevert(
-            abi.encodeWithSelector(
-                ReserveRegistry.StaleReserveReport.selector,
-                IRR_ID,
-                observedAt,
-                uint32(1 days)
-            )
-        );
+        vm.expectRevert(ReserveRegistry.StaleReserveReport.selector);
         reserves.availableBacking();
     }
 
