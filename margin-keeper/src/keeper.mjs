@@ -187,6 +187,7 @@ let keeperState={
   chainId,
   engine,
   pendingLiquidations:{},
+  pendingMarketRefreshes:{},
   lastLiquidationAttemptAt:{},
   lastAlertAt:{},
   alertRetryAt:{},
@@ -202,12 +203,14 @@ try {
     throw new Error("Unsupported margin keeper state version");
   }
   const pending=parsed.pendingLiquidations??{};
+  const pendingRefreshes=parsed.pendingMarketRefreshes??{};
   const attempts=parsed.lastLiquidationAttemptAt??{};
   const sent=parsed.lastAlertAt??{};
   const retry=parsed.alertRetryAt??{};
   const failures=parsed.alertFailureCount??{};
   for(const [name,value] of [
     ["pendingLiquidations",pending],
+    ["pendingMarketRefreshes",pendingRefreshes],
     ["lastLiquidationAttemptAt",attempts],
     ["lastAlertAt",sent],
     ["alertRetryAt",retry],
@@ -237,6 +240,11 @@ try {
       throw new Error("Keeper state contains an invalid pending liquidation entry");
     }
   }
+  for(const [marketId,hash] of Object.entries(pendingRefreshes)) {
+    if(!/^0x[0-9a-fA-F]{64}$/.test(marketId)||typeof hash!=="string"||!/^0x[0-9a-fA-F]{64}$/.test(hash)) {
+      throw new Error("Keeper state contains an invalid pending market refresh entry");
+    }
+  }
   for(const [positionId,timestamp] of Object.entries(attempts)) {
     if(!/^\d+$/.test(positionId)||!Number.isSafeInteger(timestamp)||timestamp<0) {
       throw new Error("Keeper state contains an invalid liquidation attempt timestamp");
@@ -254,6 +262,7 @@ try {
     chainId,
     engine,
     pendingLiquidations:pending,
+    pendingMarketRefreshes:pendingRefreshes,
     lastLiquidationAttemptAt:attempts,
     lastAlertAt:sent,
     alertRetryAt:retry,
@@ -263,6 +272,7 @@ try {
   if(error?.code!=="ENOENT") throw new Error("Unable to load margin keeper state: "+String(error));
 }
 const pendingLiquidations=new Map(Object.entries(keeperState.pendingLiquidations));
+const pendingMarketRefreshes=new Map(Object.entries(keeperState.pendingMarketRefreshes??{}));
 const lastLiquidationAttemptAt=new Map(Object.entries(keeperState.lastLiquidationAttemptAt));
 const lastAlertAt=new Map(Object.entries(keeperState.lastAlertAt));
 const alertRetryAt=new Map(Object.entries(keeperState.alertRetryAt));
@@ -274,6 +284,7 @@ async function saveKeeperState() {
     chainId,
     engine,
     pendingLiquidations:Object.fromEntries(pendingLiquidations),
+    pendingMarketRefreshes:Object.fromEntries(pendingMarketRefreshes),
     lastLiquidationAttemptAt:Object.fromEntries(lastLiquidationAttemptAt),
     lastAlertAt:Object.fromEntries(lastAlertAt),
     alertRetryAt:Object.fromEntries(alertRetryAt),
@@ -316,15 +327,58 @@ async function scanAndRefresh() {
 
   if(refreshMarkets) {
     for(const marketId of marketIds) {
+      const marketKey=marketId.toLowerCase();
+      const pendingHash=pendingMarketRefreshes.get(marketKey);
+      if(pendingHash) {
+        try {
+          const priorReceipt=await publicClient.getTransactionReceipt({hash:pendingHash});
+          const finality=await transactionReceiptStillCanonicalAndFinal(priorReceipt);
+          if(!finality.ok) {
+            log("info","Market refresh receipt is not final; duplicate submission suppressed",{
+              marketId,transactionHash:pendingHash,confirmations:finality.confirmations,reason:finality.reason
+            });
+            continue;
+          }
+          pendingMarketRefreshes.delete(marketKey);
+          await saveKeeperState();
+          if(priorReceipt.status!=="success") {
+            log("error","Previously submitted market refresh reverted",{
+              marketId,transactionHash:pendingHash,blockNumber:priorReceipt.blockNumber.toString()
+            });
+            continue;
+          }
+          refreshed++;
+          log("info","Previously submitted market refresh confirmed",{
+            marketId,transactionHash:pendingHash,blockNumber:priorReceipt.blockNumber.toString(),
+            confirmations:finality.confirmations
+          });
+          continue;
+        } catch(error) {
+          log("info","Market refresh receipt is still unavailable; duplicate submission suppressed",{
+            marketId,transactionHash:pendingHash,error:String(error)
+          });
+          continue;
+        }
+      }
       try {
         const hash=await marketRefreshWalletClient.writeContract({
           address:engine,abi:ABI,functionName:"refreshMarketPrice",args:[marketId]
         });
+        pendingMarketRefreshes.set(marketKey,hash);
+        await saveKeeperState();
+        log("info","Market refresh transaction submitted and journaled",{marketId,transactionHash:hash});
         const receipt=await publicClient.waitForTransactionReceipt({
           hash,confirmations:minTransactionConfirmations
         });
         const finality=await transactionReceiptStillCanonicalAndFinal(receipt);
-        if(!finality.ok) throw new Error("refreshMarketPrice receipt is not final: "+finality.reason);
+        if(!finality.ok) {
+          log("warn","Market refresh receipt is not final; journal entry retained",{
+            marketId,transactionHash:hash,confirmations:finality.confirmations,reason:finality.reason
+          });
+          continue;
+        }
+        pendingMarketRefreshes.delete(marketKey);
+        await saveKeeperState();
         if(receipt.status!=="success") throw new Error("refreshMarketPrice transaction reverted");
         refreshed++;
         log("info","Market reference refreshed",{
