@@ -317,6 +317,48 @@ contract MultiAssetReserveRegistryTest is Test {
         );
     }
 
+    function testStaleExistingReserveSnapshotBlocksIssuanceCapacity() public {
+        _configureIrr(10_000, type(uint256).max);
+        reserves.recordAssetIncrease(
+            keccak256("fresh-irr-snapshot"),
+            IRR_ID,
+            1_000,
+            keccak256("fresh-custody-evidence")
+        );
+
+        uint64 observedAt = uint64(block.timestamp);
+        vm.warp(block.timestamp + 1 days + 1);
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                ReserveRegistry.StaleReserveReport.selector,
+                IRR_ID,
+                observedAt,
+                uint32(1 days)
+            )
+        );
+        reserves.availableBacking();
+    }
+
+    function testReconcileStoresSignedObservationTimestampNotSubmissionTime() public {
+        _configureIrr(10_000, type(uint256).max);
+        uint64 observedAt = uint64(block.timestamp - 120);
+        bytes32 reportId = keccak256("timestamp-bound-report");
+
+        reserves.reconcileAssetBalanceAt(
+            reportId,
+            IRR_ID,
+            2_500,
+            keccak256("timestamp-bound-evidence"),
+            observedAt
+        );
+
+        (uint256 quantity, uint64 updatedAt, bytes32 lastReportId) = reserves.assetBalances(IRR_ID);
+        assertEq(quantity, 2_500);
+        assertEq(updatedAt, observedAt, "registry must retain the signed custody observation timestamp");
+        assertEq(lastReportId, reportId);
+    }
+
     function testERC20AssetRejectsConfiguredDecimalsThatDifferFromTokenMetadata() public {
         ReserveRegistry.AssetConfig memory wrongDecimals = _config(
             ReserveRegistry.AssetKind.ERC20,
