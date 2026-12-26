@@ -295,7 +295,9 @@ async function verifyAndSign(m,id,ref){
   if(processed)throw new PolicyError("processed","Message already processed on destination");
   if(!member)throw new Error("Validator was disabled on destination");
   if(await destination.readContract({address:destinationBridge,abi:DST_ABI,functionName:"consumedNonces",args:[getNonceKey(m)]}))throw new PolicyError("nonce","Destination source nonce is already consumed");
-  const head=await destination.getBlock({blockTag:"latest"}),day=head.timestamp/86400n;
+  const head=await destination.getBlock({blockTag:"latest"});
+  if(m.validUntil<=head.timestamp)throw new PolicyError("expired","Bridge message is expired at the destination chain timestamp");
+  const day=head.timestamp/86400n;
   const spent=await destination.readContract({address:destinationBridge,abi:DST_ABI,functionName:"spentPerDay",args:[m.sourceChainId,day]});
   const remaining=spent>=dr[2]?0n:dr[2]-spent;
   if(m.amount>remaining)throw new PolicyError("daily","Daily destination capacity exhausted",Number((day+1n)*86400n*1000n));
@@ -433,8 +435,8 @@ function auth(req){const h=req.headers.authorization||"",v=h.startsWith("Bearer 
 server.headersTimeout=10000;server.requestTimeout=15000;server.keepAliveTimeout=5000;server.maxHeadersCount=32;
 const once=process.argv.includes("--once");
 let stopping=false;
-process.on("SIGINT",()=>{stopping=true;server.close();log("info","SIGINT received");});
-process.on("SIGTERM",()=>{stopping=true;server.close();log("info","SIGTERM received");});
+process.on("SIGINT",()=>{stopping=true;if(server.listening)server.close();log("info","SIGINT received");});
+process.on("SIGTERM",()=>{stopping=true;if(server.listening)server.close();log("info","SIGTERM received");});
 if(!once)server.listen(port,bind,()=>log("info","TOMAN validator API listening",{bind,port}));
 log("info","Validator started without a local private key",{validator,sourceId,destinationId,threshold:Number(threshold),sourceRpcCount:sourceInfo.rpcCount,destinationRpcCount:destinationInfo.rpcCount});
 try{
