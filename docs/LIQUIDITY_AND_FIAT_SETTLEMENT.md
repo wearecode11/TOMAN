@@ -99,12 +99,12 @@ The required issuance sequence is:
 
 1. A reserve asset is transferred or otherwise demonstrably held in its approved, segregated custody arrangement.
 2. The custodian/provider record is reconciled for quantity, asset identifier, chain/network, value date, restrictions, and beneficial control. For IRR, this includes the legally designated bank account and actual settlement.
-3. Independent reserve attestations are produced under a documented multi-person policy. The on-chain record stores only a report ID and evidence hash; raw bank data, custody secrets, and personal information remain off-chain and encrypted.
-4. An authorized reserve attestor records an asset-specific quantity increase/decrease and evidence hash in `ReserveRegistry`. The asset's configured price pair, decimals, haircut, quantity cap, eligible-value cap, concentration limit, price-age limit, and global reserve cap determine the counted value.
+3. Independent reserve custodians/reconcilers prepare a complete asset balance snapshot and encrypted evidence. The report ID, evidence hash and observation time are approved by five independently controlled reserve signers under a 3-of-5 EIP-712 policy; raw bank data, custody secrets and personal information remain off-chain and encrypted.
+4. `ReserveAttestationController.attestBalance` verifies the 3-of-5 signatures, sequential per-asset nonce, unique report ID and short signature expiry, then calls `ReserveRegistry.reconcileAssetBalanceAt` with the signed `observedAt`. The Registry refuses future or stale observation times and does not replace them with the submission timestamp. Asset pair, decimals, haircut, quantity/value/concentration caps, price freshness and the global reserve cap determine the counted value.
 5. An authorized issuer may mint no more than `availableBacking()`: the lesser of the aggregate eligible IRR value and the configured global cap, converted to TOMAN base units by dividing by 10, less outstanding supply. Unique issuance IDs remain mandatory.
 6. Reconciliation, bank statements, attestations, and on-chain report IDs are retained for independent audit.
 
-`ReserveRegistry` now implements per-asset quantity accounting, oracle-based price conversion, haircuts, quantity/value/concentration caps, freshness checks, and aggregate issuance limits. Its report hash still does **not** independently prove a bank balance or token custody. Production issuance therefore depends on genuine segregated custody, reconciled source records, independent attestations, live oracle operations, and an audit trail outside the chain.
+`ReserveRegistry` implements per-asset quantity accounting, oracle-based price conversion, haircuts, quantity/value/concentration caps, freshness checks, and aggregate issuance limits. New deployments grant `ATTESTOR_ROLE` exclusively to `ReserveAttestationController`; reserve signers cannot update balances individually. Each full snapshot is approved by a 3-of-5 EIP-712 quorum and retains the signed observation timestamp. Its report/evidence hash still does **not** independently prove a bank balance or token custody. Production issuance therefore depends on genuine segregated custody, independent reconciliation, protected evidence storage, secure signer operations, live oracle operations, and an audit trail outside the chain.
 
 Before launch, publish the canonical denomination (**1 TOMAN = 1,000 IRR**), eligible reserve assets, fees, cutoff times, redemption limits, payout assets, and customer eligibility. Do not infer live market value or guaranteed redemption from the token ticker or decimals.
 
@@ -146,7 +146,7 @@ An external payout and an EVM transaction are not atomic. If payment is made bef
 - For spot valuation, use the approved price-oracle policy for IRR/USDT and each reserve asset. For leveraged positions, require independent corroborating sources; never liquidate from a single exchange feed.
 - For any future TOMAN/W-DOTO market, use multiple independent price sources for DOTO/fiat.
 - Reject stale, divergent, or insufficient oracle observations; halt new issuance on reserve or oracle uncertainty.
-- Separate reserve attestors, issuers, five redemption settlement signers, five independent emergency signers, and LP custodians. Emergency actions use their own 3-of-5 EIP-712 quorum; the emergency group cannot act as redemption signers.
+- Five independent reserve attestation signers, issuer, five redemption settlement signers, five independent emergency signers, and LP custodians are separate roles. Reserve reports, redemption settlement and emergency actions each use their own 3-of-5 EIP-712 quorum; no signer group is implicitly authorized for another.
 - Keep provider credentials in a KMS/HSM-backed off-chain service, never in contracts, a browser bundle, Git, or chat.
 - Publish reserve reports, outstanding TOMAN supply, redemption queue totals, LP token ID/range/fee tier, and collected fees in a read-only transparency dashboard. Redact personal and bank data.
 - Define incident handling for bank outages, delayed redemptions, signer compromise, stale price feeds, pool manipulation, and loss of the LP NFT.
@@ -157,7 +157,7 @@ Do not seed the mainnet pool or market the token as redeemable until all applica
 
 - [ ] The legal unit and fiat redemption terms are published and reviewed.
 - [ ] Every enabled reserve asset has a live, segregated custody arrangement, independent reconciliation, and verified valuation/haircut/cap configuration.
-- [ ] Reserve attestation and issuer separation are configured and tested.
+- [ ] ReserveAttestationController's 3-of-5 signer quorum, issuer separation, key rotation/revocation, evidence retention and timestamp-bound reconciliation are configured and tested.
 - [ ] Redemption threshold attestations and safe refund/timeout behavior are implemented and tested.
 - [ ] DotOne V3 factory, position manager, W-DOTO, fee tiers, and pool behavior are verified on chain 505.
 - [ ] The LP NFT is held by the timelock/governed vault, not an individual operator.
@@ -172,7 +172,7 @@ DotOne's developer guide currently labels its dedicated testnet as coming soon. 
 | Capability | Repository status |
 | --- | --- |
 | ERC-20 TOMAN and reserve-capped issuance | Implemented; reserve truth still depends on off-chain attestations |
-| Reserve report references and backing invariant | Implemented; not a bank proof |
+| Reserve report references, 3-of-5 EIP-712 snapshot attestations and backing invariant | Contract and deployment path implemented; not a bank proof and operational signer/custody controls remain outstanding |
 | Request-bound redemption, quote and reserve lock, 3-of-5 EIP-712 processing/payout attestations, dispute, reject, cancel, expiry, atomic burn and exact asset consumption | Contract/state machine implemented and Foundry-tested; no live payment rail or production signer operation |
 | OracleRegistry/TomanPriceOracle integration, DotOne V3 interfaces, MarketRegistry and Timelock position vault | Implemented; 162 Foundry tests and 14 deployment artifacts passed CI on the validated source revision |
 | Governed LP-NFT custody | Timelock-only vault implemented; no LP NFT minted or funded |
