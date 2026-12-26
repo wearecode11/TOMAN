@@ -1082,3 +1082,83 @@ test("PostgreSQL shipment tracking encrypts records and commits event plus audit
   assert.equal(final?.status, "quoted");
   assert.equal(final?.events.length, 2);
 });
+
+import assert from "node:assert/strict";
+import test from "node:test";
+import { randomUUID } from "node:crypto";
+import { Pool } from "pg";
+import { PostgresAgentStore } from "../src/store.ts";
+import { OrganizationAccessService } from "../src/organizations.ts";
+import type { AgentAuditEvent, Principal } from "../src/types.ts";
+
+const databaseUrl = process.env.TEST_DATABASE_URL;
+const encryptionKey = "ef".repeat(32);
+
+test("PostgreSQL organization records are encrypted and role revisions are audited with atomic CAS", {
+  skip: !databaseUrl
+}, async (t) => {
+  if (!databaseUrl) return;
+  const tenantId = "pg-organization-tenant-" + randomUUID();
+  const actor: Principal = {
+    tenantId, subject: "pg-organization-admin",
+    scopes: ["organizations:create", "organizations:members:write"],
+    roles: []
+  };
+  const admin = new Pool({ connectionString: databaseUrl, max: 2 });
+  const first = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: encryptionKey });
+  const second = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: encryptionKey });
+  let organizationId: string | undefined;
+  t.after(async () => {
+    await Promise.allSettled([first.close(), second.close()]);
+    if (organizationId) {
+      await admin.query("DELETE FROM toman_agent_audit WHERE target_id=$1", [organizationId]);
+      await admin.query(
+        "DELETE FROM toman_agent_records WHERE tenant_id=$1 AND owner_id='__toman_org_registry__' AND record_kind='organization' AND record_id=$2",
+        [tenantId, organizationId]
+      );
+    }
+    await admin.end();
+  });
+  await first.initialize();
+  await second.initialize();
+  const service = new OrganizationAccessService(first);
+  const organization = await service.create(actor, "PostgreSQL Encrypted Organization");
+  organizationId = organization.id;
+
+  const stored = await admin.query(
+    "SELECT payload_ciphertext,payload_iv,payload_tag,record_revision FROM toman_agent_records WHERE tenant_id=$1 AND owner_id='__toman_org_registry__' AND record_kind='organization' AND record_id=$2",
+    [tenantId, organization.id]
+  );
+  assert.equal(stored.rowCount, 1);
+  assert.ok(Buffer.isBuffer(stored.rows[0]!.payload_ciphertext));
+  assert.notEqual(stored.rows[0]!.payload_ciphertext.toString("utf8"), JSON.stringify(organization));
+  assert.equal(Number(stored.rows[0]!.record_revision), 1);
+
+  const snapshotA = await first.get<typeof organization>(tenantId, "__toman_org_registry__", "organization", organization.id);
+  const snapshotB = await second.get<typeof organization>(tenantId, "__toman_org_registry__", "organization", organization.id);
+  assert.ok(snapshotA && snapshotB);
+  const makeNext = (current: typeof organization, name: string) => ({
+    ...current, name, revision: current.revision + 1, updatedAt: new Date().toISOString()
+  });
+  const makeAudit = (label: string): AgentAuditEvent => ({
+    id: randomUUID(), tenantId, actorId: actor.subject, agentId: "organization-postgres-test",
+    eventType: "organization.concurrent." + label, targetId: organization.id,
+    outcome: "success", createdAt: new Date().toISOString()
+  });
+  const outcomes = await Promise.all([
+    first.compareAndSwapWithAudit(
+      tenantId, "__toman_org_registry__", "organization", organization.id, 1,
+      makeNext(snapshotA, "Concurrent A"), makeAudit("a")
+    ),
+    second.compareAndSwapWithAudit(
+      tenantId, "__toman_org_registry__", "organization", organization.id, 1,
+      makeNext(snapshotB, "Concurrent B"), makeAudit("b")
+    )
+  ]);
+  assert.equal(outcomes.filter(Boolean).length, 1);
+  const auditRows = await admin.query(
+    "SELECT event_type FROM toman_agent_audit WHERE tenant_id=$1 AND target_id=$2",
+    [tenantId, organization.id]
+  );
+  assert.equal(auditRows.rowCount, 2, "create plus exactly one winning revision must be audited");
+});
