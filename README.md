@@ -44,8 +44,8 @@ No real delivery provider, independent arbitration institution, legal opinion or
 ### Stage 9 — Cross-chain bridge foundation
 
 - `TomanBridge` and `TomanWrappedToken` implement canonical lock/wrapped mint and wrapped burn/canonical release with destination-domain EIP-712 quorum signatures, route allowlists, amount/daily caps, expiry and replay protection.
-- Separate Foundry deployment scripts exist for the destination wrapped token and each bridge endpoint. `bridge-sdk/` supports typed message construction and validator signing; `bridge-relayer/` provides a confirmation-depth watcher and quorum relay API.
-- No cryptographic light client/source finality proof or production validator operations service is connected. No bridge endpoint is deployed or route-enabled. See [docs/CROSS_CHAIN_BRIDGE.md](docs/CROSS_CHAIN_BRIDGE.md).
+- Separate Foundry deployment scripts exist for the destination wrapped token and each bridge endpoint. `bridge-sdk/` supports typed message verification/signing; `bridge-validator/` adds a single-route validator daemon that independently checks source receipts/finality and requests signatures from a separately operated signer gateway; `bridge-relayer/` collects approvals and exposes the quorum relay API.
+- The validator daemon is an initial executable operations foundation, not a production signer/KMS integration or light client. No bridge endpoint is deployed or route-enabled. Independent validator operations, cryptographic source proofs, HA relaying and independent audit remain production gates. See [docs/CROSS_CHAIN_BRIDGE.md](docs/CROSS_CHAIN_BRIDGE.md) and [bridge-validator/README.md](bridge-validator/README.md).
 
 ### Stage 10 — TOMAN-only leveraged markets
 
@@ -122,7 +122,7 @@ The local app never handles private keys. It stores public deployment addresses,
 
 - A multi-provider or zero-knowledge identity credential system. Current uniqueness depends on trusted attestors.
 - A staffed off-chain emergency case-management service, external evidence review portal, and operational incident-response team. The on-chain 3-of-5 council, 72-hour bounded global pause, temporary freeze and appeal primitives are implemented; independent audit and legal review are still outstanding.
-- Production cross-chain operations: bridge/wrapped-token contracts, endpoint deployment scripts, validator SDK and a single-route confirmation-depth relayer are implemented, but no endpoints or routes are deployed/enabled. Cryptographic source-chain finality proofs/light clients, independently operated validator keys, multi-chain deployment UI, HA relayer operations and independent bridge audit remain outstanding.
+- Production cross-chain operations: bridge/wrapped-token contracts, endpoint deployment scripts, validator SDK, an initial single-route validator daemon and relayer are implemented, but no endpoints or routes are deployed/enabled. The daemon requires an independently operated signer gateway; no KMS/HSM implementation or validator key ceremony is supplied. Cryptographic source-chain finality proofs/light clients, independent validator operators/RPCs, multi-chain deployment UI, HA relayer operations and independent bridge audit remain outstanding.
 - Live DotOne V3 markets and funded liquidity. The V3 MarketRegistry, Timelock-only LP-position vault and live TomanPriceOracle price path are implemented; OracleRegistry source/quorum policies and market price pairs remain disabled, official USDT/DAI mappings remain unconfigured, and no pool or LP NFT has been created.
 - Live reserve custody integrations, independent threshold reserve attestation, authorized bank/payment APIs, production price-oracle polling/signing/submission, and production settlement signer key-management/payment operations.
 - Management dashboard and public holder/governance UI. Stage 10 has a dedicated experimental margin UI, but this is not a general-purpose protocol dashboard.

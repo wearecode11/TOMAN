@@ -6,6 +6,8 @@ Repository-local TypeScript/viem helper for the TOMAN bridge endpoints. It suppo
 
 The SDK is not a relayer, light client, cryptographic proof verifier, validator service, production finality watcher or key-management system. Its source verification helper validates RPC responses and does not prove consensus finality, canonical inclusion or source-state correctness independently of the supplied RPC. It does not decide when a source-chain event is final. A validator must independently inspect the source-chain event, confirm the expected source bridge/chain and amount, apply its finality and incident policies, and only then sign the exact message for the destination endpoint. Never sign a message supplied by an untrusted caller without this independent verification.
 
+The repository also includes bridge-validator/, a separate single-route daemon for continuous event observation, source receipt/finality checks, external signer calls, durable signature storage and submission to bridge-relayer/. The daemon does not contain private keys and is not a KMS/HSM implementation or light client. See bridge-validator/README.md.
+
 ## Initialization
 
 ```ts

@@ -16,6 +16,7 @@ bridge-sdk/node_modules/
 margin-ui/node_modules/
 margin-ui/dist/
 margin-keeper/node_modules/
+bridge-validator/node_modules/
 
 # Runtime state journals
 .state/
