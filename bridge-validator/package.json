@@ -1,0 +1,9 @@
+{
+  "name":"@toman/bridge-validator",
+  "private":true,
+  "version":"0.1.0",
+  "type":"module",
+  "engines":{"node":">=22.6.0"},
+  "scripts":{"start":"node src/validator.mjs","once":"node src/validator.mjs --once","check":"node --check src/validator.mjs"},
+  "dependencies":{"viem":"^2.21.54"}
+}
