@@ -70,7 +70,7 @@ After both endpoints are independently deployed and verified, governance must pe
 
 ## Relayer service deployment
 
-`bridge-relayer/` is a single-route event watcher and optional relay API. It validates both RPC chain IDs, checks both configured bridge endpoints, waits for an operator-selected source confirmation depth or (when explicitly configured and supported) the source RPC's `finalized` block tag, cross-checks the event message ID against the destination contract, and rechecks the source block hash/finality status before accepting validator approvals and relaying. It never creates validator signatures.
+`bridge-relayer/` is a single-route event watcher and optional relay API. It validates both RPC chain IDs, checks both configured bridge endpoints, waits for an operator-selected source confirmation depth or (when explicitly configured and supported) the source RPC's `finalized` block tag, cross-checks the event message ID against the destination contract, and rechecks the source block hash/finality status, successful transaction receipt and exact event fields before accepting validator approvals and relaying. It never creates validator signatures.
 
 Run it with Docker Compose using the supplied `.env.example`. Compose binds only to host loopback. External access must use a TLS reverse proxy with access controls and rate limits. A destination transaction is marked `relayed` only after `MIN_DESTINATION_CONFIRMATIONS` and a canonical destination block-hash recheck. A transaction that reverts at that depth is quarantined; an operator must inspect it and explicitly use `POST /v1/requeue` before retrying. This prevents blind retry loops.
 

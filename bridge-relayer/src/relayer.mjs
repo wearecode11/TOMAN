@@ -422,18 +422,48 @@ function pendingSummary(){
   });
 }
 
-async function sourceBlockStillCanonical(item){
+async function sourceBlockStillCanonical(item,expectedMessageId){
   const blockNumber=BigInt(item.sourceBlockNumber);
-  const [block,finality] = await Promise.all([
+  const message=messageFromJson(item.message);
+  const [block,finality,receipt,events] = await Promise.all([
     sourceClient.getBlock({blockNumber}),
     sourceFinalityMode==="finalized_tag"
       ? sourceClient.getBlock({blockTag:"finalized"})
-      : sourceClient.getBlockNumber()
+      : sourceClient.getBlockNumber(),
+    sourceClient.getTransactionReceipt({hash:item.sourceTransactionHash}),
+    sourceClient.getContractEvents({
+      address:sourceBridge,
+      abi:SOURCE_ABI,
+      eventName:"BridgeMessageSent",
+      args:{messageId:expectedMessageId},
+      fromBlock:blockNumber,
+      toBlock:blockNumber
+    })
   ]);
   if(block.hash?.toLowerCase()!==item.sourceBlockHash.toLowerCase())return {ok:false,reason:"source block hash changed"};
+  if(receipt.status!=="success"||
+    receipt.blockNumber!==blockNumber||
+    receipt.blockHash.toLowerCase()!==item.sourceBlockHash.toLowerCase()||
+    receipt.transactionHash.toLowerCase()!==item.sourceTransactionHash.toLowerCase()) {
+    return {ok:false,reason:"source transaction receipt is not a successful receipt in the stored source block"};
+  }
+  const exactEvent=events.some(entry=>{
+    const args=entry.args;
+    return entry.transactionHash?.toLowerCase()===item.sourceTransactionHash.toLowerCase()&&
+      entry.blockHash?.toLowerCase()===item.sourceBlockHash.toLowerCase()&&
+      Number(args.action)===message.action&&
+      BigInt(args.destinationChainId??0n)===message.destinationChainId&&
+      getAddress(args.destinationBridge)===message.destinationBridge&&
+      getAddress(args.sender)===message.sender&&
+      getAddress(args.recipient)===message.recipient&&
+      BigInt(args.amount??0n)===message.amount&&
+      BigInt(args.nonce??0n)===message.nonce&&
+      BigInt(args.validUntil??0n)===message.validUntil;
+  });
+  if(!exactEvent)return {ok:false,reason:"stored BridgeMessage does not match the source transaction event"};
   const canonicalRecheck=await sourceClient.getBlock({blockNumber});
   if(canonicalRecheck.hash?.toLowerCase()!==item.sourceBlockHash.toLowerCase()) {
-    return {ok:false,reason:"source block hash changed during finality verification"};
+    return {ok:false,reason:"source block hash changed during receipt/event verification"};
   }
   if(sourceFinalityMode==="finalized_tag") {
     if(finality.number===null||finality.number<blockNumber) {
@@ -615,7 +645,7 @@ async function acceptApprovalUnlocked(body){
   const id=bytes32(body.messageId,"messageId");
   const item=state.messages[id];
   if(!item||item.status!=="finalized")throw new Error("Unknown or non-finalized message");
-  const sourceStatus=await sourceBlockStillCanonical(item);
+  const sourceStatus=await sourceBlockStillCanonical(item,id);
   if(!sourceStatus.ok)throw new Error("Source finality check failed: "+sourceStatus.reason);
   const message=messageFromJson(item.message);
   if(BigInt(Math.floor(Date.now()/1000))>message.validUntil)throw new Error("Bridge message has expired");
@@ -652,7 +682,7 @@ async function requeueRevertedMessageUnlocked(body){
   const item=state.messages[id];
   if(!item)throw new Error("Unknown bridge message");
   if(item.status!=="reverted")throw new Error("Only a reverted relay can be requeued");
-  const sourceStatus=await sourceBlockStillCanonical(item);
+  const sourceStatus=await sourceBlockStillCanonical(item,id);
   if(!sourceStatus.ok)throw new Error("Source finality check failed: "+sourceStatus.reason);
   const message=messageFromJson(item.message);
   if(BigInt(Math.floor(Date.now()/1000))>message.validUntil)throw new Error("Bridge message has expired");
@@ -728,7 +758,7 @@ async function relayMessageUnlocked(body){
   }
   if(item.status==="reverted")throw new Error("Destination transaction reverted; inspect it and use POST /v1/requeue before another relay attempt");
   if(item.status!=="finalized")throw new Error("Message is not ready for relay");
-  const sourceStatus=await sourceBlockStillCanonical(item);
+  const sourceStatus=await sourceBlockStillCanonical(item,id);
   if(!sourceStatus.ok)throw new Error("Source finality check failed: "+sourceStatus.reason);
   const message=messageFromJson(item.message);
   if(BigInt(Math.floor(Date.now()/1000))>message.validUntil)throw new Error("Bridge message has expired");
