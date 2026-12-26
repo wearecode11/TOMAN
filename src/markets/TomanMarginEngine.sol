@@ -64,6 +64,14 @@ contract TomanMarginEngine is AccessControl, Pausable, ReentrancyGuard {
         uint256 reservedProfitWad;
     }
 
+    struct Settlement {
+        uint256 payoutWad;
+        uint256 realizedLossWad;
+        uint256 fundingPaidWad;
+        uint256 feePaidWad;
+        int256 realizedPnlWad;
+    }
+
     IERC20 public immutable toman;
     ITomanMarketPriceOracle public immutable priceOracle;
 
@@ -83,6 +91,7 @@ contract TomanMarginEngine is AccessControl, Pausable, ReentrancyGuard {
     error MarketCircuitBroken(bytes32 marketId);
     error PriceReferenceNotInitialized(bytes32 marketId);
     error OracleDeviationExceeded(uint256 deviationBps, uint256 maximumBps);
+    error EntryPriceSlippage(uint256 priceWad, uint256 limitPriceWad);
     error InvalidAmount();
     error InvalidMargin(uint256 supplied, uint256 required);
     error OpenInterestLimitExceeded(uint256 requested, uint256 available);
@@ -254,7 +263,7 @@ contract TomanMarginEngine is AccessControl, Pausable, ReentrancyGuard {
         bool isLong,
         uint256 notionalWad,
         uint256 collateralWad,
-        uint256 maxEntryPriceWad
+        uint256 limitPriceWad
     ) external nonReentrant whenNotPaused returns (uint256 positionId) {
         if (notionalWad == 0 || collateralWad == 0) revert InvalidAmount();
         Market storage market = _market(marketId);
@@ -262,12 +271,12 @@ contract TomanMarginEngine is AccessControl, Pausable, ReentrancyGuard {
         _accrueMarketFunding(market);
 
         uint256 priceWad = _validatedPrice(marketId, market);
-        if (maxEntryPriceWad == 0) revert InvalidAmount();
-        if (isLong && priceWad > maxEntryPriceWad) {
-            revert OracleDeviationExceeded(priceWad - maxEntryPriceWad, 0);
+        if (limitPriceWad == 0) revert InvalidAmount();
+        if (isLong && priceWad > limitPriceWad) {
+            revert EntryPriceSlippage(priceWad, limitPriceWad);
         }
-        if (!isLong && priceWad < maxEntryPriceWad) {
-            revert OracleDeviationExceeded(maxEntryPriceWad - priceWad, 0);
+        if (!isLong && priceWad < limitPriceWad) {
+            revert EntryPriceSlippage(priceWad, limitPriceWad);
         }
 
         uint256 baseSizeWad = Math.mulDiv(notionalWad, WAD, priceWad);
@@ -355,8 +364,9 @@ contract TomanMarginEngine is AccessControl, Pausable, ReentrancyGuard {
         Market storage market = _market(position.marketId);
         _accrueMarketFunding(market);
         uint256 priceWad = _validatedPrice(position.marketId, market);
-        (payoutWad,, uint256 fundingPaidWad, uint256 feePaidWad, int256 realizedPnlWad) =
+        Settlement memory settlement =
             _settlePosition(market, position, priceWad, market.config.tradingFeeBps);
+        payoutWad = settlement.payoutWad;
         if (payoutWad < minPayoutWad) revert MinimumPayoutNotMet(payoutWad, minPayoutWad);
 
         if (payoutWad != 0) toman.safeTransfer(msg.sender, payoutWad);
@@ -365,9 +375,9 @@ contract TomanMarginEngine is AccessControl, Pausable, ReentrancyGuard {
             positionId,
             msg.sender,
             priceWad,
-            realizedPnlWad,
-            fundingPaidWad,
-            feePaidWad,
+            settlement.realizedPnlWad,
+            settlement.fundingPaidWad,
+            settlement.feePaidWad,
             payoutWad
         );
     }
@@ -386,11 +396,12 @@ contract TomanMarginEngine is AccessControl, Pausable, ReentrancyGuard {
             revert PositionNotLiquidatable(positionId, equityWad, maintenanceMarginWad);
         }
 
-        (uint256 payoutWad,, uint256 fundingPaidWad,,) =
-            _settlePosition(market, position, priceWad, 0);
+        Settlement memory settlement = _settlePosition(market, position, priceWad, 0);
         uint256 rewardCap = Math.mulDiv(position.notionalWad, market.config.liquidatorRewardBps, BPS);
-        uint256 liquidatorRewardWad = payoutWad < rewardCap ? payoutWad : rewardCap;
-        ownerPayoutWad = payoutWad - liquidatorRewardWad;
+        uint256 liquidatorRewardWad = settlement.payoutWad < rewardCap
+            ? settlement.payoutWad
+            : rewardCap;
+        ownerPayoutWad = settlement.payoutWad - liquidatorRewardWad;
 
         if (liquidatorRewardWad != 0) toman.safeTransfer(msg.sender, liquidatorRewardWad);
         if (ownerPayoutWad != 0) toman.safeTransfer(position.owner, ownerPayoutWad);
@@ -404,7 +415,6 @@ contract TomanMarginEngine is AccessControl, Pausable, ReentrancyGuard {
             liquidatorRewardWad,
             ownerPayoutWad
         );
-        fundingPaidWad;
     }
 
     function getMarket(bytes32 marketId) external view returns (Market memory) {
@@ -429,35 +439,26 @@ contract TomanMarginEngine is AccessControl, Pausable, ReentrancyGuard {
         Position storage position,
         uint256 exitPriceWad,
         uint16 feeBps
-    )
-        internal
-        returns (
-            uint256 payoutWad,
-            uint256 realizedLossWad,
-            uint256 fundingPaidWad,
-            uint256 feePaidWad,
-            int256 realizedPnlWad
-        )
-    {
-        fundingPaidWad = _settleFunding(market, position);
-        realizedPnlWad = _positionPnl(position, exitPriceWad);
+    ) internal returns (Settlement memory settlement) {
+        settlement.fundingPaidWad = _settleFunding(market, position);
+        settlement.realizedPnlWad = _positionPnl(position, exitPriceWad);
 
-        if (realizedPnlWad > 0) {
-            uint256 gain = uint256(realizedPnlWad);
+        if (settlement.realizedPnlWad > 0) {
+            uint256 gain = uint256(settlement.realizedPnlWad);
             if (gain > position.reservedProfitWad) gain = position.reservedProfitWad;
             if (gain > insuranceBalance) revert InsuranceAccountingInvariant();
             insuranceBalance -= gain;
-            payoutWad = position.collateralWad + gain;
-        } else if (realizedPnlWad < 0) {
-            uint256 loss = uint256(-realizedPnlWad);
+            settlement.payoutWad = position.collateralWad + gain;
+        } else if (settlement.realizedPnlWad < 0) {
+            uint256 loss = uint256(-settlement.realizedPnlWad);
             if (loss > position.collateralWad) loss = position.collateralWad;
-            realizedLossWad = loss;
+            settlement.realizedLossWad = loss;
             position.collateralWad -= loss;
             totalPositionCollateral -= loss;
             insuranceBalance += loss;
-            payoutWad = position.collateralWad;
+            settlement.payoutWad = position.collateralWad;
         } else {
-            payoutWad = position.collateralWad;
+            settlement.payoutWad = position.collateralWad;
         }
 
         totalPositionCollateral -= position.collateralWad;
@@ -467,9 +468,9 @@ contract TomanMarginEngine is AccessControl, Pausable, ReentrancyGuard {
         position.active = false;
 
         uint256 fee = Math.mulDiv(position.notionalWad, feeBps, BPS);
-        feePaidWad = payoutWad < fee ? payoutWad : fee;
-        payoutWad -= feePaidWad;
-        insuranceBalance += feePaidWad;
+        settlement.feePaidWad = settlement.payoutWad < fee ? settlement.payoutWad : fee;
+        settlement.payoutWad -= settlement.feePaidWad;
+        insuranceBalance += settlement.feePaidWad;
     }
 
     function _settleFunding(Market storage market, Position storage position)
@@ -569,7 +570,7 @@ contract TomanMarginEngine is AccessControl, Pausable, ReentrancyGuard {
     }
 
     function _currentFundingIndex(Market storage market) internal view returns (uint256) {
-        if (market.fundingUpdatedAt == 0 || market.fundingRateBpsPerHour() == 0) {
+        if (market.fundingUpdatedAt == 0 || market.config.fundingRateBpsPerHour == 0) {
             return market.fundingIndexWad;
         }
         uint256 elapsed = block.timestamp - market.fundingUpdatedAt;
