@@ -876,7 +876,7 @@ async function verifySystem() {
   state.verifiedAt = new Date().toISOString();
   state.verifiedBlock = await provider.getBlockNumber();
   persist();
-  log("SUCCESS: seventeen TOMAN/reserve/oracle/market/commerce/margin contracts, verified DotOne V3 links, Timelock-owned LP vault and margin admin, Emergency Council 3-of-5 margin pause, independent 3-of-5 settlement/emergency quorums, governance roles and 72-hour minimum verified. Markets remain disabled until governance configures fresh feeds and funds insurance.");
+  log("SUCCESS: seventeen TOMAN/reserve/oracle/market/commerce/margin contracts, verified DotOne V3 links, Timelock-owned LP vault and margin admin, Emergency Council 3-of-5 margin pause, independent 3-of-5 reserve, settlement and emergency quorums, governance roles and 72-hour minimum verified. Markets remain disabled until governance configures fresh feeds and funds insurance.");
 }
 
 function renderAddresses() {
