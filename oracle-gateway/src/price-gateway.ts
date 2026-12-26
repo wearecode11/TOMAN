@@ -3,6 +3,7 @@ import {
   bytesToHex,
   hashTypedData,
   keccak256,
+  recoverAddress,
   type Address,
   type Hex as ViemHex,
 } from "viem";
@@ -268,10 +269,17 @@ export class TomanPriceGateway {
       });
 
       const signed = await Promise.allSettled(
-        signerSet.signers.map(async (signer) => ({
-          address: signer.address as Address,
-          signature: await signer.signDigest(digest),
-        })),
+        signerSet.signers.map(async (signer) => {
+          const signature = await signer.signDigest(digest);
+          if (!/^0x[0-9a-fA-F]{130}$/.test(signature)) {
+            throw new PriceGatewayError("INVALID_SIGNATURE", "price signer returned a malformed 65-byte signature");
+          }
+          const recovered = await recoverAddress({ hash: digest, signature });
+          if (recovered.toLowerCase() !== signer.address.toLowerCase()) {
+            throw new PriceGatewayError("SIGNER_IDENTITY_MISMATCH", "price signature does not recover its configured source signer");
+          }
+          return { address: signer.address as Address, signature };
+        }),
       );
       const successful = signed
         .filter((entry): entry is PromiseFulfilledResult<{ address: Address; signature: ViemHex }> => entry.status === "fulfilled")
@@ -281,7 +289,7 @@ export class TomanPriceGateway {
       if (successful.length < signerSet.quorum) {
         throw new PriceGatewayError(
           "SIGNER_QUORUM_UNAVAILABLE",
-          `source ${adapter.sourceId} produced ${successful.length} signatures; ${signerSet.quorum} required`,
+          `source ${adapter.sourceId} produced ${successful.length} verified signatures; ${signerSet.quorum} required`,
         );
       }
 
