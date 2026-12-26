@@ -177,14 +177,21 @@ export class TomanMarginSdk {
     validateBytes32(marketId, "Market ID");
     const result = await this.config.publicClient.readContract({
       address: this.engine, abi: marginAbi, functionName: "getMarket", args: [marketId]
-    }) as unknown as readonly [MarginMarketConfig,bigint,bigint,bigint,bigint,boolean];
+    }) as unknown as {
+      config: MarginMarketConfig;
+      openInterestWad: bigint;
+      fundingIndexWad: bigint;
+      lastMarkPriceWad: bigint;
+      fundingUpdatedAt: bigint;
+      circuitBroken: boolean;
+    };
     return {
-      config: result[0],
-      openInterestWad: result[1],
-      fundingIndexWad: result[2],
-      lastMarkPriceWad: result[3],
-      fundingUpdatedAt: result[4],
-      circuitBroken: result[5]
+      config: result.config,
+      openInterestWad: result.openInterestWad,
+      fundingIndexWad: result.fundingIndexWad,
+      lastMarkPriceWad: result.lastMarkPriceWad,
+      fundingUpdatedAt: result.fundingUpdatedAt,
+      circuitBroken: result.circuitBroken
     };
   }
 
