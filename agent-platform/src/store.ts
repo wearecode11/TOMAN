@@ -269,7 +269,7 @@ interface StoredOrganizationAccess {
     assignments: Record<string, {
       id: string; shipmentId: string; shipmentOwnerId: string; driverSubjectId: string;
       vehicleId: string; createdBy: string; status: string; deliveryDueAt: string;
-      cargoWeightKg: number; requiredCapabilities: string[]; termsDigest: string;
+      offerExpiresAt: string; cargoWeightKg: number; requiredCapabilities: string[]; termsDigest: string;
     }>;
   };
 }
