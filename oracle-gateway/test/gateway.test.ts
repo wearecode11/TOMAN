@@ -32,7 +32,7 @@ function setup(o: { consentRequired?: boolean; conflict?: boolean; expired?: boo
 }
 test("builds verifier-compatible payload and sorts signer addresses",async()=>{
  const {gateway,calls}=setup();const result=await gateway.issue(request);
- assert.equal(result.signatures.length,2);assert.equal(result.signatures[0]!.signer,"0x0000000000000000000000000000000000000001");
+ assert.equal(result.signatures.length,2);assert.equal(result.signatures[0]!.signer.toLowerCase(),account1.address.toLowerCase());
  assert.equal(result.payload.consentId,request.consentId);assert.equal(result.payload.nonce,7n);assert.equal(calls.consent,1);assert.equal(calls.evidence,2);assert.deepEqual(calls.audit,["attestation.issued"]);
 });
 test("rejects sensitive claims without explicit consent",async()=>{const {gateway,calls}=setup();const {consentId: _consentId,...withoutConsent}=request;await assert.rejects(()=>gateway.issue(withoutConsent),{code:"CONSENT_REQUIRED"});assert.equal(calls.evidence,0);});
@@ -77,7 +77,7 @@ test("tolerates one unavailable signer and returns a verified threshold subset",
  const { consentId: _consentId, ...withoutConsent } = request;
  const result = await gateway.issue(withoutConsent);
  assert.equal(result.signatures.length, 2);
- assert.deepEqual(result.signatures.map(s => s.signer.toLowerCase()), [account1.address, account3.address].sort());
+ assert.deepEqual(result.signatures.map(s => s.signer.toLowerCase()), [account1.address.toLowerCase(), account3.address.toLowerCase()].sort());
  for (const entry of result.signatures) {
   const recovered = await (await import("viem")).recoverAddress({ hash: result.digest, signature: entry.signature });
   assert.equal(recovered.toLowerCase(), entry.signer.toLowerCase());
