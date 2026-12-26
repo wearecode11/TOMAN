@@ -77,11 +77,32 @@ test("organization roles, last-admin protection and shipment grants are tenant-s
   assert.equal(writeGrant.revision, 2);
   assert.equal((await access.resolveShipment(operator, shipmentId, "write"))?.snapshot.organizationId, organization.id);
 
+  const bookedAt = new Date().toISOString();
+  await store.appendShipmentTrackingEvent(admin.tenantId, admin.subject, shipmentId, {
+    id: randomUUID(), shipmentId, source: "operator", sourceId: operator.subject,
+    sourceEventId: "operator-booking-1", eventType: "shipment.booked", status: "booked",
+    occurredAt: bookedAt, receivedAt: bookedAt, payloadDigest: "ab".repeat(32), verified: true
+  }, {
+    id: randomUUID(), tenantId: admin.tenantId, actorId: operator.subject,
+    agentId: "organization-test", eventType: "shipment.tracking_event", targetId: shipmentId,
+    outcome: "success", createdAt: bookedAt
+  });
+
   await access.updateMember(admin, organization.id, operator.subject, ["observer"]);
   await assert.rejects(
     () => access.resolveShipment(operator, shipmentId, "write"),
     /SHIPMENT_ACCESS_DENIED/
   );
+  const unauthorizedAt = new Date().toISOString();
+  await assert.rejects(() => store.appendShipmentTrackingEvent(admin.tenantId, admin.subject, shipmentId, {
+    id: randomUUID(), shipmentId, source: "operator", sourceId: operator.subject,
+    sourceEventId: "operator-after-downgrade", eventType: "shipment.assigned", status: "assigned",
+    occurredAt: unauthorizedAt, receivedAt: unauthorizedAt, payloadDigest: "cd".repeat(32), verified: true
+  }, {
+    id: randomUUID(), tenantId: admin.tenantId, actorId: operator.subject,
+    agentId: "organization-test", eventType: "shipment.tracking_event", targetId: shipmentId,
+    outcome: "success", createdAt: unauthorizedAt
+  }), /SHIPMENT_ACCESS_DENIED/);
   assert.ok(await access.resolveShipment(operator, shipmentId, "read"),
     "read remains available to a current observer with a read/write share");
 
