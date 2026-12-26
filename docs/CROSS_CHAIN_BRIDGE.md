@@ -54,3 +54,14 @@ Message signatures are destination-specific. Validators must not sign until thei
 - Set conservative caps and verify the cap units are TOMAN base units (18 decimals).
 - Configure the wrapped token bridge exactly once, then verify the stored bridge address.
 - Run the Stage 9 Foundry and fork/invariant suites and obtain independent contract/security review before moving real assets.
+
+## Deployment scripts
+
+The repository includes two separate Foundry scripts:
+
+- `script/DeployTomanWrappedToken.s.sol` deploys the destination-chain wrapper with its one-time configurator set to the destination governance Timelock.
+- `script/DeployTomanBridge.s.sol` deploys one endpoint on the currently selected chain. Run it once on the canonical chain with `BRIDGE_CANONICAL_MODE=true`, and once per destination chain with `BRIDGE_CANONICAL_MODE=false`.
+
+Use `.env.example` as the variable-name template. The canonical deployment must use the canonical TOMAN token as `BRIDGE_ASSET`; the destination deployment must use the corresponding wrapped token. `EXPECTED_CHAIN_ID` must match the selected RPC. The validator set is five distinct EOA addresses with a configured threshold from three through five. Never put validator private keys in the repository or deployment frontend.
+
+After both endpoints are independently deployed and verified, governance must perform the one-time wrapped-token `configureBridge(destinationBridge)` call and configure the exact peer address, transfer cap and daily cap on **both** endpoints. Keep both routes disabled until that two-sided configuration has been checked against the deployment manifests. These scripts do not configure a route, set validator keys, submit attestations, or deploy a relayer. The source-chain finality process and validator operations remain independent production work.
