@@ -1,0 +1,10 @@
+{
+  "name": "@toman/reserve-sdk",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": { "node": ">=22.6.0" },
+  "scripts": { "typecheck": "tsc --noEmit" },
+  "dependencies": { "viem": "^2.21.54" },
+  "devDependencies": { "@types/node": "^22.15.0", "typescript": "^5.8.3" }
+}
