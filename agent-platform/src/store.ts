@@ -164,6 +164,72 @@ function validateA2ARegistrationInsert(
   }
 }
 
+
+function validateAuditedRecordInsert(
+  tenantId: string, ownerId: string, kind: string, id: string, value: unknown, event: AgentAuditEvent
+): void {
+  if (kind === "tenant-a2a-registration") {
+    validateA2ARegistrationInsert(tenantId, ownerId, kind, id, value, event);
+    return;
+  }
+  const candidate = value as {
+    id?: unknown; tenantId?: unknown; ownerId?: unknown; revision?: unknown;
+    createdBy?: unknown; members?: Record<string, { roles?: unknown; status?: unknown }>;
+    organizationId?: unknown; shipmentId?: unknown; subjectId?: unknown; permission?: unknown; status?: unknown;
+  } | null;
+  if (!candidate || candidate.id !== id || candidate.tenantId !== tenantId ||
+      candidate.ownerId !== ownerId || candidate.revision !== 1 ||
+      event.tenantId !== tenantId || event.targetId !== id ||
+      !event.actorId || !event.agentId || !event.eventType || !event.id) {
+    throw new Error("INVALID_AUDITED_RECORD_INSERT");
+  }
+  if (kind === "organization") {
+    const member = candidate.members && Object.hasOwn(candidate.members, event.actorId)
+      ? candidate.members[event.actorId] : undefined;
+    if (ownerId !== "__toman_org_registry__" || candidate.createdBy !== event.actorId ||
+        candidate.status !== "active" || !member || member.status !== "active" ||
+        !Array.isArray(member.roles) || !member.roles.includes("org_admin")) {
+      throw new Error("INVALID_ORGANIZATION_CREATE");
+    }
+    return;
+  }
+  if (kind === "shipment-access") {
+    if (ownerId !== "__toman_shipment_acl__" || candidate.createdBy !== event.actorId ||
+        candidate.status !== "active" || typeof candidate.organizationId !== "string" ||
+        typeof candidate.shipmentId !== "string" || typeof candidate.subjectId !== "string" ||
+        (candidate.permission !== "read" && candidate.permission !== "write")) {
+      throw new Error("INVALID_SHIPMENT_ACCESS_CREATE");
+    }
+    return;
+  }
+  throw new Error("AUDITED_INSERT_KIND_NOT_ALLOWED");
+}
+
+function validateRevisionedRecord(
+  tenantId: string, ownerId: string, kind: string, id: string,
+  expectedRevision: number, value: unknown, event: AgentAuditEvent
+): void {
+  const validKind = ["workflow", "tenant-a2a-registration", "organization", "shipment-access"].includes(kind);
+  const validOwner =
+    kind === "tenant-a2a-registration" ? ownerId === "__tenant_a2a_registry__" :
+    kind === "organization" ? ownerId === "__toman_org_registry__" :
+    kind === "shipment-access" ? ownerId === "__toman_shipment_acl__" :
+    kind === "workflow";
+  const candidate = value as { id?: unknown; tenantId?: unknown; ownerId?: unknown; revision?: unknown } | null;
+  if (!validKind || !validOwner || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1) {
+    throw new Error("INVALID_REVISIONED_RECORD");
+  }
+  if (!candidate || candidate.id !== id || candidate.tenantId !== tenantId || candidate.ownerId !== ownerId ||
+      event.tenantId !== tenantId || event.targetId !== id) {
+    throw new Error("REVISIONED_RECORD_OWNER_MISMATCH");
+  }
+  if (candidate.revision !== expectedRevision + 1) throw new Error("INVALID_NEXT_RECORD_REVISION");
+}
+
+function requiresAuditedWrite(kind: string): boolean {
+  return ["tenant-a2a-registration", "organization", "shipment-access"].includes(kind);
+}
+
 function recordKey(tenantId: string, ownerId: string, kind: string, id: string): string {
   return [tenantId, ownerId, kind, id].join("\u0000");
 }
@@ -179,12 +245,12 @@ export class MemoryAgentStore implements AgentStore {
   }
 
   async put<T>(tenantId: string, ownerId: string, kind: string, id: string, value: T): Promise<void> {
-    if (kind === "tenant-a2a-registration") throw new Error("A2A_REGISTRATION_REQUIRES_ATOMIC_AUDIT_INSERT");
+    if (requiresAuditedWrite(kind)) throw new Error("RECORD_REQUIRES_ATOMIC_AUDIT_INSERT");
     this.records.set(recordKey(tenantId, ownerId, kind, id), structuredClone(value));
   }
 
   async putIfAbsent<T>(tenantId: string, ownerId: string, kind: string, id: string, value: T): Promise<boolean> {
-    if (kind === "tenant-a2a-registration") throw new Error("A2A_REGISTRATION_REQUIRES_ATOMIC_AUDIT_INSERT");
+    if (requiresAuditedWrite(kind)) throw new Error("RECORD_REQUIRES_ATOMIC_AUDIT_INSERT");
     const key = recordKey(tenantId, ownerId, kind, id);
     if (this.records.has(key)) return false;
     this.records.set(key, structuredClone(value));
@@ -194,7 +260,7 @@ export class MemoryAgentStore implements AgentStore {
   async putIfAbsentWithAudit<T>(
     tenantId: string, ownerId: string, kind: string, id: string, value: T, event: AgentAuditEvent
   ): Promise<boolean> {
-    validateA2ARegistrationInsert(tenantId, ownerId, kind, id, value, event);
+    validateAuditedRecordInsert(tenantId, ownerId, kind, id, value, event);
     const key = recordKey(tenantId, ownerId, kind, id);
     if (this.records.has(key)) return false;
     // The memory adapter has no await between the uniqueness check and both writes.
@@ -213,16 +279,8 @@ export class MemoryAgentStore implements AgentStore {
     event: AgentAuditEvent,
     options: AgentStoreCommitOptions = {}
   ): Promise<boolean> {
-    if (!["workflow", "tenant-a2a-registration"].includes(kind) ||
-        !Number.isSafeInteger(expectedRevision) || expectedRevision < 1 ||
-        (kind === "tenant-a2a-registration" && ownerId !== "__tenant_a2a_registry__")) {
-      throw new Error("INVALID_REVISIONED_RECORD");
-    }
+    validateRevisionedRecord(tenantId, ownerId, kind, id, expectedRevision, value, event);
     const candidate = value as { id?: unknown; tenantId?: unknown; ownerId?: unknown; revision?: unknown };
-    if (candidate.id !== id || candidate.tenantId !== tenantId || candidate.ownerId !== ownerId ||
-        event.tenantId !== tenantId || event.targetId !== id) {
-      throw new Error("REVISIONED_RECORD_OWNER_MISMATCH");
-    }
     const key = recordKey(tenantId, ownerId, kind, id);
     const current = this.records.get(key) as { revision?: unknown } | undefined;
     if (!current || current.revision !== expectedRevision) return false;
@@ -524,8 +582,10 @@ export class MemoryAgentStore implements AgentStore {
     tenantId: string, ownerId: string, shipmentId: string,
     event: ShipmentTrackingEvent, audit: AgentAuditEvent
   ): Promise<AppendTrackingResult> {
-    if (!tenantId || !ownerId || audit.tenantId !== tenantId || audit.actorId !== ownerId ||
-        audit.targetId !== shipmentId || !audit.id) throw new Error("INVALID_SHIPMENT_TRACKING_COMMIT");
+    if (!tenantId || !ownerId || audit.tenantId !== tenantId || !audit.actorId ||
+        event.sourceId !== audit.actorId || audit.targetId !== shipmentId || !audit.id) {
+      throw new Error("INVALID_SHIPMENT_TRACKING_COMMIT");
+    }
     const kind = "shipment-tracking";
     const key = recordKey(tenantId, ownerId, kind, shipmentId);
     const current = this.records.get(key) as ShipmentTrackingSnapshot | undefined;
@@ -617,15 +677,17 @@ export class PostgresAgentStore implements AgentStore {
     } | undefined;
     if (!row) return undefined;
     const value = this.open<T>(row);
-    if ((kind === "workflow" || kind === "tenant-a2a-registration") && row.record_revision === null) {
+    if (["workflow", "tenant-a2a-registration", "organization", "shipment-access"].includes(kind) && row.record_revision === null) {
       const candidate = value as {
         revision?: unknown; tenantId?: unknown; ownerId?: unknown; id?: unknown;
       };
       const revision = candidate.revision;
-      const validA2ABinding = kind !== "tenant-a2a-registration" ||
-        (ownerId === "__tenant_a2a_registry__" && candidate.tenantId === tenantId &&
-          candidate.ownerId === ownerId && candidate.id === id);
-      if (!validA2ABinding || !Number.isSafeInteger(revision) || (revision as number) < 1) {
+      const validOwnerBinding =
+        (kind !== "tenant-a2a-registration" || ownerId === "__tenant_a2a_registry__") &&
+        (kind !== "organization" || ownerId === "__toman_org_registry__") &&
+        (kind !== "shipment-access" || ownerId === "__toman_shipment_acl__") &&
+        candidate.tenantId === tenantId && candidate.ownerId === ownerId && candidate.id === id;
+      if (!validOwnerBinding || !Number.isSafeInteger(revision) || (revision as number) < 1) {
         throw new Error(kind === "workflow"
           ? "WORKFLOW_REVISION_METADATA_INVALID"
           : "A2A_REGISTRY_REVISION_METADATA_INVALID");
@@ -641,11 +703,11 @@ export class PostgresAgentStore implements AgentStore {
   }
 
   async put<T>(tenantId: string, ownerId: string, kind: string, id: string, value: T): Promise<void> {
-    if (kind === "tenant-a2a-registration") throw new Error("A2A_REGISTRATION_REQUIRES_ATOMIC_AUDIT_INSERT");
+    if (requiresAuditedWrite(kind)) throw new Error("RECORD_REQUIRES_ATOMIC_AUDIT_INSERT");
     const sealed = this.seal(value);
-    const revision = ["workflow", "tenant-a2a-registration"].includes(kind)
+    const revision = ["workflow", "tenant-a2a-registration", "organization", "shipment-access"].includes(kind)
       ? (value as { revision?: unknown }).revision : null;
-    if (["workflow", "tenant-a2a-registration"].includes(kind) &&
+    if (["workflow", "tenant-a2a-registration", "organization", "shipment-access"].includes(kind) &&
         (!Number.isSafeInteger(revision) || (revision as number) < 1)) {
       throw new Error("REVISION_METADATA_INVALID");
     }
@@ -661,7 +723,7 @@ export class PostgresAgentStore implements AgentStore {
   }
 
   async putIfAbsent<T>(tenantId: string, ownerId: string, kind: string, id: string, value: T): Promise<boolean> {
-    if (kind === "tenant-a2a-registration") throw new Error("A2A_REGISTRATION_REQUIRES_ATOMIC_AUDIT_INSERT");
+    if (requiresAuditedWrite(kind)) throw new Error("RECORD_REQUIRES_ATOMIC_AUDIT_INSERT");
     const sealed = this.seal(value);
     const result = await this.pool.query(
       `INSERT INTO toman_agent_records
@@ -677,17 +739,18 @@ export class PostgresAgentStore implements AgentStore {
   async putIfAbsentWithAudit<T>(
     tenantId: string, ownerId: string, kind: string, id: string, value: T, event: AgentAuditEvent
   ): Promise<boolean> {
-    validateA2ARegistrationInsert(tenantId, ownerId, kind, id, value, event);
+    validateAuditedRecordInsert(tenantId, ownerId, kind, id, value, event);
     const sealed = this.seal(value);
+    const revision = (value as { revision?: unknown }).revision;
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
       const inserted = await client.query(
         `INSERT INTO toman_agent_records
           (tenant_id, owner_id, record_kind, record_id, payload_ciphertext, payload_iv, payload_tag, record_revision)
-         VALUES ($1,$2,'tenant-a2a-registration',$3,$4,$5,$6,1)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
          ON CONFLICT (tenant_id, owner_id, record_kind, record_id) DO NOTHING`,
-        [tenantId, ownerId, id, sealed.ciphertext, sealed.iv, sealed.tag]
+        [tenantId, ownerId, kind, id, sealed.ciphertext, sealed.iv, sealed.tag, revision]
       );
       if (inserted.rowCount !== 1) {
         await client.query("ROLLBACK");
@@ -720,18 +783,9 @@ export class PostgresAgentStore implements AgentStore {
     event: AgentAuditEvent,
     options: AgentStoreCommitOptions = {}
   ): Promise<boolean> {
-    if (!["workflow", "tenant-a2a-registration"].includes(kind) ||
-        !Number.isSafeInteger(expectedRevision) || expectedRevision < 1 ||
-        (kind === "tenant-a2a-registration" && ownerId !== "__tenant_a2a_registry__")) {
-      throw new Error("INVALID_REVISIONED_RECORD");
-    }
+    validateRevisionedRecord(tenantId, ownerId, kind, id, expectedRevision, value, event);
     const candidate = value as { id?: unknown; tenantId?: unknown; ownerId?: unknown; revision?: unknown };
-    const nextRevision = candidate.revision;
-    if (candidate.id !== id || candidate.tenantId !== tenantId || candidate.ownerId !== ownerId ||
-        event.tenantId !== tenantId || event.targetId !== id) {
-      throw new Error("REVISIONED_RECORD_OWNER_MISMATCH");
-    }
-    if (nextRevision !== expectedRevision + 1) throw new Error("INVALID_NEXT_WORKFLOW_REVISION");
+    const nextRevision = candidate.revision as number;
     const sealed = this.seal(value);
     const client = await this.pool.connect();
     try {
@@ -1369,8 +1423,10 @@ export class PostgresAgentStore implements AgentStore {
     tenantId: string, ownerId: string, shipmentId: string,
     event: ShipmentTrackingEvent, audit: AgentAuditEvent
   ): Promise<AppendTrackingResult> {
-    if (!tenantId || !ownerId || audit.tenantId !== tenantId || audit.actorId !== ownerId ||
-        audit.targetId !== shipmentId || !audit.id) throw new Error("INVALID_SHIPMENT_TRACKING_COMMIT");
+    if (!tenantId || !ownerId || audit.tenantId !== tenantId || !audit.actorId ||
+        event.sourceId !== audit.actorId || audit.targetId !== shipmentId || !audit.id) {
+      throw new Error("INVALID_SHIPMENT_TRACKING_COMMIT");
+    }
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
