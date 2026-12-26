@@ -14,6 +14,7 @@ const marginAbi = parseAbi([
   "function priceOracle() view returns (address)",
   "function insuranceBalance() view returns (uint256)",
   "function reservedInsurance() view returns (uint256)",
+  "function emergencySettlementPrices(bytes32 marketId) view returns (uint256 priceWad,uint64 validUntil)",
   "function totalPositionCollateral() view returns (uint256)",
   "function nextPositionId() view returns (uint256)",
   "function getMarket(bytes32 marketId) view returns (((bytes32 pricePairId,uint16 maxLeverageBps,uint16 maintenanceMarginBps,uint16 tradingFeeBps,uint16 fundingRateBpsPerHour,uint16 liquidatorRewardBps,uint16 maxProfitBps,uint16 maxOracleDeviationBps,uint256 maxOpenInterestWad,bool enabled) config,uint256 openInterestWad,uint256 fundingIndexWad,uint256 lastMarkPriceWad,uint64 fundingUpdatedAt,bool circuitBroken) market)",
@@ -149,6 +150,18 @@ export class TomanMarginSdk {
       })
     ]);
     return { toman: getAddress(toman), priceOracle: getAddress(priceOracle) };
+  }
+
+  async readEmergencySettlementPrice(marketId: Hex): Promise<{ priceWad: bigint; validUntil: bigint }> {
+    await this.assertChain();
+    validateBytes32(marketId, "Market ID");
+    const result = await this.config.publicClient.readContract({
+      address: this.engine,
+      abi: marginAbi,
+      functionName: "emergencySettlementPrices",
+      args: [marketId]
+    });
+    return { priceWad: result[0], validUntil: result[1] };
   }
 
   async readInsurance(): Promise<MarginInsuranceSnapshot> {

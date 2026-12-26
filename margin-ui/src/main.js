@@ -18,6 +18,7 @@ const ENGINE_ABI = [
   "function totalPositionCollateral() view returns (uint256)",
   "function nextPositionId() view returns (uint256)",
   "function getMarket(bytes32) view returns (tuple(tuple(bytes32 pricePairId,uint16 maxLeverageBps,uint16 maintenanceMarginBps,uint16 tradingFeeBps,uint16 fundingRateBpsPerHour,uint16 liquidatorRewardBps,uint16 maxProfitBps,uint16 maxOracleDeviationBps,uint256 maxOpenInterestWad,bool enabled) config,uint256 openInterestWad,uint256 fundingIndexWad,uint256 lastMarkPriceWad,uint64 fundingUpdatedAt,bool circuitBroken) market)",
+  "function emergencySettlementPrices(bytes32) view returns (uint256 priceWad,uint64 validUntil)",
   "function positions(uint256) view returns (address owner,bytes32 marketId,bool isLong,bool active,uint64 openedAt,uint256 collateralWad,uint256 notionalWad,uint256 baseSizeWad,uint256 entryPriceWad,uint256 fundingIndexAtOpenWad,uint256 reservedProfitWad)",
   "function getPositionHealth(uint256) view returns (uint256 equityWad,uint256 maintenanceMarginWad,bool liquidatable,uint256 markPriceWad)",
   "function openPosition(bytes32,bool,uint256,uint256,uint256) returns (uint256)",
@@ -114,18 +115,22 @@ async function run(action) {
 async function loadMarket() {
   await requireWallet();
   const id=marketId(), e=engineRead();
-  const [decodedMarket,insuranceBalance,reserved,totalPositionCollateral]=await Promise.all([
-    e.getMarket(id),e.insuranceBalance(),e.reservedInsurance(),e.totalPositionCollateral()
+  const [decodedMarket,insuranceBalance,reserved,totalPositionCollateral,emergencyPrice]=await Promise.all([
+    e.getMarket(id),e.insuranceBalance(),e.reservedInsurance(),e.totalPositionCollateral(),e.emergencySettlementPrices(id)
   ]);
   const m=decodedMarket?.config ? decodedMarket : (decodedMarket?.market ?? decodedMarket?.[0]);
   if(!m?.config) throw new Error("Unexpected getMarket return shape from the deployed engine.");
   const config=m.config;
   const free=insuranceBalance>reserved?insuranceBalance-reserved:0n;
-  $("marketStatus").value=!config.enabled?"Disabled":m.circuitBroken?"Circuit breaker tripped":m.lastMarkPriceWad===0n?"Waiting for reference price":"Enabled";
+  const emergencyPriceActive=emergencyPrice.priceWad>0n&&BigInt(Math.floor(Date.now()/1000))<=emergencyPrice.validUntil;
+  $("marketStatus").value=!config.enabled?"Disabled":m.circuitBroken
+    ?(emergencyPriceActive?"Circuit breaker · emergency settlement active":"Circuit breaker · settlement price unavailable")
+    :m.lastMarkPriceWad===0n?"Waiting for reference price":"Enabled";
   $("freeInsurance").textContent=format(free);
   $("reservedInsurance").textContent=format(reserved);
   $("openInterest").textContent=format(m.openInterestWad);
-  $("markPrice").textContent=m.lastMarkPriceWad===0n?"—":format(m.lastMarkPriceWad);
+  $("markPriceLabel").textContent=emergencyPriceActive?"Emergency settlement price":"Last market reference price";
+  $("markPrice").textContent=emergencyPriceActive?format(emergencyPrice.priceWad):(m.lastMarkPriceWad===0n?"—":format(m.lastMarkPriceWad));
   log("Market loaded. max leverage="+(Number(config.maxLeverageBps)/100).toFixed(2)+"x; maintenance="+(Number(config.maintenanceMarginBps)/100).toFixed(2)+"%; total position collateral="+format(totalPositionCollateral)+" TOMAN.");
 }
 async function refreshMarket() {

@@ -12,7 +12,7 @@ A Foundry/Solidity codebase for a proposed reserve-backed TOMAN token on an EVM-
 - **ReserveRegistry (multi-asset ledger)** — records separate IRR/USDT/DAI/DOTO quantities, values priced assets through the source-aware oracle, applies haircuts, per-asset quantity/value caps, concentration limits and a global reserve cap, then exposes unused backing in TOMAN base units. It can quote, lock, release and consume exact per-asset quantities for redemption. Quantities remain off-chain custody attestations, not on-chain proof of bank or custodian balances.
 - **IssuanceController** — only authorized issuers can mint, and each issuance is capped by `verifiedBacking - totalSupply`. Each issuance ID is single-use.
 - **RedemptionController (request-bound threshold settlement)** — fixes the selected payout asset, oracle quote, exact payout quantity, beneficiary commitment and expiry at request time; locks the matching reserve amount; requires 3-of-5 EIP-712 approvals to start processing and a separate 3-of-5 attestation after the external payout; supports requester cancellation, rejection, disputes and expiry; then atomically burns TOMAN and consumes the exact reserved asset quantity. The signature quorum attests to an off-chain payment and does not independently prove a bank transfer. The signed payout timestamp must fall before the request deadline; it may be submitted later with a fresh quorum attestation. Only Pending requests can be auto-refunded on expiry; Processing/Disputed requests require threshold resolution.
-- **TomanEmergencyCouncil** — separate from the redemption signer group. Exactly five configured signers, fixed 3-of-5 EIP-712 threshold, fresh action deadlines and replay-protected nonces. It can pause/unpause the token for a maximum of 72 hours per approval, temporarily freeze one account for at most 72 hours and resolve appeals. A new 3-of-5 approval is required to renew a global pause. It cannot mint, seize, transfer or withdraw assets. Signer rotation belongs to the governance timelock.
+- **TomanEmergencyCouncil** — separate from the redemption signer group. Exactly five configured signers, fixed 3-of-5 EIP-712 threshold, fresh action deadlines and replay-protected nonces. It can pause/unpause the token for a maximum of 72 hours per approval, temporarily freeze one account for at most 72 hours and resolve appeals. It can also pause the margin engine and set a short-lived, settlement-only emergency price after a market circuit breaker. It cannot mint, seize, transfer or withdraw assets. Signer rotation belongs to the governance timelock.
 
 ### Public Smart Commerce escrow
 
@@ -33,13 +33,26 @@ The current development branch includes an initial executable foundation for the
 - ChatGPT-style Persian Vite workspace and typed SDK;
 - inbound/outbound MCP and A2A integration foundations.
 
-The initial build is CI-validated (31 backend tests, service/SDK/UI typechecks and UI build). It is **not yet deployed or production-ready**. No model provider, identity provider, official legal-source corpus, external MCP/A2A partner, or government/bank/tax/carrier/arbitration integration is connected. File upload, streaming, rich artifact editing, full provider routing and live workflow connectors remain in the Stage 8 work plan. See [Stage 8 implementation details](docs/TOMAN_AGENT_PLATFORM_ARCHITECTURE.md), [Agent Platform runbook](agent-platform/README.md), and the [off-chain cryptographic agility policy](docs/CRYPTO_AGILITY.md).
+The initial Stage 8 build was CI-validated before the latest Stage 9/10 additions. The newer bridge, margin engine, deployment, SDK, UI and keeper changes have not yet had their final test/typecheck pass and are **not production-ready**. No model provider, identity provider, official legal-source corpus, external MCP/A2A partner, or government/bank/tax/carrier/arbitration integration is connected. File upload, streaming, rich artifact editing, full provider routing and live workflow connectors remain in the Stage 8 work plan. See [Stage 8 implementation details](docs/TOMAN_AGENT_PLATFORM_ARCHITECTURE.md), [Agent Platform runbook](agent-platform/README.md), and the [off-chain cryptographic agility policy](docs/CRYPTO_AGILITY.md).
 
 ### Smart Commerce local development
 
 The Commerce API, MetaMask workspace and viem SDK are Stage 7 development components, not the general-purpose developer API and integration platform planned for Stage 8. See [Commerce API setup](commerce-api/README.md), [Commerce SDK setup](commerce-sdk/README.md) and [the operations runbook](docs/COMMERCE_OPERATIONS.md).
 
 No real delivery provider, independent arbitration institution, legal opinion or independent security audit is connected. No Smart Commerce escrow has been deployed/funded on mainnet. Do not use real funds until independent review and external provider/operations gates are closed.
+
+### Stage 9 — Cross-chain bridge foundation
+
+- `TomanBridge` and `TomanWrappedToken` implement canonical lock/wrapped mint and wrapped burn/canonical release with destination-domain EIP-712 quorum signatures, route allowlists, amount/daily caps, expiry and replay protection.
+- Separate Foundry deployment scripts exist for the destination wrapped token and each bridge endpoint. `bridge-sdk/` supports typed message construction, validator signing, and quorum submission.
+- No relayer, light client, source finality proof, validator operations service or MetaMask multi-chain configuration is connected. No bridge endpoint is deployed or route-enabled. See [docs/CROSS_CHAIN_BRIDGE.md](docs/CROSS_CHAIN_BRIDGE.md).
+
+### Stage 10 — TOMAN-only leveraged markets
+
+- `TomanMarginEngine` implements isolated synthetic exposure with canonical TOMAN collateral/settlement, capped leverage, insurance-backed profit reserves, bounded losses, funding charges, maintenance margin and liquidation.
+- Deployment and verification include the margin engine and its Emergency Council roles. The Council can apply a temporary emergency settlement price after a circuit breaker; new positions remain blocked until Timelock governance resets and reseeds the market.
+- `margin-ui/`, `margin-sdk/` and `margin-keeper/` provide a MetaMask workspace, typed viem client and monitor-first position watcher. The keeper submits liquidations only with explicit opt-in and a dedicated environment key. Independent feed operations and high-availability monitoring remain open.
+- No market is enabled by default and no real asset is purchased or delivered by this synthetic engine. See [docs/LEVERAGED_TRADING.md](docs/LEVERAGED_TRADING.md).
 
 ## Dual-chamber governance
 
@@ -95,7 +108,7 @@ The preferred path for a MetaMask account is the local browser deployer:
 2. From PowerShell at the repository root, run `.\script\prepare-metamask-deploy.ps1`.
 3. Open `http://127.0.0.1:5173` in the same browser profile as MetaMask.
 4. Connect the intended deployer wallet, switch to DotOne (chain ID 505), and enter thirteen unique role/signing addresses: reserve attestor, issuer, five redemption signers, identity attestor and five independent emergency signers. The existing `REDEMPTION_OPERATOR` field remains settlement signer 1; the two 3-of-5 groups are separate. Confirm the three DotOne V3 candidate contract addresses for Factory, NonfungiblePositionManager and SwapRouter.
-5. Run preflight. It checks all external V3 runtime code, PositionManager/SwapRouter Factory linkage, matching WETH9() wrapper and Factory fee tiers 500/3000/10000. It then deploys fifteen TOMAN top-level contracts with individual MetaMask confirmations, including OracleRegistry, TomanPriceOracle, TomanMarketRegistry, TomanGovernedLiquidityVault and TradeFactory. TradeFactory also deploys the shared TradeEscrow implementation. Oracle, market and commerce-factory administration is Timelock-controlled; the app then verifies the links and exports the deployment manifest.
+5. Run preflight. It checks all external V3 runtime code, PositionManager/SwapRouter Factory linkage, matching WETH9() wrapper and Factory fee tiers 500/3000/10000. It then deploys sixteen TOMAN top-level contracts with individual MetaMask confirmations, including OracleRegistry, TomanPriceOracle, TomanMarketRegistry, TomanGovernedLiquidityVault, TradeFactory and TomanMarginEngine. TradeFactory also deploys the shared TradeEscrow implementation. Oracle, market, commerce-factory and margin administration is Timelock-controlled; the Emergency Council has 3-of-5 margin pause/emergency-settlement authority. The app verifies the links and exports the deployment manifest.
 
 The local app never handles private keys. It stores public deployment addresses, transaction hashes and role addresses in browser local storage so a partially completed process can resume. Generated ABI/bytecode artifacts are copied from Foundry's `out/` directory and are ignored by Git.
 
@@ -109,13 +122,13 @@ The local app never handles private keys. It stores public deployment addresses,
 
 - A multi-provider or zero-knowledge identity credential system. Current uniqueness depends on trusted attestors.
 - A staffed off-chain emergency case-management service, external evidence review portal, and operational incident-response team. The on-chain 3-of-5 council, 72-hour bounded global pause, temporary freeze and appeal primitives are implemented; independent audit and legal review are still outstanding.
-- Cross-chain burn/mint bridge and replay-protected messaging. No bridge or destination-chain minting is enabled.
+- Production cross-chain operations: bridge/wrapped-token contracts, endpoint deployment scripts and SDK are implemented, but no endpoints or routes are deployed/enabled. Relayer, source-chain finality proofs/light clients, validator key operations, multi-chain deployment UI and independent bridge audit remain outstanding.
 - Live DotOne V3 markets and funded liquidity. The V3 MarketRegistry, Timelock-only LP-position vault and live TomanPriceOracle price path are implemented; OracleRegistry source/quorum policies and market price pairs remain disabled, official USDT/DAI mappings remain unconfigured, and no pool or LP NFT has been created.
 - Live reserve custody integrations, independent threshold reserve attestation, authorized bank/payment APIs, production price-oracle polling/signing/submission, and production settlement signer key-management/payment operations.
-- Management dashboard and public holder/governance UI.
+- Management dashboard and public holder/governance UI. Stage 10 has a dedicated experimental margin UI, but this is not a general-purpose protocol dashboard.
 - Legal assessment, independent audits, and testnet/mainnet launch procedures.
 
-Cross-chain support must not be enabled until the canonical supply model and bridge provider are independently reviewed and tested.
+Leveraged markets must remain disabled until market feeds are configured, insurance is funded, keeper operations are staffed, circuit-breaker recovery has been rehearsed and the contracts are independently reviewed. Cross-chain support must not be enabled until source finality, validator operations and bridge recovery are independently reviewed and tested.
 
 ## Phase 1 economic primitives
 
