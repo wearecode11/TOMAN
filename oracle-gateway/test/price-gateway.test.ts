@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { privateKeyToAccount } from "viem/accounts";
 import type { Hex, OracleSigner } from "../src/types.ts";
 import {
   PriceGatewayError,
@@ -16,14 +17,18 @@ const PAIR = `0x${"11".repeat(32)}` as Hex;
 const SOURCE_A = `0x${"00".repeat(31)}01` as Hex;
 const SOURCE_B = `0x${"00".repeat(31)}02` as Hex;
 const VERIFIER = `0x${"22".repeat(20)}` as `0x${string}`;
-const SIGNATURE = `0x${"ab".repeat(65)}` as Hex;
+const KEY_A = (`0x${"0".repeat(63)}1`) as Hex;
+const KEY_B = (`0x${"0".repeat(63)}2`) as Hex;
+const KEY_FAIL = (`0x${"0".repeat(63)}3`) as Hex;
+const KEY_SHARED = (`0x${"0".repeat(63)}4`) as Hex;
 
-function signer(address: string, fail = false): OracleSigner {
+function signer(privateKey: Hex, fail = false): OracleSigner {
+  const account = privateKeyToAccount(privateKey);
   return {
-    address,
-    signDigest: async () => {
+    address: account.address,
+    signDigest: async (digest) => {
       if (fail) throw new Error("HSM unavailable");
-      return SIGNATURE;
+      return account.sign({ hash: digest });
     },
   };
 }
@@ -64,8 +69,8 @@ function config(minSources = 2): PriceGatewayConfig {
 
 function signerSets(): PriceSignerSet[] {
   return [
-    { sourceId: SOURCE_A, quorum: 1, signers: [signer(`0x${"aa".repeat(20)}`)] },
-    { sourceId: SOURCE_B, quorum: 1, signers: [signer(`0x${"bb".repeat(20)}`)] },
+    { sourceId: SOURCE_A, quorum: 1, signers: [signer(KEY_A)] },
+    { sourceId: SOURCE_B, quorum: 1, signers: [signer(KEY_B)] },
   ];
 }
 
@@ -130,7 +135,7 @@ test("flags a deviation that will trigger the on-chain circuit breaker", async (
 });
 
 test("rejects signer reuse across independent source sets", () => {
-  const shared = signer(`0x${"cc".repeat(20)}`);
+  const shared = signer(KEY_SHARED);
   assert.throws(
     () => gateway(
       [adapter(SOURCE_A, 1n), adapter(SOURCE_B, 1n)],
@@ -150,11 +155,11 @@ test("fails closed when a source cannot meet its signing quorum", async () => {
       sourceId: SOURCE_A,
       quorum: 2,
       signers: [
-        signer(`0x${"aa".repeat(20)}`),
-        signer(`0x${"ab".repeat(20)}`, true),
+        signer(KEY_A),
+        signer(KEY_FAIL, true),
       ],
     },
-    { sourceId: SOURCE_B, quorum: 1, signers: [signer(`0x${"bb".repeat(20)}`)] },
+    { sourceId: SOURCE_B, quorum: 1, signers: [signer(KEY_B)] },
   ];
   const instance = gateway([
     adapter(SOURCE_A, 1_000_000n),
