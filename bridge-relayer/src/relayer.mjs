@@ -110,6 +110,10 @@ const minDestinationConfirmations=positiveInt(
 if(minDestinationConfirmations<1||minDestinationConfirmations>100000) {
   throw new Error("MIN_DESTINATION_CONFIRMATIONS must be from 1 to 100000");
 }
+const destinationFinalityMode=(process.env.DESTINATION_FINALITY_MODE?.trim()||"confirmations").toLowerCase();
+if(destinationFinalityMode!=="confirmations"&&destinationFinalityMode!=="finalized_tag") {
+  throw new Error("DESTINATION_FINALITY_MODE must be confirmations or finalized_tag");
+}
 const sourceFinalityMode=(process.env.SOURCE_FINALITY_MODE?.trim()||"confirmations").toLowerCase();
 if(sourceFinalityMode!=="confirmations"&&sourceFinalityMode!=="finalized_tag") {
   throw new Error("SOURCE_FINALITY_MODE must be confirmations or finalized_tag");
@@ -196,6 +200,10 @@ if(BigInt(actualDestinationChainId)!==destinationChainId)throw new Error("Destin
 if(sourceFinalityMode==="finalized_tag") {
   const finalizedBlock=await sourceClient.getBlock({blockTag:"finalized"});
   if(finalizedBlock.number===null)throw new Error("Source RPC returned no block number for the finalized tag");
+}
+if(destinationFinalityMode==="finalized_tag") {
+  const finalizedBlock=await destinationClient.getBlock({blockTag:"finalized"});
+  if(finalizedBlock.number===null)throw new Error("Destination RPC returned no block number for the finalized tag");
 }
 const [sourceCanonicalMode,sourceOriginChainId]=await Promise.all([
   sourceClient.readContract({address:sourceBridge,abi:SOURCE_ABI,functionName:"canonicalMode"}),
@@ -481,9 +489,11 @@ async function destinationReceiptStillFinal(receipt){
   if(!receipt.blockHash||receipt.blockNumber===null) {
     return {ok:false,reason:"destination receipt is missing block identity"};
   }
-  const [block,head]=await Promise.all([
+  const [block,finality]=await Promise.all([
     destinationClient.getBlock({blockNumber:receipt.blockNumber}),
-    destinationClient.getBlockNumber()
+    destinationFinalityMode==="finalized_tag"
+      ? destinationClient.getBlock({blockTag:"finalized"})
+      : destinationClient.getBlockNumber()
   ]);
   if(block.hash?.toLowerCase()!==receipt.blockHash.toLowerCase()) {
     return {ok:false,reason:"destination receipt block hash is no longer canonical"};
@@ -492,6 +502,22 @@ async function destinationReceiptStillFinal(receipt){
   if(canonicalRecheck.hash?.toLowerCase()!==receipt.blockHash.toLowerCase()) {
     return {ok:false,reason:"destination receipt block changed during confirmation verification"};
   }
+  if(destinationFinalityMode==="finalized_tag") {
+    if(finality.number===null||finality.number<receipt.blockNumber) {
+      return {
+        ok:false,
+        reason:"destination receipt block is not covered by the RPC finalized tag",
+        finalizedBlockNumber:finality.number?.toString()
+      };
+    }
+    return {
+      ok:true,
+      finalityMode:destinationFinalityMode,
+      finalizedBlockNumber:finality.number.toString(),
+      blockNumber:receipt.blockNumber.toString()
+    };
+  }
+  const head=finality;
   const confirmations=head>=receipt.blockNumber?head-receipt.blockNumber+1n:0n;
   if(confirmations<BigInt(minDestinationConfirmations)) {
     return {
@@ -500,20 +526,34 @@ async function destinationReceiptStillFinal(receipt){
       confirmations:confirmations.toString()
     };
   }
-  return {ok:true,confirmations:confirmations.toString(),blockNumber:receipt.blockNumber.toString()};
+  return {
+    ok:true,
+    finalityMode:destinationFinalityMode,
+    confirmations:confirmations.toString(),
+    blockNumber:receipt.blockNumber.toString()
+  };
 }
 
 async function destinationProcessedStatus(messageId){
-  const [head,latestProcessed]=await Promise.all([
-    destinationClient.getBlockNumber(),
+  const [latestProcessed,finality]=await Promise.all([
     destinationClient.readContract({
       address:destinationBridge,abi:DESTINATION_ABI,functionName:"processedMessages",args:[messageId]
-    })
+    }),
+    destinationFinalityMode==="finalized_tag"
+      ? destinationClient.getBlock({blockTag:"finalized"})
+      : destinationClient.getBlockNumber()
   ]);
-  if(head<BigInt(minDestinationConfirmations-1)) {
-    return {status:latestProcessed?"pending":"not-processed",latestProcessed,safeBlockNumber:null};
+  let safeBlockNumber;
+  if(destinationFinalityMode==="finalized_tag") {
+    if(finality.number===null)throw new Error("Destination RPC returned no finalized block number");
+    safeBlockNumber=finality.number;
+  } else {
+    const head=finality;
+    if(head<BigInt(minDestinationConfirmations-1)) {
+      return {status:latestProcessed?"pending":"not-processed",latestProcessed,safeBlockNumber:null};
+    }
+    safeBlockNumber=head-BigInt(minDestinationConfirmations)+1n;
   }
-  const safeBlockNumber=head-BigInt(minDestinationConfirmations)+1n;
   const [safeBlock,safeProcessed]=await Promise.all([
     destinationClient.getBlock({blockNumber:safeBlockNumber}),
     destinationClient.readContract({
@@ -531,12 +571,14 @@ async function destinationProcessedStatus(messageId){
   if(safeProcessed) return {
     status:"confirmed",
     latestProcessed,
+    finalityMode:destinationFinalityMode,
     safeBlockNumber:safeBlockNumber.toString(),
     safeBlockHash:safeBlock.hash
   };
   return {
     status:latestProcessed?"pending":"not-processed",
     latestProcessed,
+    finalityMode:destinationFinalityMode,
     safeBlockNumber:safeBlockNumber.toString(),
     safeBlockHash:safeBlock.hash
   };
@@ -820,10 +862,9 @@ async function relayMessageUnlocked(body){
   item.status="submitted";
   item.destinationTransactionHash=hash;
   await saveState();
-  const receipt=await destinationClient.waitForTransactionReceipt({
-    hash,
-    confirmations:minDestinationConfirmations
-  });
+  const receipt=destinationFinalityMode==="confirmations"
+    ? await destinationClient.waitForTransactionReceipt({hash,confirmations:minDestinationConfirmations})
+    : await destinationClient.waitForTransactionReceipt({hash});
   const destinationFinality=await destinationReceiptStillFinal(receipt);
   if(!destinationFinality.ok) {
     item.status="submitted";
@@ -859,7 +900,7 @@ const server=http.createServer(async(request,response)=>{
   try{
     const url=new URL(request.url||"/","http://localhost");
     if(request.method==="GET"&&url.pathname==="/health"){
-      respond(response,200,{ok:true,sourceChainId:sourceChainId.toString(),destinationChainId:destinationChainId.toString(),sourceFinalityMode,minDestinationConfirmations,cursor:state.lastScannedBlock,relayEnabled:Boolean(walletClient)});
+      respond(response,200,{ok:true,sourceChainId:sourceChainId.toString(),destinationChainId:destinationChainId.toString(),sourceFinalityMode,destinationFinalityMode,minDestinationConfirmations,cursor:state.lastScannedBlock,relayEnabled:Boolean(walletClient)});
       return;
     }
     if(!authorized(request)){respond(response,401,{error:"Unauthorized"});return;}
