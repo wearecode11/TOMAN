@@ -65,7 +65,7 @@ function getNonceKey(m){
     [m.sourceChainId,m.destinationChainId,m.sourceBridge,m.destinationBridge,m.nonce]
   ));
 }
-class PolicyError extends Error{constructor(code,message,retryAt=0){super(message);this.code=code;}}
+class PolicyError extends Error{constructor(code,message,retryAt=0){super(message);this.code=code;this.retryAt=retryAt;}}
 
 const sourceRpc=req("SOURCE_RPC_URL"),destinationRpc=req("DESTINATION_RPC_URL");
 const sourceId=int(req("SOURCE_CHAIN_ID"),"SOURCE_CHAIN_ID",0);
@@ -102,6 +102,7 @@ for(const [name,value] of [["VALIDATOR_API_TOKEN",apiToken],["SIGNER_BEARER_TOKE
 }
 const signerTimeout=int(process.env.SIGNER_TIMEOUT_MS,"SIGNER_TIMEOUT_MS",15000);
 const relayerTimeout=int(process.env.RELAYER_TIMEOUT_MS,"RELAYER_TIMEOUT_MS",10000);
+if(signerTimeout<1000||signerTimeout>60000||relayerTimeout<1000||relayerTimeout>60000)throw new Error("Signer and relayer timeouts must be from 1000 to 60000 ms");
 
 const sourceChain=defineChain({id:sourceId,name:"TOMAN validator source",nativeCurrency:{name:"Gas",symbol:"GAS",decimals:18},rpcUrls:{default:{http:[sourceRpc]}}});
 const destinationChain=defineChain({id:destinationId,name:"TOMAN validator destination",nativeCurrency:{name:"Gas",symbol:"GAS",decimals:18},rpcUrls:{default:{http:[destinationRpc]}}});
@@ -243,7 +244,6 @@ async function verifyAndSign(m,id,ref){
   if(m.action===1&&m.sourceChainId!==m.originChainId)throw new Error("LOCK_AND_MINT must originate on the canonical chain");
   if(m.action===2&&(m.sourceChainId===m.originChainId||m.destinationChainId!==m.originChainId))throw new Error("BURN_AND_RELEASE must return to the canonical chain");
   if(m.amount===0n||m.nonce===0n||m.sender===ZERO||m.recipient===ZERO)throw new Error("Zero amount, nonce or address in bridge message");
-  if(m.validUntil<=BigInt(Math.floor(Date.now()/1000)))throw new PolicyError("expired","Bridge message expired");
   if(await source.getChainId()!==sourceId||await destination.getChainId()!==destinationId)throw new Error("RPC chain ID mismatch");
   const [sc,so,sr,dc,doid,dr,sid,did]=await Promise.all([
     source.readContract({address:sourceBridge,abi:SRC_ABI,functionName:"canonicalMode"}),
@@ -258,7 +258,7 @@ async function verifyAndSign(m,id,ref){
   if(so!==BigInt(originId)||doid!==BigInt(originId)||sc!==(sourceId===originId)||dc!==(destinationId===originId))throw new Error("Live bridge origin or canonical mode changed");
   if(!sr[3]||getAddress(sr[0])!==destinationBridge||!dr[3]||getAddress(dr[0])!==sourceBridge)throw new Error("Live bridge peer route is disabled or mismatched");
   if(sid.toLowerCase()!==id||did.toLowerCase()!==id)throw new Error("Event message ID differs from source/destination bridge message ID");
-  if(m.amount>sr[1]||m.amount>dr[1])throw new PolicyError("route_cap","Message exceeds route transfer cap");
+  const exceedsRouteCap=m.amount>sr[1]||m.amount>dr[1];
 
   const bn=BigInt(ref.blockNumber),tx=b32(ref.transactionHash,"source transaction"),bh=b32(ref.blockHash,"source block hash");
   const [receipt,block,events]=await Promise.all([
@@ -285,6 +285,8 @@ async function verifyAndSign(m,id,ref){
   }
   const recheck=await source.getBlock({blockNumber:bn});
   if(recheck.hash?.toLowerCase()!==bh||finalityBlock<bn)throw new Error("Source block changed during finality check");
+  if(m.validUntil<=BigInt(Math.floor(Date.now()/1000)))throw new PolicyError("expired","Bridge message expired after source finality verification");
+  if(exceedsRouteCap)throw new PolicyError("route_cap","Message exceeds route transfer cap");
   const [processed,member]=await Promise.all([
     destination.readContract({address:destinationBridge,abi:DST_ABI,functionName:"processedMessages",args:[id]}),
     destination.readContract({address:destinationBridge,abi:DST_ABI,functionName:"validators",args:[validator]})
