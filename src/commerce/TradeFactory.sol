@@ -211,26 +211,30 @@ contract TradeFactory is AccessControl, EIP712, Pausable {
         address buyer,
         TradeTerms calldata terms
     ) private view returns (bytes32) {
-        bytes32 milestoneAmountsHash = keccak256(abi.encode(terms.milestoneAmounts));
-        bytes32 deliveryReviewersHash = keccak256(abi.encode(terms.deliveryReviewers));
-        bytes32 structHash = keccak256(
-            abi.encode(
-                TRADE_AGREEMENT_TYPEHASH,
-                tradeId,
-                buyer,
-                terms.seller,
-                terms.arbitrator,
-                terms.deliveryAttestor,
-                terms.totalAmount,
-                terms.fundingDeadline,
-                terms.refundAfter,
-                terms.agreementHash,
-                milestoneAmountsHash,
-                deliveryReviewersHash,
-                terms.deliveryReviewQuorum,
-                terms.signatureDeadline
-            )
-        );
+        bytes32[] memory words = _tradeAgreementWords(tradeId, buyer, terms);
+        bytes32 structHash = keccak256(abi.encodePacked(words));
         return _hashTypedDataV4(structHash);
+    }
+
+    function _tradeAgreementWords(
+        uint256 tradeId,
+        address buyer,
+        TradeTerms calldata terms
+    ) private pure returns (bytes32[] memory words) {
+        words = new bytes32[](14);
+        words[0] = TRADE_AGREEMENT_TYPEHASH;
+        words[1] = bytes32(tradeId);
+        words[2] = bytes32(uint256(uint160(buyer)));
+        words[3] = bytes32(uint256(uint160(terms.seller)));
+        words[4] = bytes32(uint256(uint160(terms.arbitrator)));
+        words[5] = bytes32(uint256(uint160(terms.deliveryAttestor)));
+        words[6] = bytes32(uint256(terms.totalAmount));
+        words[7] = bytes32(uint256(terms.fundingDeadline));
+        words[8] = bytes32(uint256(terms.refundAfter));
+        words[9] = terms.agreementHash;
+        words[10] = keccak256(abi.encode(terms.milestoneAmounts));
+        words[11] = keccak256(abi.encode(terms.deliveryReviewers));
+        words[12] = bytes32(uint256(terms.deliveryReviewQuorum));
+        words[13] = bytes32(uint256(terms.signatureDeadline));
     }
 }
