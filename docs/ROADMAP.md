@@ -170,20 +170,27 @@ Workflow execution safety invariant: a queued action may start only after the Wo
 ### Stage 8 continuation — durable outbound A2A task lifecycle
 
 - [x] Store outbound A2A delegation records per tenant/owner with encrypted AgentStore persistence, remote task/context IDs, request digest, bounded output and explicit untrusted-content labeling.
-- [x] Add owner-scoped list/detail APIs, explicit A2A GetTask refresh, and remote cancellation behind a distinct a2a:cancel scope, owner check, non-terminal guard and explicit confirmation.
+- [x] Add owner-scoped list/detail APIs, explicit A2A GetTask refresh, and remote cancellation behind a distinct `a2a:cancel` scope, owner check, non-terminal guard and explicit confirmation.
 - [x] Add SDK lifecycle methods and tests for persistence, polling, ownership isolation, permission denial, consent and cancellation.
-- [x] Add standard A2A Push Notification registration when the remote Agent Card advertises support; use a per-task Bearer credential, encrypted tenant/owner route binding, task-ID validation, event-digest deduplication, monotonic timestamp checks and atomic PostgreSQL callback receipt/task/audit commits. Callback content remains untrusted.
+- [x] Add standard A2A Push Notification registration when the remote Agent Card advertises support; use a per-task 256-bit Bearer credential, encrypted tenant/owner route binding, task-ID validation, event-digest deduplication, monotonic timestamp checks and atomic PostgreSQL callback receipt/task/audit commits. Callback content remains untrusted.
+- [x] Add versioned callback-credential rotation with atomic version compare-and-swap, remote push reconfiguration, local rejection of the prior credential and polling fallback when reconfiguration fails.
 - [x] Add Persian UI history for remote delegation records and manual refresh/cancel controls; live automatic polling remains disabled.
 - [x] Add owner-confirmed mandate limits for purpose, declared data classes, allowed output classes, expiry, output cap and fixed non-delegable actions.
 - [x] Add P-256 ECDSA owner-key enrollment with a short-lived challenge, non-extractable browser private key, encrypted server-side public JWK, task/mandate-bound signatures and UUID nonce replay protection.
+- [x] Add dual-proof owner-key rotation: both the current and proposed key sign a challenge bound to the exact proposed public JWK; PostgreSQL atomically compares the active key and records key history/audit.
 - [x] Add separately signed owner mandate revocation, an atomic PostgreSQL record+Audit update, callback-route deletion, and serialized callback/polling/revocation state transitions. Local revocation is distinct from a remote CancelTask.
+- [x] Add a tenant-admin controlled A2A integration registry with pinned remote Agent Card verification keys and pinned counterparty mandate-acceptance keys. The preflight verifies the signed Agent Card and endpoint reachability without submitting a task.
+- [x] Require a challenge-bound ECDSA counterparty acceptance/rejection when an integration is configured to require bilateral mandate acceptance; a missing, invalid or rejected acceptance blocks trusted output.
+- [x] Add a single-use, tenant/owner-bound MCP-to-first-party-browser handoff for mandate review and signing. MCP can prepare the handoff but cannot access the owner's private key or sign/dispatch.
 - [x] Preserve legacy pre-mandate task records as readable/pollable without fabricated signature or mandate metadata.
+- [x] Harden JWT authentication: access tokens require both `iat` and `exp`, and a bounded configurable maximum token age is enforced in addition to issuer, audience and signature checks.
 
 **Remaining production gates:**
-- [ ] Add owner-key rotation, recovery and cross-device enrollment/revocation ceremonies; current one-key enrollment has no recovery bypass.
-- [ ] Add a verified remote-agent identity/trust registry and a cryptographically signed counterpart acceptance of the exact mandate.
-- [ ] Add callback provider signature or mTLS, token rotation/revocation, ingress rate limits/WAF and independent A2A security review.
+- [ ] Add account recovery and cross-device enrollment/revocation ceremonies. Key rotation requires both the current and proposed private keys; there is intentionally no server-side recovery bypass.
+- [ ] Add remote callback asymmetric signatures or mTLS. Current callbacks authenticate with per-task Bearer credentials over HTTPS; this is not an independent provider-signature or mTLS identity proof.
+- [ ] Add dedicated callback ingress rate limiting/WAF controls, secret-store operations, key pin rotation/revocation governance and independent A2A security review.
 - [ ] Add automated PII/confidentiality classification; current data classes are owner declarations only.
-- [ ] Validate that counterpart agents actually enforce mandate constraints; TOMAN's signature does not force an external service to obey.
+- [ ] Validate that counterpart agents actually enforce mandate constraints; TOMAN's signature and the remote party's acceptance do not technically force execution behavior.
+- [ ] Complete production deployment configuration and an owner-approved live partner sandbox conformance test. No external partner is enabled or claimed connected by the repository CI.
 
-The outbound task API retains explicit polling when the remote agent does not support push notifications. An ambiguous initial SendMessage transport outcome must be reconciled with the remote provider before the user attempts another delegation.
+The outbound task API retains explicit polling when the remote agent does not support push notifications. An ambiguous initial SendMessage transport outcome must be reconciled with the remote provider before the user attempts another delegation. CI validation is not a security audit or production-readiness approval.
