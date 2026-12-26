@@ -1,0 +1,48 @@
+# TOMAN Bridge SDK
+
+Repository-local TypeScript/viem helper for the TOMAN bridge endpoints. It supports canonical lock requests, wrapped burn requests, destination-domain EIP-712 validator signing, sorted quorum submission and on-chain route/message reads.
+
+## What it does not do
+
+The SDK is not a relayer, light client, proof verifier, validator service, finality watcher or key-management system. It does not decide when a source-chain event is final. A validator must independently inspect the source-chain event, confirm the expected source bridge/chain and amount, apply its finality and incident policies, and only then sign the exact message for the destination endpoint. Never sign a message supplied by an untrusted caller without this independent verification.
+
+## Initialization
+
+```ts
+import { createPublicClient, createWalletClient, custom, http } from "viem";
+import { TomanBridgeSdk } from "./src/index.ts";
+
+const chain = {
+  id: 505,
+  name: "DotOne Smart Chain",
+  nativeCurrency: { name: "DOTO", symbol: "DOTO", decimals: 18 },
+  rpcUrls: { default: { http: [process.env.DOTONE_RPC_URL!] } }
+};
+const publicClient = createPublicClient({ chain, transport: http(process.env.DOTONE_RPC_URL!) });
+const walletClient = createWalletClient({ chain, transport: custom(window.ethereum) });
+const bridge = new TomanBridgeSdk({
+  publicClient,
+  walletClient,
+  chainId: 505,
+  bridge: process.env.TOMAN_BRIDGE_ENDPOINT as `0x${string}`
+});
+```
+
+## Lifecycle
+
+- Origin-side users approve canonical TOMAN and call `lockTo(destinationChainId, recipient, amount)`.
+- Destination validators verify the finalized `BridgeMessageSent` source event off-chain and construct the exact `BridgeMessage`.
+- Each validator independently calls `signMessage(message)` with its configured EOA. The SDK compares the local EIP-712 digest with `bridgeMessageDigest(message)` on the destination endpoint.
+- A relayer or any account collects the distinct validator approvals and calls `completeLock(message, approvals)` on the wrapped-token endpoint.
+- Returning users approve wrapped TOMAN and call `burnToOrigin(recipient, amount)`; validators attest to the finalized burn message, then any account calls `completeBurn(message, approvals)` on the canonical endpoint.
+
+The SDK sorts signatures by signer address and checks uniqueness, enabled validator status, signature recovery and digest equality before submitting. The contract repeats quorum and replay checks on-chain.
+
+## Operations
+
+- Use `readRoute(chainId)` and `readEndpoint()` before accepting a transfer.
+- Use `getSentMessages(fromBlock, toBlock?)` to retrieve source events for an external indexer.
+- Use `isProcessed(messageId)` to check a destination message replay status.
+- Amounts are raw TOMAN base units (18 decimals); use bigint only.
+- Validator keys must remain in separate secure signer infrastructure, preferably KMS/HSM or threshold signing. This SDK signs through the connected WalletClient only for development/integration.
+- This SDK is not type-checked or tested in this development pass; validation is deferred to the final testing stage.
