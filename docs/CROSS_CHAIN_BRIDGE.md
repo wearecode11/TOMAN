@@ -42,7 +42,7 @@ Message signatures are destination-specific. Validators must not sign until thei
 - Emergency pause stops new locks, burns and message completions on that endpoint. Pausing one endpoint does not automatically pause its counterpart.
 - The current implementation does not prove source-chain finality, canonical event inclusion, source reorg safety, validator independence, validator key custody, or destination-chain security. Those require a separately reviewed light-client/proof-verifier or formal validator service with independent monitors, threshold key management, incident response and tested recovery procedures.
 - No bridge fee, relayer marketplace, automatic relayer reimbursement, message batching, optimistic challenge window, fraud-proof system, or multi-hop routing is implemented.
-- Deployment scripts and the MetaMask preflight UI have not yet been extended for bridge endpoints, wrapped-token initialization or cross-chain peer verification.
+- Standalone Foundry deployment scripts now deploy the wrapped token and one bridge endpoint per selected chain. The MetaMask preflight UI still does not automate multi-chain endpoint deployments, one-time wrapper binding, route/peer configuration or cross-chain verification.
 - Foundry fuzz/invariant tests, fork tests, independent security audit and live-chain integration tests are intentionally deferred to the final validation stage, as requested for this development pass.
 
 ## Deployment checklist (not a production approval)

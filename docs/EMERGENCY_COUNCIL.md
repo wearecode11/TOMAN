@@ -4,14 +4,15 @@
 
 Phase 5 introduces a separate 3-of-5 Emergency Council. Its signer set is independent of the five RedemptionController settlement signers. A normal TOMAN transfer, market swap, or third-party smart-contract call does not ask the Emergency Council for signatures.
 
-The council can only:
-- pause all TOMAN token movement;
-- unpause after a reviewed incident;
+The council can:
+- pause all TOMAN token movement and apply a reviewed unpause action;
 - temporarily freeze one address;
 - remove a temporary freeze directly or through an accepted on-chain appeal;
-- record a threshold-signed appeal decision.
+- record a threshold-signed appeal decision;
+- pause the TOMAN margin engine with 3-of-5 signatures;
+- set a short-lived margin settlement price after that market has tripped its circuit breaker, using a distinct EIP-712 action and the same 3-of-5 signer quorum.
 
-The council cannot mint or burn another user's TOMAN, transfer or seize anyone's balance, withdraw reserve assets, change reserve quantities, change oracle prices, modify redemption requests, or administer its own signer set.
+The council cannot mint or burn another user's TOMAN, transfer or seize anyone's balance, withdraw reserve assets, change reserve quantities or oracle source reports, change normal market configuration, modify redemption requests, or administer its own signer set. Its emergency margin price is a temporary settlement-only override, not an oracle report or a new market reference.
 
 ## 3-of-5 authorization
 
@@ -28,6 +29,14 @@ Signer rotation is controlled by the Emergency Council's DEFAULT_ADMIN_ROLE. In 
 Three signatures can pause or unpause the token, each action requiring a non-zero reason hash and fresh validity window. A global pause lasts at most 72 hours. After its deadline, the first token update automatically clears the expired pause before processing the transfer, and `isEffectivelyPaused()` reports the effective state. To continue a pause beyond 72 hours, a new 3-of-5 signature set with the next nonce is required. While paused, OpenZeppelin ERC20Pausable blocks token updates, including ordinary transfers and token mint/burn updates. A pause is a system-wide stop, not the normal operating mode.
 
 The Council holds the immediate 3-of-5 pause and unpause roles. TomanTimelock also holds those two token roles as a delayed governance recovery path if the council becomes unavailable. The deployer's temporary bootstrap pause roles are revoked during configuration. No individual operational wallet retains unilateral pause or unpause authority after deployment. If the pause has already expired, the Timelock or council may clear the expired state; no single operator can renew the emergency pause alone.
+
+## Margin-market emergency controls
+
+- `TomanEmergencyCouncil` can call `pauseMarginEngine` after 3-of-5 signatures. This blocks new position creation but does not disable position close or permissionless liquidation.
+- When `TomanMarginEngine` trips a market circuit breaker, the Council may set a market-specific emergency settlement price through `setMarginEmergencySettlementPrice`. The EIP-712 action binds the market ID, price, price expiry, a separate short signature deadline, a non-zero reason hash and the Council nonce.
+- The engine accepts this call only from its `EMERGENCY_SETTLEMENT_ROLE`, assigned to the Council at deployment. The settlement price expires no later than 24 hours after submission, remains visible through `emergencySettlementPrices(marketId)`, and is used only for health checks, closes and liquidations while the breaker is active. It cannot be used to open new positions.
+- The Council does not reset a circuit breaker or alter a normal price pair. Timelock governance must review the upstream feed, reset the breaker and seed a fresh oracle reference before trading can reopen.
+- The deployment verifier checks Council `PAUSER_ROLE`, `EMERGENCY_SETTLEMENT_ROLE`, and Timelock `UNPAUSER_ROLE` on the margin engine.
 
 ## Temporary account freeze
 
@@ -58,7 +67,7 @@ The Emergency Council has no permission to call this governance-only function. L
 ## Deployment roles
 
 The final deployment configuration:
-- grants `PAUSER_ROLE`, `UNPAUSER_ROLE` and `ACCOUNT_FREEZER_ROLE` to TomanEmergencyCouncil;
+- grants `PAUSER_ROLE`, `UNPAUSER_ROLE` and `ACCOUNT_FREEZER_ROLE` to TomanEmergencyCouncil on the token; on the margin engine, grants `PAUSER_ROLE` and `EMERGENCY_SETTLEMENT_ROLE` to the Council and reserves `UNPAUSER_ROLE` for Timelock;
 - grants only `PAUSER_ROLE` and `UNPAUSER_ROLE` to TomanTimelock for delayed recovery;
 - grants TomanEmergencyCouncil's admin role to TomanTimelock;
 - revokes the deployer's temporary PAUSER and UNPAUSER roles;
