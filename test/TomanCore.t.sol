@@ -112,22 +112,56 @@ contract TomanCoreTest is Test {
         _addBacking(10 ether, reportId);
     }
 
-    function testBackingCannotBeReducedBelowOutstandingSupply() public {
+    function testReserveDecreaseRecordsShortfallAndBlocksFurtherIssuance() public {
         _issueToAlice(100 ether);
 
-        vm.expectRevert(
-            abi.encodeWithSelector(
-                ReserveRegistry.InsufficientBackingAfterReduction.selector,
-                99.99 ether,
-                100 ether
-            )
-        );
         reserves.recordAssetDecrease(
             keccak256("reduce-too-far"),
             IRR_ID,
             10,
             keccak256("reduction-evidence")
         );
+
+        (uint256 recordedQuantity,,) = reserves.assetBalances(IRR_ID);
+        assertEq(recordedQuantity, 99_990, "the attested custody decrease must be recorded");
+        assertEq(reserves.verifiedBacking(), 99.99 ether);
+        assertEq(reserves.availableBacking(), 0, "under-backed supply must block new issuance");
+        assertFalse(reserves.isFullyBacked());
+    }
+
+    function testGovernanceCanTightenAssetHaircutDuringBackingShortfall() public {
+        _issueToAlice(100 ether);
+
+        reserves.configureAsset(
+            IRR_ID,
+            ReserveRegistry.AssetConfig({
+                kind: ReserveRegistry.AssetKind.Offchain,
+                assetAddress: address(0),
+                decimals: 0,
+                haircutBps: 500,
+                maxConcentrationBps: 10_000,
+                maxPriceAgeSeconds: 0,
+                maxReportAgeSeconds: 1 days,
+                maxQuantity: type(uint128).max,
+                maxEligibleValueIrrWad: type(uint256).max,
+                pricePairId: bytes32(0),
+                enabled: true
+            })
+        );
+
+        assertEq(reserves.verifiedBacking(), 95 ether);
+        assertEq(reserves.availableBacking(), 0);
+        assertFalse(reserves.isFullyBacked());
+    }
+
+    function testGovernanceCanLowerAggregateReserveCapBelowOutstandingSupply() public {
+        _issueToAlice(100 ether);
+
+        reserves.setAggregateReserveCap(90_000 ether);
+
+        assertEq(reserves.verifiedBacking(), 90 ether);
+        assertEq(reserves.availableBacking(), 0);
+        assertFalse(reserves.isFullyBacked());
     }
 
     function testRedemptionUsesThresholdSettlementSigners() public {
