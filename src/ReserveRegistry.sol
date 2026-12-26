@@ -245,7 +245,9 @@ contract ReserveRegistry is AccessControl {
             evidenceHash: evidenceHash
         });
 
-        _assertSolvent();
+        // Always record an independently attested custody movement. If eligible backing
+        // falls below supply, availableBacking() becomes zero and issuance fails closed;
+        // reverting the report would leave the old, overstated balance on-chain.
         emit AssetBalanceChanged(reportId, assetId, true, amount, proposed, evidenceHash, msg.sender);
     }
 
@@ -311,14 +313,17 @@ contract ReserveRegistry is AccessControl {
             evidenceHash: evidenceHash
         });
 
-        _assertSolvent();
+        // Reserve reporting must reflect the attested quantity even when the new snapshot
+        // reveals a shortfall. availableBacking() gates future issuance; it must not preserve
+        // an obsolete higher balance by reverting a truthful reconciliation.
         emit ReserveBalanceReconciled(
             reportId, assetId, previousQuantity, verifiedQuantity, observedAt, evidenceHash, msg.sender
         );
     }
 
     /// @notice Record reserve leaving custody or a verified downward reconciliation.
-    /// @dev The reduction is rejected if the remaining eligible assets no longer cover outstanding TOMAN.
+    /// @dev True custody reductions are never hidden by a solvency revert. A resulting shortfall
+    ///      drives availableBacking() to zero and prevents new issuance until backing is restored.
     function recordAssetDecrease(bytes32 reportId, bytes32 assetId, uint256 amount, bytes32 evidenceHash)
         external
         onlyRole(ATTESTOR_ROLE)
@@ -345,7 +350,6 @@ contract ReserveRegistry is AccessControl {
             evidenceHash: evidenceHash
         });
 
-        _assertSolvent();
         emit AssetBalanceChanged(reportId, assetId, false, amount, proposed, evidenceHash, msg.sender);
     }
 
