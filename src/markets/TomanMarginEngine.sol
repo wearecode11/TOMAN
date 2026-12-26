@@ -186,7 +186,15 @@ contract TomanMarginEngine is AccessControl, Pausable, ReentrancyGuard {
             config.maxOpenInterestWad == 0
         ) revert InvalidMarketConfig();
 
+        uint256 initialMarginBps = Math.mulDiv(BPS, BPS, config.maxLeverageBps);
+        if (config.maintenanceMarginBps >= initialMarginBps) revert InvalidMarketConfig();
+
         Market storage market = _markets[marketId];
+        if (
+            market.openInterestWad != 0 &&
+            market.config.pricePairId != bytes32(0) &&
+            market.config.pricePairId != config.pricePairId
+        ) revert InvalidMarketConfig();
         if (market.fundingUpdatedAt != 0) _accrueMarketFunding(market);
         else market.fundingUpdatedAt = uint64(block.timestamp);
 
