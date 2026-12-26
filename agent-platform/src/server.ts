@@ -447,6 +447,12 @@ export async function createAgentPlatform(
     res.json({ fleet: visibleFleet });
   }));
 
+  app.get("/v1/organizations/:id/fleet/my-assignments", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["fleet:driver:write"]);
+    const assignments = await fleet.getMyAssignments(req.principal!, routeParam(req, "id"));
+    res.json({ assignments });
+  }));
+
   app.post("/v1/organizations/:id/fleet/drivers", authenticated, asyncRoute(async (req, res) => {
     requireScopes(req, ["fleet:write"]);
     const body = fleetDriverRegistrationSchema.parse(req.body);
