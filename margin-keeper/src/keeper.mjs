@@ -12,7 +12,7 @@ import {
   getAddress
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
 const ABI = parseAbi([
@@ -78,6 +78,29 @@ function marketRefreshOutcome(receipt,marketId) {
     }
   }
   return {refreshed,circuitBreaker};
+}
+
+function liquidationOutcome(receipt,positionId,expectedTrader) {
+  const matches=[];
+  for(const entry of receipt.logs) {
+    if(entry.address.toLowerCase()!==engine.toLowerCase()) continue;
+    try {
+      const decoded=decodeEventLog({
+        abi:ABI,
+        data:entry.data,
+        topics:entry.topics,
+        strict:true
+      });
+      if(decoded.eventName!=="PositionLiquidated") continue;
+      if(decoded.args.positionId!==positionId) continue;
+      if(getAddress(decoded.args.trader)!==getAddress(expectedTrader)) continue;
+      if(getAddress(decoded.args.liquidator)==="0x0000000000000000000000000000000000000000") continue;
+      matches.push(decoded.args);
+    } catch {
+      // Ignore unrelated or malformed logs; only the exact engine event can confirm liquidation.
+    }
+  }
+  return {confirmed:matches.length===1,eventCount:matches.length,event:matches[0]};
 }
 async function sendAlert(webhook,payload) {
   if (!webhook) return;
@@ -552,15 +575,23 @@ async function scanAndRefresh() {
             });
             continue;
           }
-          pendingLiquidations.delete(positionKey);
           if(priorReceipt.status==="success") {
+            const outcome=liquidationOutcome(priorReceipt,id,position.owner);
+            if(!outcome.confirmed) {
+              log("critical","Successful liquidation receipt lacks one exact PositionLiquidated event; pending hash retained for manual reconciliation",{
+                positionId:positionKey,transactionHash:pendingHash,matchingEvents:outcome.eventCount
+              });
+              continue;
+            }
+            pendingLiquidations.delete(positionKey);
             lastLiquidationAttemptAt.delete(positionKey);
             executed++;
-            log("warn","Previously submitted liquidation confirmed",{
+            log("warn","Previously submitted liquidation confirmed by exact engine event",{
               positionId:positionKey,transactionHash:pendingHash,blockNumber:priorReceipt.blockNumber.toString(),
-              confirmations:finality.confirmations
+              confirmations:finality.confirmations,liquidator:outcome.event.liquidator
             });
           } else {
+            pendingLiquidations.delete(positionKey);
             lastLiquidationAttemptAt.set(positionKey,Date.now());
             log("error","Previously submitted liquidation reverted; retry cooldown started",{
               positionId:positionKey,transactionHash:pendingHash,blockNumber:priorReceipt.blockNumber.toString(),
@@ -675,18 +706,27 @@ async function scanAndRefresh() {
             });
             continue;
           }
-          pendingLiquidations.delete(positionKey);
           if(receipt.status!=="success") {
+            pendingLiquidations.delete(positionKey);
             lastLiquidationAttemptAt.set(positionKey,Date.now());
             await saveKeeperState();
             throw new Error("Liquidation transaction reverted; retry cooldown started");
           }
+          const outcome=liquidationOutcome(receipt,id,position.owner);
+          if(!outcome.confirmed) {
+            await saveKeeperState();
+            log("critical","Successful liquidation receipt lacks one exact PositionLiquidated event; pending hash retained for manual reconciliation",{
+              positionId:positionKey,transactionHash:hash,matchingEvents:outcome.eventCount
+            });
+            continue;
+          }
+          pendingLiquidations.delete(positionKey);
           lastLiquidationAttemptAt.delete(positionKey);
           await saveKeeperState();
           executed++;
-          log("warn","Position liquidation confirmed",{
+          log("warn","Position liquidation confirmed by exact engine event",{
             positionId:positionKey,transactionHash:hash,blockNumber:receipt.blockNumber.toString(),
-            confirmations:finality.confirmations
+            confirmations:finality.confirmations,liquidator:outcome.event.liquidator
           });
         } catch(error) {
           log("error","Liquidation execution failed",{positionId:positionKey,error:String(error)});
@@ -706,14 +746,37 @@ let stopping=false;
 process.on("SIGINT",()=>{stopping=true;log("info","SIGINT received; stopping after current scan");});
 process.on("SIGTERM",()=>{stopping=true;log("info","SIGTERM received; stopping after current scan");});
 
-do {
-  try {
-    await scanAndRefresh();
-  } catch(error) {
-    log("error","Margin scan failed",{error:String(error)});
+const keeperLockPath=keeperStatePath+".lock";
+let keeperLockHandle;
+try {
+  await mkdir(dirname(keeperStatePath),{recursive:true});
+  keeperLockHandle=await open(keeperLockPath,"wx",0o600);
+  await keeperLockHandle.writeFile(JSON.stringify({pid:process.pid,startedAt:new Date().toISOString()}));
+  await keeperLockHandle.sync();
+} catch(error) {
+  await keeperLockHandle?.close().catch(()=>undefined);
+  if(error?.code==="EEXIST") {
+    throw new Error("Another TOMAN margin keeper already owns this journal lock: "+keeperLockPath+
+      ". Verify the owner process before removing a stale lock.");
   }
-  if(once||stopping) break;
-  await new Promise(resolve=>setTimeout(resolve,pollInterval));
-} while(!stopping);
+  throw error;
+}
+
+try {
+  do {
+    try {
+      await scanAndRefresh();
+    } catch(error) {
+      log("error","Margin scan failed",{error:String(error)});
+    }
+    if(once||stopping) break;
+    await new Promise(resolve=>setTimeout(resolve,pollInterval));
+  } while(!stopping);
+} finally {
+  await keeperLockHandle.close();
+  await unlink(keeperLockPath).catch(error=>{
+    log("error","Unable to remove margin keeper lock file",{lockPath:keeperLockPath,error:String(error)});
+  });
+}
 
 log("info","Margin keeper stopped");
