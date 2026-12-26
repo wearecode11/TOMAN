@@ -513,6 +513,16 @@ export class TomanBridgeSdk {
     return this.relayerRequest(baseUrl, apiToken, "POST", "/v1/relay", { messageId });
   }
 
+  /// @notice Operator-only recovery request after reviewing a definitively reverted destination transaction.
+  async requeueRelayerMessage(
+    baseUrl: string,
+    apiToken: string,
+    messageId: Hex
+  ): Promise<unknown> {
+    bytes32(messageId);
+    return this.relayerRequest(baseUrl, apiToken, "POST", "/v1/requeue", { messageId });
+  }
+
   private async relayerRequest(
     baseUrl: string,
     apiToken: string,

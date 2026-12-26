@@ -55,5 +55,6 @@ The SDK exposes server-side helpers for the companion relayer:
 - `listRelayerPending(baseUrl, apiToken)`
 - `submitApprovalToRelayer(baseUrl, apiToken, messageId, approval)`
 - `requestRelayerTransaction(baseUrl, apiToken, messageId)`
+- `requeueRelayerMessage(baseUrl, apiToken, messageId)` — operator recovery only after reviewing a destination transaction that has definitively reverted.
 
 The approval helper checks signature recovery and validator membership before posting. The relayer independently verifies them against its destination RPC. Keep the bearer token in trusted server-side code or a secret manager; never embed it in a public browser bundle. HTTPS is required outside localhost.
