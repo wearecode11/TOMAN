@@ -9,6 +9,7 @@ import type { AgentNotification } from "../src/notifications.ts";
 import { WorkflowService, type WorkflowRecord } from "../src/workflows.ts";
 import type { AgentAuditEvent, Principal } from "../src/types.ts";
 import { pendingApprovalDigest } from "../src/approvals.ts";
+import { OrganizationAccessService } from "../src/organizations.ts";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const encryptionKey = "ab".repeat(32);
@@ -278,8 +279,8 @@ test("PostgreSQL A2A callback inbox is encrypted, atomic, replay-safe and monoto
 }, async (t) => {
   if (!databaseUrl) return;
   const admin = new Pool({ connectionString: databaseUrl, max: 2 });
-  const firstStore = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: encryptionKey });
-  const secondStore = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: encryptionKey });
+  const firstStore = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: orgEncryptionKey });
+  const secondStore = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: orgEncryptionKey });
   const tenantId = "pg-a2a-tenant";
   const ownerId = "pg-a2a-owner";
   const delegationId = randomUUID();
@@ -711,8 +712,8 @@ test("PostgreSQL A2A submission journal is encrypted, owner-scoped and single-wr
 }, async (t) => {
   if (!databaseUrl) return;
   const admin = new Pool({ connectionString: databaseUrl, max: 2 });
-  const firstStore = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: encryptionKey });
-  const secondStore = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: encryptionKey });
+  const firstStore = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: orgEncryptionKey });
+  const secondStore = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: orgEncryptionKey });
   const tenantId = "pg-a2a-submission-tenant";
   const ownerId = "pg-a2a-submission-owner";
   const attemptId = randomUUID();
@@ -775,8 +776,8 @@ test("PostgreSQL owner-key rotation is atomic, preserves encrypted history and r
 }, async (t) => {
   if (!databaseUrl) return;
   const admin = new Pool({ connectionString: databaseUrl, max: 2 });
-  const firstStore = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: encryptionKey });
-  const secondStore = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: encryptionKey });
+  const firstStore = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: orgEncryptionKey });
+  const secondStore = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: orgEncryptionKey });
   const tenantId = "pg-a2a-key-rotation-tenant";
   const ownerId = "pg-a2a-key-rotation-owner";
   const oldKeyId = randomUUID();
@@ -1011,7 +1012,7 @@ test("PostgreSQL shipment tracking encrypts records and commits event plus audit
 }, async (t) => {
   if (!databaseUrl) return;
   const admin = new Pool({ connectionString: databaseUrl, max: 2 });
-  const store = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: encryptionKey });
+  const store = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: orgEncryptionKey });
   const tenantId = "logistics-pg-tenant";
   const ownerId = "logistics-pg-owner";
   const shipmentId = "logistics-pg-" + randomUUID();
@@ -1083,16 +1084,7 @@ test("PostgreSQL shipment tracking encrypts records and commits event plus audit
   assert.equal(final?.events.length, 2);
 });
 
-import assert from "node:assert/strict";
-import test from "node:test";
-import { randomUUID } from "node:crypto";
-import { Pool } from "pg";
-import { PostgresAgentStore } from "../src/store.ts";
-import { OrganizationAccessService } from "../src/organizations.ts";
-import type { AgentAuditEvent, Principal } from "../src/types.ts";
-
-const databaseUrl = process.env.TEST_DATABASE_URL;
-const encryptionKey = "ef".repeat(32);
+const orgEncryptionKey = "ef".repeat(32);
 
 test("PostgreSQL organization records are encrypted and role revisions are audited with atomic CAS", {
   skip: !databaseUrl
@@ -1105,8 +1097,8 @@ test("PostgreSQL organization records are encrypted and role revisions are audit
     roles: []
   };
   const admin = new Pool({ connectionString: databaseUrl, max: 2 });
-  const first = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: encryptionKey });
-  const second = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: encryptionKey });
+  const first = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: orgEncryptionKey });
+  const second = new PostgresAgentStore({ connectionString: databaseUrl, encryptionKeyHex: orgEncryptionKey });
   let organizationId: string | undefined;
   t.after(async () => {
     await Promise.allSettled([first.close(), second.close()]);
