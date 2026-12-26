@@ -4,7 +4,6 @@ import { randomUUID } from "node:crypto";
 import { MemoryAgentStore } from "../src/store.ts";
 import {
   OrganizationAccessService,
-  type OrganizationRole
 } from "../src/organizations.ts";
 import type { Principal } from "../src/types.ts";
 import type { ShipmentTrackingSnapshot } from "../src/logistics.ts";
