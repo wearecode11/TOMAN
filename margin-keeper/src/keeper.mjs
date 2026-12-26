@@ -1,0 +1,242 @@
+import {
+  createPublicClient,
+  createWalletClient,
+  defineChain,
+  formatUnits,
+  http,
+  isAddress,
+  parseAbi,
+  getAddress
+} from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+
+const ABI = parseAbi([
+  "function nextPositionId() view returns (uint256)",
+  "function positions(uint256 positionId) view returns (address owner,bytes32 marketId,bool isLong,bool active,uint64 openedAt,uint256 collateralWad,uint256 notionalWad,uint256 baseSizeWad,uint256 entryPriceWad,uint256 fundingIndexAtOpenWad,uint256 reservedProfitWad)",
+  "function getPositionHealth(uint256 positionId) view returns (uint256 equityWad,uint256 maintenanceMarginWad,bool liquidatable,uint256 markPriceWad)",
+  "function liquidatePosition(uint256 positionId) returns (uint256 ownerPayoutWad)",
+  "function refreshMarketPrice(bytes32 marketId) returns (bool accepted)",
+  "event PositionLiquidated(uint256 indexed positionId,address indexed trader,address indexed liquidator,uint256 markPriceWad,uint256 liquidatorRewardWad,uint256 ownerPayoutWad)",
+  "event MarketCircuitBreakerTriggered(bytes32 indexed marketId,uint256 previousPriceWad,uint256 proposedPriceWad,uint256 deviationBps)"
+]);
+
+function required(name) {
+  const value = process.env[name]?.trim();
+  if (!value) throw new Error("Missing required environment variable " + name);
+  return value;
+}
+function boolEnv(name, fallback=false) {
+  const value = process.env[name]?.trim().toLowerCase();
+  if (!value) return fallback;
+  if (["true","1","yes"].includes(value)) return true;
+  if (["false","0","no"].includes(value)) return false;
+  throw new Error(name + " must be true or false");
+}
+function positiveInt(value, name, fallback) {
+  if (value === undefined || value === null || value === "") return fallback;
+  if (!/^\d+$/.test(value)) throw new Error(name + " must be a positive integer");
+  const parsed=Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) throw new Error(name + " must be a positive safe integer");
+  return parsed;
+}
+function log(level,message,fields={}) {
+  process.stdout.write(JSON.stringify({
+    time:new Date().toISOString(),level,message,...fields
+  })+"\n");
+}
+function toman(value) {
+  return formatUnits(value,18);
+}
+async function sendAlert(webhook,payload) {
+  if (!webhook) return;
+  const response=await fetch(webhook,{
+    method:"POST",
+    headers:{"content-type":"application/json"},
+    body:JSON.stringify(payload),
+    signal:AbortSignal.timeout(10000)
+  });
+  if (!response.ok) throw new Error("Alert webhook returned HTTP "+response.status);
+}
+
+const rpcUrl=required("DOTONE_RPC_URL");
+const chainId=positiveInt(process.env.DOTONE_CHAIN_ID,"DOTONE_CHAIN_ID",505);
+const engineAddressRaw=required("TOMAN_MARGIN_ENGINE_ADDRESS");
+if (!isAddress(engineAddressRaw)) throw new Error("TOMAN_MARGIN_ENGINE_ADDRESS is invalid");
+const engine=getAddress(engineAddressRaw);
+const chain=defineChain({
+  id:chainId,
+  name:"TOMAN configured EVM chain",
+  nativeCurrency:{name:"Native gas token",symbol:"GAS",decimals:18},
+  rpcUrls:{default:{http:[rpcUrl]}}
+});
+const publicClient=createPublicClient({chain,transport:http(rpcUrl)});
+const marketIds=(process.env.TOMAN_MARGIN_MARKET_IDS||"")
+  .split(",").map(x=>x.trim()).filter(Boolean);
+for(const id of marketIds) {
+  if(!/^0x[0-9a-fA-F]{64}$/.test(id)) throw new Error("Invalid market ID in TOMAN_MARGIN_MARKET_IDS: "+id);
+}
+const refreshMarkets=boolEnv("REFRESH_MARKET_PRICES",false);
+const executeLiquidations=boolEnv("EXECUTE_LIQUIDATIONS",false);
+const webhook=process.env.ALERT_WEBHOOK_URL?.trim()||"";
+if(webhook && !/^https:\/\//i.test(webhook)) throw new Error("ALERT_WEBHOOK_URL must use HTTPS");
+const pollInterval=positiveInt(process.env.POLL_INTERVAL_MS,"POLL_INTERVAL_MS",30000);
+if(pollInterval<5000) throw new Error("POLL_INTERVAL_MS must be at least 5000ms");
+const startId=BigInt(positiveInt(process.env.POSITION_SCAN_START_ID,"POSITION_SCAN_START_ID",1));
+const configuredEnd=process.env.POSITION_SCAN_END_ID?.trim()||"";
+if(configuredEnd && !/^\d+$/.test(configuredEnd)) throw new Error("POSITION_SCAN_END_ID must be an integer");
+const maxScan=positiveInt(process.env.MAX_POSITION_SCAN,"MAX_POSITION_SCAN",5000);
+if(maxScan>50000) throw new Error("MAX_POSITION_SCAN may not exceed 50000");
+const once=process.argv.includes("--once");
+
+let walletClient;
+if(executeLiquidations) {
+  const privateKey=required("PRIVATE_KEY");
+  const account=privateKeyToAccount(privateKey);
+  walletClient=createWalletClient({account,chain,transport:http(rpcUrl)});
+  log("warn","LIQUIDATION EXECUTION ENABLED",{account:account.address,engine,chainId});
+} else {
+  log("info","Starting in monitoring-only mode. No transactions will be submitted.",{engine,chainId});
+}
+if(refreshMarkets && !walletClient) {
+  throw new Error("REFRESH_MARKET_PRICES requires EXECUTE_LIQUIDATIONS=true and a configured PRIVATE_KEY; leave it false for read-only mode");
+}
+
+async function scanAndRefresh() {
+  const startedAt=Date.now();
+  let refreshed=0;
+  let active=0;
+  let healthy=0;
+  let liquidatable=0;
+  let unavailable=0;
+  let executed=0;
+  let nextId;
+
+  if(refreshMarkets) {
+    for(const marketId of marketIds) {
+      try {
+        const hash=await walletClient.writeContract({
+          address:engine,abi:ABI,functionName:"refreshMarketPrice",args:[marketId]
+        });
+        const receipt=await publicClient.waitForTransactionReceipt({hash});
+        if(receipt.status!=="success") throw new Error("refreshMarketPrice transaction reverted");
+        refreshed++;
+        log("info","Market reference refreshed",{marketId,transactionHash:hash,blockNumber:receipt.blockNumber.toString()});
+      } catch(error) {
+        log("error","Market reference refresh failed",{marketId,error:String(error)});
+      }
+    }
+  }
+
+  nextId=await publicClient.readContract({address:engine,abi:ABI,functionName:"nextPositionId"});
+  const lastId=configuredEnd ? BigInt(configuredEnd) : nextId-1n;
+  if(lastId<startId) {
+    log("info","No positions in configured scan range",{startId:startId.toString(),lastId:lastId.toString()});
+  } else {
+    const count=lastId-startId+1n;
+    if(count>BigInt(maxScan)) {
+      throw new Error(
+        "Scan range contains "+count+" positions, above MAX_POSITION_SCAN="+maxScan+
+        ". Configure a smaller POSITION_SCAN_START_ID / POSITION_SCAN_END_ID shard."
+      );
+    }
+    for(let id=startId;id<=lastId;id++) {
+      let position;
+      try {
+        position=await publicClient.readContract({
+          address:engine,abi:ABI,functionName:"positions",args:[id]
+        });
+      } catch(error) {
+        unavailable++;
+        log("warn","Position read failed",{positionId:id.toString(),error:String(error)});
+        continue;
+      }
+      if(!position.active) continue;
+      active++;
+      const marketId=position.marketId;
+      if(marketIds.length && !marketIds.some(x=>x.toLowerCase()===marketId.toLowerCase())) continue;
+
+      let health;
+      try {
+        health=await publicClient.readContract({
+          address:engine,abi:ABI,functionName:"getPositionHealth",args:[id]
+        });
+      } catch(error) {
+        unavailable++;
+        log("error","Position health unavailable; no liquidation will be attempted",{
+          positionId:id.toString(),owner:position.owner,marketId,error:String(error)
+        });
+        continue;
+      }
+
+      if(!health.liquidatable) {
+        healthy++;
+        continue;
+      }
+
+      liquidatable++;
+      const alert={
+        type:"toman.margin.position_liquidatable",
+        chainId,
+        engine,
+        positionId:id.toString(),
+        owner:position.owner,
+        marketId,
+        direction:position.isLong?"long":"short",
+        notionalWad:position.notionalWad.toString(),
+        equityWad:health.equityWad.toString(),
+        maintenanceMarginWad:health.maintenanceMarginWad.toString(),
+        markPriceWad:health.markPriceWad.toString(),
+        executionEnabled:executeLiquidations,
+        observedAt:new Date().toISOString()
+      };
+      log("critical","Position is below its maintenance margin",{
+        ...alert,
+        equityToman:toman(health.equityWad),
+        maintenanceToman:toman(health.maintenanceMarginWad)
+      });
+      try {
+        await sendAlert(webhook,alert);
+      } catch(error) {
+        log("error","Alert webhook failed",{positionId:id.toString(),error:String(error)});
+      }
+
+      if(executeLiquidations) {
+        try {
+          const hash=await walletClient.writeContract({
+            address:engine,abi:ABI,functionName:"liquidatePosition",args:[id]
+          });
+          const receipt=await publicClient.waitForTransactionReceipt({hash});
+          if(receipt.status!=="success") throw new Error("Liquidation transaction reverted");
+          executed++;
+          log("warn","Position liquidation confirmed",{
+            positionId:id.toString(),transactionHash:hash,blockNumber:receipt.blockNumber.toString()
+          });
+        } catch(error) {
+          log("error","Liquidation execution failed",{positionId:id.toString(),error:String(error)});
+        }
+      }
+    }
+  }
+
+  log("info","Margin scan completed",{
+    chainId,engine,refreshed,active,healthy,liquidatable,unavailable,executed,
+    elapsedMs:Date.now()-startedAt,
+    nextPositionId:nextId?.toString()
+  });
+}
+
+let stopping=false;
+process.on("SIGINT",()=>{stopping=true;log("info","SIGINT received; stopping after current scan");});
+process.on("SIGTERM",()=>{stopping=true;log("info","SIGTERM received; stopping after current scan");});
+
+do {
+  try {
+    await scanAndRefresh();
+  } catch(error) {
+    log("error","Margin scan failed",{error:String(error)});
+  }
+  if(once||stopping) break;
+  await new Promise(resolve=>setTimeout(resolve,pollInterval));
+} while(!stopping);
+
+log("info","Margin keeper stopped");

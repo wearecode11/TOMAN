@@ -1,0 +1,45 @@
+# TOMAN Margin Keeper
+
+A small Node.js service that scans Stage 10 isolated positions and reports positions whose on-chain health is below maintenance margin. It can optionally submit the protocol's permissionless liquidation transaction, but it is **monitor-only by default**.
+
+## Install and configure
+
+```sh
+cd margin-keeper
+npm install
+cp .env.example .env
+```
+
+Set `DOTONE_RPC_URL`, `DOTONE_CHAIN_ID` and the verified `TOMAN_MARGIN_ENGINE_ADDRESS`. The process does not need a private key for read-only monitoring.
+
+## Monitoring-only (default)
+
+```sh
+npm run once
+npm start
+```
+
+- Scans active position IDs between `POSITION_SCAN_START_ID` and `POSITION_SCAN_END_ID`; if no end is supplied it scans through `nextPositionId - 1`.
+- Refuses a scan range above `MAX_POSITION_SCAN` instead of silently skipping older positions. Run multiple shards with non-overlapping start/end ranges for larger deployments.
+- Reads each active position and calls `getPositionHealth`. It never infers liquidation from an off-chain price or local approximation.
+- Emits structured JSON logs and optionally sends an HTTPS webhook event to `ALERT_WEBHOOK_URL`.
+- If a market circuit breaker has no valid emergency settlement price, health reads revert; the keeper records the unavailable status and deliberately does not attempt liquidation.
+
+## Explicit transaction mode
+
+To submit liquidations, set both:
+- `EXECUTE_LIQUIDATIONS=true`
+- `PRIVATE_KEY` to a dedicated funded keeper EOA loaded through the process environment or secret manager.
+
+The process checks on-chain health before every liquidation; the contract repeats the maintenance-margin check atomically. Use a dedicated key with only the gas funds required for keeper operations. Do not store the private key in Git or a committed `.env`. Keep the flag false for monitoring-only.
+
+Optionally set `REFRESH_MARKET_PRICES=true` and `TOMAN_MARGIN_MARKET_IDS` to submit `refreshMarketPrice` for explicitly named markets before each scan. This can trip a market circuit breaker when the observed price deviates too far from the prior reference. Do not enable this casually or run it on a production system until oracle and emergency settlement operations have been reviewed.
+
+## Important boundaries
+
+- This keeper is a simple polling process, not a high-availability service. Run redundant instances with separate RPC providers, alerting and monitoring before production.
+- No transaction is submitted unless `EXECUTE_LIQUIDATIONS=true` and a private key is provided.
+- It does not configure or change any market, oracle pair, leverage, margin, insurance, breaker, settlement price or governance role.
+- A liquidation attempt may revert if the position becomes healthy before mining, the market price is unavailable, the market is paused in a future implementation, the account lacks gas, or RPC/chain conditions change.
+- Market refresh is opt-in. A circuit breaker stops new risk and requires a short-lived Timelock-set emergency settlement price for controlled close/liquidation until governance reviews and resets the market.
+- No keeper execution tests, load tests, failover tests or production incident exercises are included in this development pass; they are deferred to final validation.
