@@ -149,6 +149,9 @@ if(maxScan>50000) throw new Error("MAX_POSITION_SCAN may not exceed 50000");
 const once=process.argv.includes("--once");
 
 let keeperState={
+  version:1,
+  chainId,
+  engine,
   pendingLiquidations:{},
   lastLiquidationAttemptAt:{},
   lastAlertAt:{},
@@ -160,6 +163,9 @@ try {
   const parsed=JSON.parse(raw);
   if(!parsed||typeof parsed!=="object"||Array.isArray(parsed)) {
     throw new Error("Keeper state must be a JSON object");
+  }
+  if(parsed.version!==undefined&&parsed.version!==1) {
+    throw new Error("Unsupported margin keeper state version");
   }
   const pending=parsed.pendingLiquidations??{};
   const attempts=parsed.lastLiquidationAttemptAt??{};
@@ -176,6 +182,21 @@ try {
     if(!value||typeof value!=="object"||Array.isArray(value)) {
       throw new Error(name+" must be an object");
     }
+  }
+  if(parsed.chainId!==undefined&&parsed.chainId!==chainId) {
+    throw new Error("Margin keeper journal belongs to a different chain ID");
+  }
+  if(parsed.engine!==undefined) {
+    if(typeof parsed.engine!=="string"||!isAddress(parsed.engine)||getAddress(parsed.engine)!==engine) {
+      throw new Error("Margin keeper journal belongs to a different engine address");
+    }
+  }
+  if(parsed.version===1&&(parsed.chainId===undefined||parsed.engine===undefined)) {
+    throw new Error("Version 1 margin keeper journal is missing its chain/engine identity");
+  }
+  if(parsed.version===undefined&&Object.keys(pending).length>0&&
+    (parsed.chainId===undefined||parsed.engine===undefined)) {
+    throw new Error("Legacy journal has pending liquidation hashes but no chain/engine identity; reconcile or archive it manually before startup");
   }
   for(const [positionId,hash] of Object.entries(pending)) {
     if(!/^\d+$/.test(positionId)||typeof hash!=="string"||!/^0x[0-9a-fA-F]{64}$/.test(hash)) {
@@ -195,6 +216,9 @@ try {
     }
   }
   keeperState={
+    version:1,
+    chainId,
+    engine,
     pendingLiquidations:pending,
     lastLiquidationAttemptAt:attempts,
     lastAlertAt:sent,
@@ -213,6 +237,8 @@ let stateSaving=Promise.resolve();
 async function saveKeeperState() {
   const snapshot=JSON.stringify({
     version:1,
+    chainId,
+    engine,
     pendingLiquidations:Object.fromEntries(pendingLiquidations),
     lastLiquidationAttemptAt:Object.fromEntries(lastLiquidationAttemptAt),
     lastAlertAt:Object.fromEntries(lastAlertAt),

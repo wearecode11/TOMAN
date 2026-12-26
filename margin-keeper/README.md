@@ -22,7 +22,7 @@ npm start
 - Scans active position IDs between `POSITION_SCAN_START_ID` and `POSITION_SCAN_END_ID`; if no end is supplied it scans through `nextPositionId - 1`.
 - Refuses a scan range above `MAX_POSITION_SCAN` instead of silently skipping older positions. Run multiple shards with non-overlapping start/end ranges for larger deployments.
 - Reads each active position and calls `getPositionHealth`. It never infers liquidation from an off-chain price or local approximation.
-- Emits structured JSON logs and optionally sends an HTTPS webhook event to `ALERT_WEBHOOK_URL`. Successful delivery cooldowns and exponential retry backoff for failed webhook calls are persisted in the keeper journal, so restarts do not reset alert retry pressure.
+- Emits structured JSON logs and optionally sends an HTTPS webhook event to `ALERT_WEBHOOK_URL`. Successful delivery cooldowns and exponential retry backoff for failed webhook calls are persisted in the keeper journal, so restarts do not reset alert retry pressure. The journal is versioned and bound to the configured Chain ID and engine address; mismatched state fails startup. Legacy files without identity metadata can migrate only when no liquidation transaction is pending.
 - If a market circuit breaker has no valid emergency settlement price, health reads revert; the keeper records the unavailable status and deliberately does not attempt liquidation.
 
 ## Explicit transaction mode
