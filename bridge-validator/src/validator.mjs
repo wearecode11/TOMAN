@@ -83,7 +83,8 @@ if(finalityMode==="confirmations"&&(minConfirmations<1||minConfirmations>100000)
 const startBlock=BigInt(int(req("START_BLOCK"),"START_BLOCK",0));
 const pollMs=int(process.env.POLL_INTERVAL_MS,"POLL_INTERVAL_MS",10000);
 const rangeSize=int(process.env.MAX_BLOCK_RANGE,"MAX_BLOCK_RANGE",1000);
-if(pollMs<3000||pollMs>300000||rangeSize<1||rangeSize>10000)throw new Error("Invalid polling or scan-range configuration");
+const policyRetryMs=int(process.env.POLICY_RETRY_MS,"POLICY_RETRY_MS",300000);
+if(pollMs<3000||pollMs>300000||rangeSize<1||rangeSize>10000||policyRetryMs<30000||policyRetryMs>86400000)throw new Error("Invalid polling, policy retry or scan-range configuration");
 const statePath=resolve(process.env.VALIDATOR_STATE_PATH||"./.state/validator.json");
 const bind=process.env.VALIDATOR_BIND||"127.0.0.1";
 const port=int(process.env.VALIDATOR_PORT,"VALIDATOR_PORT",8791);
@@ -291,7 +292,7 @@ async function verifyAndSign(m,id,ref){
   const recheck=await source.getBlock({blockNumber:bn});
   if(recheck.hash?.toLowerCase()!==bh||finalityBlock<bn)throw new Error("Source block changed during finality check");
   if(m.validUntil<=BigInt(Math.floor(Date.now()/1000)))throw new PolicyError("expired","Bridge message expired after source finality verification");
-  if(exceedsRouteCap)throw new PolicyError("route_cap","Message exceeds route transfer cap");
+  if(exceedsRouteCap)throw new PolicyError("route_cap","Message exceeds route transfer cap",Date.now()+policyRetryMs);
   const [processed,member]=await Promise.all([
     destination.readContract({address:destinationBridge,abi:DST_ABI,functionName:"processedMessages",args:[id]}),
     destination.readContract({address:destinationBridge,abi:DST_ABI,functionName:"validators",args:[validator]})
@@ -369,7 +370,7 @@ async function processEvent(entry){
   }catch(error){
     const policy=error instanceof PolicyError;
     const status=policy
-      ? error.code==="daily"?"deferred":error.code==="processed"||error.code==="nonce"?"processed":error.code==="expired"?"expired":"rejected"
+      ? error.code==="daily"||error.code==="route_cap"?"deferred":error.code==="processed"||error.code==="nonce"?"processed":error.code==="expired"?"expired":"rejected"
       : "verification_pending";
     const record={message:toJson(m),source:ref,status};
     if(policy){
@@ -401,9 +402,9 @@ async function retryPendingMessages(){
       log("info","Previously pending message now verified and signed",{messageId:id});
     }catch(error){
       if(error instanceof PolicyError){
-        if(error.code==="daily"){
+        if(error.code==="daily"||error.code==="route_cap"){
           item.status="deferred";
-          item.retryAt=error.retryAt||Date.now()+pollMs;
+          item.retryAt=error.retryAt||Date.now()+policyRetryMs;
           item.policyCode=error.code;
           item.policyReason=error.message;
         }else{
