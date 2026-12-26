@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
+import { createHash, createHmac, generateKeyPairSync, randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { PostgresAgentJobQueue } from "../src/jobs.ts";
 import { PostgresAgentStore } from "../src/store.ts";
@@ -10,6 +10,7 @@ import { WorkflowService, type WorkflowRecord } from "../src/workflows.ts";
 import type { AgentAuditEvent, Principal } from "../src/types.ts";
 import { pendingApprovalDigest } from "../src/approvals.ts";
 import { OrganizationAccessService } from "../src/organizations.ts";
+import { CarrierWebhookService } from "../src/carrier-webhooks.ts";
 import { FleetService } from "../src/fleet.ts";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -1330,4 +1331,84 @@ test("PostgreSQL fleet assignment acceptance atomically updates shipment, driver
   }), /SHIPMENT_ACCESS_DENIED/);
   const unchanged = await store.get<typeof snapshot>(tenantId, ownerId, "shipment-tracking", shipmentId);
   assert.equal(unchanged?.status, "pickup_confirmed");
+});
+
+
+test("PostgreSQL carrier webhook payloads are encrypted, replay-safe and reviewable with atomic Audit", {
+  skip: !databaseUrl
+}, async (t) => {
+  if (!databaseUrl) return;
+  const tenantId = "pg-carrier-webhook-" + randomUUID();
+  const secretHex = "64".repeat(32);
+  const adminUser: Principal = {
+    tenantId, subject: "carrier-review-admin",
+    scopes: ["organizations:create", "carrier:webhooks:review"], roles: []
+  };
+  const admin = new Pool({ connectionString: databaseUrl, max: 2 });
+  const store = new PostgresAgentStore({
+    connectionString: databaseUrl, encryptionKeyHex: "68".repeat(32)
+  });
+  t.after(async () => {
+    await store.close();
+    await admin.query("DELETE FROM toman_agent_audit WHERE tenant_id=$1", [tenantId]);
+    await admin.query("DELETE FROM toman_agent_records WHERE tenant_id=$1", [tenantId]);
+    await admin.end();
+  });
+  await store.initialize();
+  const organizations = new OrganizationAccessService(store);
+  const organization = await organizations.create(adminUser, "PostgreSQL Carrier Webhook");
+  const ingress = new CarrierWebhookService(store, {
+    TOMAN_CARRIER_WEBHOOK_CONFIG_JSON: JSON.stringify([{
+      providerId: "pg-carrier", tenantId, organizationId: organization.id, secretHex,
+      maxSkewSeconds: 300
+    }])
+  } as NodeJS.ProcessEnv);
+  const body = Buffer.from(JSON.stringify({
+    externalReference: "carrier-ref-001", reportedStatus: "delivered",
+    occurredAt: new Date().toISOString()
+  }));
+  const eventId = "pg-event-" + randomUUID();
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const signature = "sha256=" + createHmac("sha256", Buffer.from(secretHex, "hex"))
+    .update(timestamp + "." + eventId + ".", "utf8").update(body).digest("hex");
+  const headers = { eventId, timestamp, signature };
+  const received = await ingress.verifyAndQuarantine("pg-carrier", body, headers);
+  assert.equal(received.duplicate, false);
+  assert.equal(received.webhook.status, "pending_review");
+  assert.equal(received.webhook.authoritativeTimeline, "not_appended");
+  const duplicate = await ingress.verifyAndQuarantine("pg-carrier", body, headers);
+  assert.equal(duplicate.duplicate, true);
+
+  const stored = await admin.query(
+    `SELECT payload_ciphertext,payload_iv,payload_tag,record_revision
+     FROM toman_agent_records
+     WHERE tenant_id=$1 AND owner_id='__toman_carrier_webhook__'
+       AND record_kind='carrier-webhook-quarantine' AND record_id=$2`,
+    [tenantId, received.webhook.id]
+  );
+  assert.equal(stored.rowCount, 1);
+  const encrypted = stored.rows[0]!.payload_ciphertext as Buffer;
+  assert.ok(encrypted.length > 0);
+  assert.equal(encrypted.includes(body), false, "raw provider payload must not be stored in plaintext");
+  assert.equal(Number(stored.rows[0]!.record_revision), 1);
+
+  const reviewed = await ingress.review(
+    adminUser, organization.id, received.webhook.id, "accepted_for_mapping", "ab".repeat(32)
+  );
+  assert.equal(reviewed.status, "accepted_for_mapping");
+  assert.equal(reviewed.authoritativeTimeline, "not_appended");
+  const updated = await admin.query(
+    `SELECT record_revision FROM toman_agent_records
+     WHERE tenant_id=$1 AND owner_id='__toman_carrier_webhook__'
+       AND record_kind='carrier-webhook-quarantine' AND record_id=$2`,
+    [tenantId, received.webhook.id]
+  );
+  assert.equal(Number(updated.rows[0]!.record_revision), 2);
+  const audit = await admin.query(
+    "SELECT event_type FROM toman_agent_audit WHERE tenant_id=$1 AND target_id=$2 ORDER BY created_at",
+    [tenantId, received.webhook.id]
+  );
+  assert.deepEqual(audit.rows.map((row) => row.event_type), [
+    "carrier.webhook.quarantined", "carrier.webhook.review.accepted_for_mapping"
+  ]);
 });
