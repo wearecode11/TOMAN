@@ -107,6 +107,7 @@ contract ReserveRegistry is AccessControl {
     error StalePrice(bytes32 pairId, uint64 observedAt);
     error StaleReserveReport(bytes32 assetId, uint64 updatedAt, uint32 maxAgeSeconds);
     error FutureReserveReport(bytes32 assetId, uint64 observedAt);
+    error OutOfOrderReserveReport(bytes32 assetId, uint64 previousObservedAt, uint64 observedAt);
     error AssetDisabled(bytes32 assetId);
     error AssetQuantityCapExceeded(bytes32 assetId, uint256 proposed, uint256 maximum);
     error InsufficientAssetQuantity(bytes32 assetId, uint256 requested, uint256 available);
@@ -294,6 +295,9 @@ contract ReserveRegistry is AccessControl {
         }
 
         AssetBalance storage balance = assetBalances[assetId];
+        if (balance.updatedAt != 0 && observedAt < balance.updatedAt) {
+            revert OutOfOrderReserveReport(assetId, balance.updatedAt, observedAt);
+        }
         uint256 previousQuantity = balance.quantity;
         bool increase = verifiedQuantity >= previousQuantity;
         uint256 delta = increase ? verifiedQuantity - previousQuantity : previousQuantity - verifiedQuantity;
