@@ -262,33 +262,50 @@ contract TradeEscrowTest is Test {
         escrow.fund();
     }
 
-    function testMilestoneReleaseRequiresTheAgreedAttestorsTradeBoundSignature() public {
+    function testMilestoneReleaseRejectsAttestationForWrongMilestone() public {
         TradeEscrow escrow = _createTrade();
         _fund(escrow);
         bytes32 evidenceHash = keccak256("carrier-signed-proof");
-        (uint64 deliveredAt, uint64 validUntil, bytes memory signature) =
-            _deliveryProof(escrow, 1, evidenceHash);
-
+        (uint64 deliveredAt, uint64 validUntil,) = _deliveryProof(escrow, 1, evidenceHash);
+        bytes32 wrongDigest = escrow.deliveryAttestationDigest(2, evidenceHash, deliveredAt, validUntil);
+        bytes memory wrongMilestoneSignature = _signature(DELIVERY_ATTESTOR_KEY, wrongDigest);
         (address[] memory reviewers, bytes[] memory reviewSignatures) =
             _reviewSignatures(escrow, 1, evidenceHash, deliveredAt, validUntil);
-        bytes memory tamperedMilestone = _signature(
-            DELIVERY_ATTESTOR_KEY,
-            escrow.deliveryAttestationDigest(2, evidenceHash, deliveredAt, validUntil)
-        );
         vm.expectRevert(TradeEscrow.InvalidDeliveryAttestation.selector);
         vm.prank(seller);
-        escrow.requestMilestoneRelease(1, evidenceHash, deliveredAt, validUntil, tamperedMilestone, reviewers, reviewSignatures);
-
-        bytes memory wrongAttestor = _signature(
-            ARBITRATOR_KEY,
-            escrow.deliveryAttestationDigest(1, evidenceHash, deliveredAt, validUntil)
+        escrow.requestMilestoneRelease(
+            1, evidenceHash, deliveredAt, validUntil, wrongMilestoneSignature, reviewers, reviewSignatures
         );
+    }
+
+    function testMilestoneReleaseRejectsSignatureFromWrongAttestor() public {
+        TradeEscrow escrow = _createTrade();
+        _fund(escrow);
+        bytes32 evidenceHash = keccak256("wrong-attestor-proof");
+        (uint64 deliveredAt, uint64 validUntil,) = _deliveryProof(escrow, 1, evidenceHash);
+        bytes32 digest = escrow.deliveryAttestationDigest(1, evidenceHash, deliveredAt, validUntil);
+        bytes memory wrongAttestorSignature = _signature(ARBITRATOR_KEY, digest);
+        (address[] memory reviewers, bytes[] memory reviewSignatures) =
+            _reviewSignatures(escrow, 1, evidenceHash, deliveredAt, validUntil);
         vm.expectRevert(TradeEscrow.InvalidDeliveryAttestation.selector);
         vm.prank(seller);
-        escrow.requestMilestoneRelease(1, evidenceHash, deliveredAt, validUntil, wrongAttestor, reviewers, reviewSignatures);
+        escrow.requestMilestoneRelease(
+            1, evidenceHash, deliveredAt, validUntil, wrongAttestorSignature, reviewers, reviewSignatures
+        );
+    }
 
+    function testMilestoneReleaseStoresAttestorAndReviewerQuorum() public {
+        TradeEscrow escrow = _createTrade();
+        _fund(escrow);
+        bytes32 evidenceHash = keccak256("accepted-carrier-proof");
+        (uint64 deliveredAt, uint64 validUntil, bytes memory attestorSignature) =
+            _deliveryProof(escrow, 1, evidenceHash);
+        (address[] memory reviewers, bytes[] memory reviewSignatures) =
+            _reviewSignatures(escrow, 1, evidenceHash, deliveredAt, validUntil);
         vm.prank(seller);
-        escrow.requestMilestoneRelease(1, evidenceHash, deliveredAt, validUntil, signature, reviewers, reviewSignatures);
+        escrow.requestMilestoneRelease(
+            1, evidenceHash, deliveredAt, validUntil, attestorSignature, reviewers, reviewSignatures
+        );
         assertEq(escrow.milestoneReviewerCount(1), 2);
         assertEq(escrow.milestoneReviewerAt(1, 0), reviewerOne);
         assertEq(escrow.milestoneReviewerAt(1, 1), reviewerTwo);
