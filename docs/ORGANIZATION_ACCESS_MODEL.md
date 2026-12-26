@@ -50,6 +50,7 @@ All endpoints require a valid authenticated bearer token and the scopes listed b
 | `GET /v1/shipments/:id` | `logistics:read` | Read own shipment or a shipment explicitly shared with the caller |
 | `POST /v1/shipments/:id/events` | `logistics:write` | Append event as owner or a member with a write grant and writer role |
 | `GET /v1/organizations/:id/fleet` | `fleet:read` | Read fleet registry as admin, operator or inspector |
+| `GET /v1/organizations/:id/fleet/my-assignments` | `fleet:driver:write` | List only the caller's own dispatch offers and trip assignments |
 | `POST /v1/organizations/:id/fleet/drivers` | `fleet:write` | Register a member with driver role; credential evidence is pending review |
 | `POST /v1/organizations/:id/fleet/drivers/:subjectId/review` | `fleet:write` | Inspector/admin verifies, rejects or suspends the driver profile |
 | `POST /v1/organizations/:id/fleet/vehicles` | `fleet:write` | Register vehicle, capacity, capabilities, registration and insurance evidence digests |
