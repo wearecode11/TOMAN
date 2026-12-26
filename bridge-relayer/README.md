@@ -25,7 +25,7 @@ Set source/destination RPCs and chain IDs, origin ID, the exact source/destinati
 
 ## API
 
-All endpoints except `GET /health` require `Authorization: Bearer <RELAYER_API_TOKEN>`.
+All endpoints except `GET /health` require `Authorization: Bearer <RELAYER_API_TOKEN>`. Mutating endpoints require `Content-Type: application/json`; the server also enforces request/header timeouts and a bounded header count.
 
 - `GET /health`: health, chain IDs, scan cursor, and whether destination transaction signing is enabled.
 - `GET /v1/pending`: queued message IDs and signature counts.
@@ -39,7 +39,7 @@ Requests that mutate one message (approval, relay and requeue) are serialized pe
 
 A source event that cannot be validated or reconciled against the destination contract stops that scan batch before the cursor is advanced. This fail-closed behavior may pause scanning until the RPC/configuration issue is fixed, but it prevents transient destination RPC failures or unexpected event data from being silently skipped.
 
-The process stores a durable JSON cursor and approval queue under `RELAYER_STATE_PATH`. Back up this file securely; it contains public signatures and message data, not private keys. Run behind a TLS-terminating reverse proxy if exposed outside loopback. Keep the API token in a secret manager.
+The process stores a versioned durable JSON cursor and approval queue under `RELAYER_STATE_PATH`. On startup it validates the cursor, message chain/bridge bindings, source block/transaction identities, statuses, approval uniqueness/signature shape and destination transaction hashes. Legacy unversioned state files are migrated to version 1 in memory and written in the new format on the next save; invalid or unsupported state fails closed and prevents scanning/relaying. Back up this file securely; it contains public signatures and message data, not private keys. Run behind a TLS-terminating reverse proxy if exposed outside loopback. Keep the API token in a secret manager.
 
 ## Run modes
 

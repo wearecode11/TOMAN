@@ -236,19 +236,92 @@ const signatureThreshold=Number(await destinationClient.readContract({
 }));
 if(signatureThreshold<3)throw new Error("Destination bridge signature threshold is below 3");
 
+function isRecord(value){
+  return value!==null&&typeof value==="object"&&!Array.isArray(value);
+}
+function decimalString(value,name,{allowZero=true}={}){
+  if(typeof value!=="string"||! /^(0|[1-9]\\d*)$/.test(value))throw new Error(name+" must be a canonical unsigned integer string");
+  const parsed=BigInt(value);
+  if(!allowZero&&parsed===0n)throw new Error(name+" must be greater than zero");
+  return parsed;
+}
+function validateState(raw){
+  if(!isRecord(raw))throw new Error("Relayer state must be a JSON object");
+  if(raw.version!==undefined&&raw.version!==1)throw new Error("Unsupported relayer state version");
+  const cursorText=raw.lastScannedBlock;
+  if(typeof cursorText!=="string"||! /^-?(0|[1-9]\\d*)$/.test(cursorText)) {
+    throw new Error("Relayer state has an invalid lastScannedBlock");
+  }
+  const cursor=BigInt(cursorText);
+  if(cursor<startBlock-1n)throw new Error("Relayer state cursor is before configured START_BLOCK");
+  if(cursor< -1n)throw new Error("Relayer state cursor cannot be below -1");
+  if(!isRecord(raw.messages))throw new Error("Relayer state messages must be an object");
+  const messages={};
+  const knownStatuses=new Set(["finalized","submitted","reverted","relayed"]);
+  for(const [rawId,item] of Object.entries(raw.messages)){
+    const id=bytes32(rawId,"Stored message ID");
+    if(id!==rawId)throw new Error("Stored message IDs must be lowercase bytes32 keys");
+    if(!isRecord(item)||!isRecord(item.message))throw new Error("Stored message "+id+" has an invalid record");
+    if(!knownStatuses.has(item.status))throw new Error("Stored message "+id+" has an unsupported status");
+    const message=item.message;
+    if(message.action!==1&&message.action!==2)throw new Error("Stored message "+id+" has an invalid action");
+    const messageOrigin=decimalString(message.originChainId,"originChainId",{allowZero:false});
+    const messageSource=decimalString(message.sourceChainId,"sourceChainId",{allowZero:false});
+    const messageDestination=decimalString(message.destinationChainId,"destinationChainId",{allowZero:false});
+    decimalString(message.amount,"amount",{allowZero:false});
+    decimalString(message.nonce,"nonce",{allowZero:false});
+    decimalString(message.validUntil,"validUntil",{allowZero:false});
+    if(messageOrigin!==originChainId||messageSource!==sourceChainId||messageDestination!==destinationChainId) {
+      throw new Error("Stored message "+id+" does not match configured chain IDs");
+    }
+    if(message.action===1&&originChainId!==sourceChainId)throw new Error("Stored LOCK_AND_MINT message has an invalid origin");
+    if(message.action===2&&originChainId!==destinationChainId)throw new Error("Stored BURN_AND_RELEASE message has an invalid origin");
+    if(validAddress(message.sourceBridge,"Stored source bridge")!==sourceBridge||
+      validAddress(message.destinationBridge,"Stored destination bridge")!==destinationBridge) {
+      throw new Error("Stored message "+id+" does not match configured bridge endpoints");
+    }
+    validAddress(message.sender,"Stored sender");
+    validAddress(message.recipient,"Stored recipient");
+    const blockNumber=decimalString(item.sourceBlockNumber,"sourceBlockNumber");
+    if(blockNumber>cursor)throw new Error("Stored message "+id+" is beyond the persisted scan cursor");
+    bytes32(item.sourceBlockHash,"Stored source block hash");
+    bytes32(item.sourceTransactionHash,"Stored source transaction hash");
+    if(!Array.isArray(item.approvals)||item.approvals.length>10) {
+      throw new Error("Stored message "+id+" has an invalid approvals array");
+    }
+    const seen=new Set();
+    const approvals=[];
+    for(const approval of item.approvals){
+      if(!isRecord(approval))throw new Error("Stored message "+id+" contains an invalid approval");
+      const validator=validAddress(approval.validator,"Stored approval validator");
+      const key=validator.toLowerCase();
+      if(seen.has(key))throw new Error("Stored message "+id+" contains duplicate validator approvals");
+      seen.add(key);
+      if(typeof approval.signature!=="string"||! /^0x[0-9a-fA-F]{130}$/.test(approval.signature)) {
+        throw new Error("Stored message "+id+" contains a malformed validator signature");
+      }
+      bytes32(approval.digest,"Stored approval digest");
+      approvals.push({validator,signature:approval.signature,digest:approval.digest.toLowerCase()});
+    }
+    if(item.status==="submitted"||item.status==="reverted"){
+      bytes32(item.destinationTransactionHash,"Stored destination transaction hash");
+    }else if(item.destinationTransactionHash!==undefined&&item.destinationTransactionHash!==null){
+      bytes32(item.destinationTransactionHash,"Stored destination transaction hash");
+    }
+    messages[id]={...item,message:{...message},approvals};
+  }
+  return {version:1,lastScannedBlock:cursor.toString(),messages};
+}
 let state={
+  version:1,
   lastScannedBlock:(startBlock-1n).toString(),
   messages:{}
 };
 try{
   const raw=await readFile(statePath,"utf8");
-  const parsed=JSON.parse(raw);
-  if(parsed&&typeof parsed==="object"&&parsed.messages&&typeof parsed.messages==="object"){
-    state=parsed;
-    if(!state.lastScannedBlock)state.lastScannedBlock=(startBlock-1n).toString();
-  }
+  state=validateState(JSON.parse(raw));
 }catch(error){
-  if(error?.code!=="ENOENT")throw new Error("Unable to read relayer state: "+String(error));
+  if(error?.code!=="ENOENT")throw new Error("Unable to load valid relayer state; refusing to scan or relay: "+String(error));
 }
 let saving=Promise.resolve();
 const messageLocks=new Map();
@@ -268,6 +341,7 @@ async function withMessageLock(messageId,operation){
 
 
 async function saveState(){
+  state.version=1;
   const snapshot=JSON.stringify(state,null,2);
   saving=saving.catch(()=>undefined).then(async()=>{
     await mkdir(dirname(statePath),{recursive:true});
@@ -295,6 +369,8 @@ function respond(response,status,body){
   response.end(text);
 }
 async function readJson(request){
+  const contentType=String(request.headers["content-type"]||"").split(";")[0].trim().toLowerCase();
+  if(contentType!=="application/json")throw new Error("Content-Type must be application/json");
   let body="";
   for await(const chunk of request){
     body+=chunk;
@@ -636,6 +712,10 @@ const server=http.createServer(async(request,response)=>{
     else response.destroy();
   }
 });
+server.headersTimeout=10000;
+server.requestTimeout=15000;
+server.keepAliveTimeout=5000;
+server.maxHeadersCount=32;
 server.listen(port,bindAddress,()=>log("info","Bridge relayer API listening",{bindAddress,port}));
 let stopping=false;
 process.on("SIGINT",()=>{stopping=true;log("info","SIGINT received");server.close();});
