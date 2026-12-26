@@ -403,15 +403,34 @@ export class FleetService {
         input.freightAmountMinor > Number.MAX_SAFE_INTEGER) throw new Error("INVALID_FREIGHT_AMOUNT");
     if (!FLEET_CURRENCIES.includes(input.currencyCode)) throw new Error("INVALID_FREIGHT_CURRENCY");
     const requiredCapabilities = normalizeCapabilities(input.requiredCapabilities);
-    const current = await this.load(actor, organizationId);
+    let current = await this.load(actor, organizationId);
     requireRole(activeMember(current, actor.subject), ["org_admin", "logistics_operator"]);
+    let fleet = fleetState(current);
+    const previousOffer = fleet.assignments[input.shipmentId];
+    if (previousOffer?.status === "offered" &&
+        Date.parse(previousOffer.offerExpiresAt) <= Date.now()) {
+      const expiredAt = new Date().toISOString();
+      const expired: FleetAssignmentRecord = {
+        ...previousOffer, status: "cancelled", revision: previousOffer.revision + 1,
+        updatedAt: expiredAt, trip: { ...previousOffer.trip, status: "cancelled", updatedAt: expiredAt }
+      };
+      const expiredOrganization: OrganizationRecord = {
+        ...current, revision: current.revision + 1, updatedAt: expiredAt,
+        fleet: { ...fleet, assignments: { ...fleet.assignments, [input.shipmentId]: expired } }
+      };
+      await this.commit(actor, current, expiredOrganization, "fleet.assignment.offer_expired", {
+        shipmentId: input.shipmentId, assignmentId: previousOffer.id,
+        offerExpiresAt: previousOffer.offerExpiresAt
+      }, expiredAt);
+      current = expiredOrganization;
+      fleet = fleetState(current);
+    }
     const resolved = await this.organizations.resolveShipment(actor, input.shipmentId, "write");
     if (!resolved || resolved.snapshot.organizationId !== organizationId) {
       throw new Error("SHIPMENT_NOT_FOUND");
     }
     if (resolved.snapshot.status !== "booked") throw new Error("SHIPMENT_NOT_READY_FOR_ASSIGNMENT");
 
-    const fleet = fleetState(current);
     const driverMember = activeMember(current, input.driverSubjectId);
     if (!driverMember.roles.includes("driver")) throw new Error("FLEET_DRIVER_ROLE_REQUIRED");
     const driver = fleet.drivers[input.driverSubjectId];
@@ -711,6 +730,31 @@ export class FleetService {
       throw new Error("FLEET_READ_FORBIDDEN");
     }
     return structuredClone(fleetState(current));
+  }
+
+  async getFleetView(actor: Principal, organizationId: string): Promise<OrganizationFleetState> {
+    const current = await this.load(actor, organizationId);
+    const member = activeMember(current, actor.subject);
+    const fleet = fleetState(current);
+    if (member.roles.some((role) =>
+      ["org_admin", "logistics_operator", "inspector"].includes(role)
+    )) return structuredClone(fleet);
+    if (!member.roles.includes("driver")) {
+      return { drivers: {}, vehicles: {}, assignments: {} };
+    }
+    const assignments = Object.fromEntries(
+      Object.entries(fleet.assignments).filter(([, assignment]) =>
+        assignment.driverSubjectId === actor.subject
+      )
+    );
+    const vehicleIds = new Set(Object.values(assignments).map((assignment) => assignment.vehicleId));
+    return {
+      drivers: Object.hasOwn(fleet.drivers, actor.subject)
+        ? { [actor.subject]: structuredClone(fleet.drivers[actor.subject]!) } : {},
+      vehicles: Object.fromEntries(Object.entries(fleet.vehicles)
+        .filter(([vehicleId]) => vehicleIds.has(vehicleId))),
+      assignments: structuredClone(assignments)
+    };
   }
 
   async getAssignment(
