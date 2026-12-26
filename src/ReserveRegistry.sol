@@ -38,6 +38,7 @@ contract ReserveRegistry is AccessControl {
     uint8 public constant MAX_ASSETS = 16;
     uint256 public constant IRR_PER_TOMAN = 1_000;
     uint256 private constant WAD = 1e18;
+    uint32 public constant MAX_REPORT_AGE_SECONDS = 30 days;
 
     enum AssetKind {
         Offchain,
@@ -52,6 +53,7 @@ contract ReserveRegistry is AccessControl {
         uint16 haircutBps;
         uint16 maxConcentrationBps;
         uint32 maxPriceAgeSeconds;
+        uint32 maxReportAgeSeconds;
         uint256 maxQuantity;
         uint256 maxEligibleValueIrrWad;
         bytes32 pricePairId;
@@ -103,6 +105,7 @@ contract ReserveRegistry is AccessControl {
     error PriceOracleNotConfigured();
     error InvalidPrice(bytes32 pairId);
     error StalePrice(bytes32 pairId, uint64 observedAt);
+    error StaleReserveReport(bytes32 assetId, uint64 updatedAt, uint32 maxAgeSeconds);
     error AssetDisabled(bytes32 assetId);
     error AssetQuantityCapExceeded(bytes32 assetId, uint256 proposed, uint256 maximum);
     error InsufficientAssetQuantity(bytes32 assetId, uint256 requested, uint256 available);
@@ -126,6 +129,15 @@ contract ReserveRegistry is AccessControl {
         bool increase,
         uint256 amount,
         uint256 newQuantity,
+        bytes32 evidenceHash,
+        address indexed attestor
+    );
+    event ReserveBalanceReconciled(
+        bytes32 indexed reportId,
+        bytes32 indexed assetId,
+        uint256 previousQuantity,
+        uint256 verifiedQuantity,
+        uint64 attestedAt,
         bytes32 evidenceHash,
         address indexed attestor
     );
@@ -236,6 +248,46 @@ contract ReserveRegistry is AccessControl {
         emit AssetBalanceChanged(reportId, assetId, true, amount, proposed, evidenceHash, msg.sender);
     }
 
+    /// @notice Reconcile the complete off-chain custody balance and refresh its attestation timestamp.
+    /// @dev This is the heartbeat path for an unchanged quantity; it never lowers a redemption-locked amount.
+    function reconcileAssetBalance(bytes32 reportId, bytes32 assetId, uint256 verifiedQuantity, bytes32 evidenceHash)
+        external
+        onlyRole(ATTESTOR_ROLE)
+    {
+        _validateReportIdentity(reportId, evidenceHash);
+        if (!isAssetConfigured[assetId]) revert InvalidAsset(assetId);
+        AssetConfig memory config = assetConfig[assetId];
+        if (verifiedQuantity > config.maxQuantity) {
+            revert AssetQuantityCapExceeded(assetId, verifiedQuantity, config.maxQuantity);
+        }
+
+        uint256 reserved = reservedRedemptionQuantity[assetId];
+        if (verifiedQuantity < reserved) {
+            revert InsufficientAssetQuantity(assetId, reserved, verifiedQuantity);
+        }
+
+        AssetBalance storage balance = assetBalances[assetId];
+        uint256 previousQuantity = balance.quantity;
+        bool increase = verifiedQuantity >= previousQuantity;
+        uint256 delta = increase ? verifiedQuantity - previousQuantity : previousQuantity - verifiedQuantity;
+        balance.quantity = verifiedQuantity;
+        balance.updatedAt = uint64(block.timestamp);
+        balance.lastReportId = reportId;
+        reports[reportId] = ReserveReport({
+            attestor: msg.sender,
+            timestamp: uint64(block.timestamp),
+            assetId: assetId,
+            increase: increase,
+            amount: delta,
+            evidenceHash: evidenceHash
+        });
+
+        _assertSolvent();
+        emit ReserveBalanceReconciled(
+            reportId, assetId, previousQuantity, verifiedQuantity, uint64(block.timestamp), evidenceHash, msg.sender
+        );
+    }
+
     /// @notice Record reserve leaving custody or a verified downward reconciliation.
     /// @dev The reduction is rejected if the remaining eligible assets no longer cover outstanding TOMAN.
     function recordAssetDecrease(bytes32 reportId, bytes32 assetId, uint256 amount, bytes32 evidenceHash)
@@ -311,6 +363,7 @@ contract ReserveRegistry is AccessControl {
         if (!config.enabled) revert AssetDisabled(assetId);
         uint256 quantity = assetBalances[assetId].quantity;
         if (quantity == 0) return (0, 0, 0, 0);
+        _requireFreshReserveReport(assetId);
 
         (irrPerAssetWad, observedAt) = _pricePerAsset(assetId, config);
 
@@ -361,6 +414,7 @@ contract ReserveRegistry is AccessControl {
         if (!isAssetConfigured[assetId]) revert InvalidAsset(assetId);
         AssetConfig memory config = assetConfig[assetId];
         if (!config.enabled) revert AssetDisabled(assetId);
+        _requireFreshReserveReport(assetId);
 
         (irrPerAssetWad, observedAt) = _pricePerAsset(assetId, config);
         payoutAmount = Math.mulDiv(
@@ -389,6 +443,7 @@ contract ReserveRegistry is AccessControl {
         if (!isAssetConfigured[assetId]) revert InvalidAsset(assetId);
         AssetConfig memory config = assetConfig[assetId];
         if (!config.enabled) revert AssetDisabled(assetId);
+        _requireFreshReserveReport(assetId);
 
         uint256 available = availableAssetQuantity(assetId);
         if (amount > available) {
@@ -452,7 +507,8 @@ contract ReserveRegistry is AccessControl {
         if (reports[reportId].attestor != address(0)) revert DuplicateReport(reportId);
 
         balance.quantity -= amount;
-        balance.updatedAt = uint64(block.timestamp);
+        // A protocol redemption consumes a previously attested, locked quantity; it is not a new
+        // off-chain custody attestation and must not renew the timestamp for the remaining balance.
         balance.lastReportId = reportId;
         reservedRedemptionQuantity[assetId] -= amount;
         delete redemptionReservations[redemptionId];
@@ -465,7 +521,9 @@ contract ReserveRegistry is AccessControl {
             evidenceHash: payoutReferenceHash
         });
 
-        _assertSolvent();
+        // Do not re-run the fresh-reserve issuance invariant here: the external payout is already
+        // threshold-attested and the exact reserved quantity is consumed atomically with TOMAN burn.
+        // Any stale residual reserve remains unusable for issuance/quotes until the attestor reconciles it.
         emit RedemptionBackingConsumed(
             redemptionId,
             assetId,
@@ -528,6 +586,8 @@ contract ReserveRegistry is AccessControl {
             config.haircutBps > BPS ||
             config.maxConcentrationBps == 0 ||
             config.maxConcentrationBps > BPS ||
+            config.maxReportAgeSeconds == 0 ||
+            config.maxReportAgeSeconds > MAX_REPORT_AGE_SECONDS ||
             config.maxQuantity == 0 ||
             config.maxEligibleValueIrrWad == 0
         ) revert InvalidAssetConfig();
@@ -580,10 +640,25 @@ contract ReserveRegistry is AccessControl {
         }
     }
 
-    function _validateNewReport(bytes32 reportId, uint256 amount, bytes32 evidenceHash) internal view {
+    function _requireFreshReserveReport(bytes32 assetId) internal view {
+        AssetBalance memory balance = assetBalances[assetId];
+        if (balance.quantity == 0) return;
+        uint32 maxAgeSeconds = assetConfig[assetId].maxReportAgeSeconds;
+        if (
+            maxAgeSeconds == 0 ||
+            balance.updatedAt == 0 ||
+            block.timestamp > uint256(balance.updatedAt) + maxAgeSeconds
+        ) revert StaleReserveReport(assetId, balance.updatedAt, maxAgeSeconds);
+    }
+
+    function _validateReportIdentity(bytes32 reportId, bytes32 evidenceHash) internal view {
         if (reportId == bytes32(0) || evidenceHash == bytes32(0)) revert InvalidReport();
-        if (amount == 0) revert ZeroAmount();
         if (reports[reportId].attestor != address(0)) revert DuplicateReport(reportId);
+    }
+
+    function _validateNewReport(bytes32 reportId, uint256 amount, bytes32 evidenceHash) internal view {
+        _validateReportIdentity(reportId, evidenceHash);
+        if (amount == 0) revert ZeroAmount();
     }
 
     function _assertSolvent() internal view {
