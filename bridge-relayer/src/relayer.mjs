@@ -20,6 +20,7 @@ const MESSAGE_TUPLE="(uint8 action,uint256 originChainId,uint256 sourceChainId,u
 const SOURCE_ABI=parseAbi([
   "function canonicalMode() view returns (bool)",
   "function originChainId() view returns (uint256)",
+  "function routes(uint256 chainId) view returns (address peer,uint128 maxTransfer,uint128 dailyLimit,bool enabled)",
   "event BridgeMessageSent(bytes32 indexed messageId,uint8 indexed action,uint256 indexed destinationChainId,address destinationBridge,address sender,address recipient,uint256 amount,uint256 nonce,uint64 validUntil)"
 ]);
 const DESTINATION_ABI=parseAbi([
@@ -194,6 +195,11 @@ const [sourceCanonicalMode,sourceOriginChainId]=await Promise.all([
 ]);
 if(sourceOriginChainId!==originChainId)throw new Error("Source bridge originChainId does not match ORIGIN_CHAIN_ID");
 if(sourceCanonicalMode!==(sourceChainId===originChainId))throw new Error("Source bridge canonicalMode does not match configured route direction");
+const sourceRoute=await sourceClient.readContract({
+  address:sourceBridge,abi:SOURCE_ABI,functionName:"routes",args:[destinationChainId]
+});
+if(!sourceRoute[3])throw new Error("Source bridge route is not enabled");
+if(getAddress(sourceRoute[0])!==destinationBridge)throw new Error("Source bridge route peer does not match DESTINATION_BRIDGE_ADDRESS");
 const walletAccount=configuredPrivateKey?privateKeyToAccount(configuredPrivateKey):undefined;
 const walletClient=walletAccount?createWalletClient({
   account:walletAccount,chain:destinationChain,transport:viemHttp(destinationRpc)
@@ -219,6 +225,12 @@ const route=await destinationClient.readContract({
 });
 if(!route[3])throw new Error("Destination bridge route is not enabled");
 if(getAddress(route[0])!==sourceBridge)throw new Error("Destination bridge route peer does not match SOURCE_BRIDGE_ADDRESS");
+log("info","Both bridge endpoints have matching enabled peer routes",{
+  sourceMaxTransfer:sourceRoute[1].toString(),
+  sourceDailyLimit:sourceRoute[2].toString(),
+  destinationMaxTransfer:route[1].toString(),
+  destinationDailyLimit:route[2].toString()
+});
 const signatureThreshold=Number(await destinationClient.readContract({
   address:destinationBridge,abi:DESTINATION_ABI,functionName:"signatureThreshold"
 }));
