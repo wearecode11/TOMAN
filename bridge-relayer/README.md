@@ -21,7 +21,7 @@ npm install
 cp .env.example .env
 ```
 
-Set source/destination RPCs and chain IDs, origin ID, the exact source/destination bridge addresses, a strong `RELAYER_API_TOKEN` of at least 32 characters, and the correct `START_BLOCK`. Keep `SOURCE_FINALITY_MODE=confirmations` unless the source RPC supports and correctly implements the standard `finalized` block tag; in that case, `finalized_tag` makes the relayer wait for that RPC-reported finalized height. Verify the destination route is already enabled and its peer exactly equals the source bridge.
+Set source/destination RPCs and chain IDs, origin ID, the exact source/destination bridge addresses, a strong `RELAYER_API_TOKEN` of at least 32 characters, and the correct `START_BLOCK`. Optional `SOURCE_FALLBACK_RPC_URLS` and `DESTINATION_FALLBACK_RPC_URLS` accept comma-separated HTTPS read endpoints. Each candidate is checked for its configured chain ID and matching bridge runtime-bytecode hash before inclusion; failing secondaries are excluded while a failing primary aborts startup. Destination transactions are still broadcast through `DESTINATION_RPC_URL` as the explicitly selected primary write endpoint. Keep `SOURCE_FINALITY_MODE=confirmations` unless the source RPC supports and correctly implements the standard `finalized` block tag; in that case, `finalized_tag` makes the relayer wait for that RPC-reported finalized height. Verify the destination route is already enabled and its peer exactly equals the source bridge.
 
 ## API
 
@@ -51,7 +51,7 @@ The process stores a durable JSON cursor and approval queue under `RELAYER_STATE
 
 - Confirmation depth is chain-specific. Configure it conservatively with the chain's published finality model. It does not provide fraud proofs, source-state proofs or a cryptographic light client.
 - Validators must not sign until their own independent finality and incident policies pass. The relayer never generates signatures.
-- The process is single-route and single-instance state-file based. It is not HA, has no leader election, no distributed queue and no redundant RPC quorum.
+- The process is single-route and single-instance state-file based. Checked read-RPC failover improves availability but is not a quorum or independent consensus check. It is not HA, has no leader election or distributed queue.
 - Source RPC rollback after a transaction has been relayed remains a bridge-system risk. Production must rely on independently operated validators and a reviewed finality mechanism, not this event watcher alone.
 - No production load, reorg, failover or security tests are included in this development pass; final validation is deferred.
 

@@ -6,8 +6,10 @@ import {
   createPublicClient,
   createWalletClient,
   defineChain,
+  fallback,
   getAddress,
   http as viemHttp,
+  keccak256,
   isAddress,
   parseAbi,
   recoverAddress
@@ -114,24 +116,74 @@ const apiToken=required("RELAYER_API_TOKEN");
 if(apiToken.length<32)throw new Error("RELAYER_API_TOKEN must contain at least 32 characters");
 const configuredPrivateKey=process.env.PRIVATE_KEY?.trim()||"";
 
+const sourceFallbackUrls=(process.env.SOURCE_FALLBACK_RPC_URLS||"").split(",").map(x=>x.trim()).filter(Boolean);
+const destinationFallbackUrls=(process.env.DESTINATION_FALLBACK_RPC_URLS||"").split(",").map(x=>x.trim()).filter(Boolean);
+function validateRpcUrl(value,label){
+  let parsed;
+  try{parsed=new URL(value);}catch{throw new Error(label+" contains an invalid URL");}
+  const localHosts=new Set(["localhost","127.0.0.1","::1"]);
+  if(parsed.protocol!=="https:"&&!(parsed.protocol==="http:"&&localHosts.has(parsed.hostname))){
+    throw new Error(label+" must use HTTPS except for localhost development");
+  }
+  if(parsed.username||parsed.password)throw new Error(label+" must not embed credentials in the URL");
+}
+for(const candidate of [sourceRpc,...sourceFallbackUrls])validateRpcUrl(candidate,"SOURCE RPC URL");
+for(const candidate of [destinationRpc,...destinationFallbackUrls])validateRpcUrl(candidate,"DESTINATION RPC URL");
 const sourceChain=defineChain({
   id:Number(sourceChainId),name:"TOMAN source chain",
   nativeCurrency:{name:"Native gas token",symbol:"GAS",decimals:18},
-  rpcUrls:{default:{http:[sourceRpc]}}
+  rpcUrls:{default:{http:[sourceRpc,...sourceFallbackUrls]}}
 });
 const destinationChain=defineChain({
   id:Number(destinationChainId),name:"TOMAN destination chain",
   nativeCurrency:{name:"Native gas token",symbol:"GAS",decimals:18},
-  rpcUrls:{default:{http:[destinationRpc]}}
+  rpcUrls:{default:{http:[destinationRpc,...destinationFallbackUrls]}}
 });
-const sourceClient=createPublicClient({chain:sourceChain,transport:viemHttp(sourceRpc)});
-const destinationClient=createPublicClient({chain:destinationChain,transport:viemHttp(destinationRpc)});
+async function checkedReadClient(primaryUrl,fallbackUrls,chain,expectedChainId,bridgeAddress,label){
+  const candidates=[...new Set([primaryUrl,...fallbackUrls])];
+  async function probe(candidate){
+    const client=createPublicClient({chain,transport:viemHttp(candidate,{timeout:10000,retryCount:0})});
+    const actualChainId=await client.getChainId();
+    if(BigInt(actualChainId)!==expectedChainId)throw new Error("RPC chain ID "+actualChainId+" does not match "+expectedChainId);
+    const code=await client.getBytecode({address:bridgeAddress});
+    if(!code||code==="0x")throw new Error("Bridge endpoint bytecode is unavailable from this RPC");
+    return {client,codeHash:keccak256(code)};
+  }
+  const primary=await probe(primaryUrl).catch(error=>{
+    throw new Error(label+" primary RPC preflight failed: "+String(error));
+  });
+  const healthy=[primaryUrl];
+  for(const candidate of candidates){
+    if(candidate===primaryUrl)continue;
+    try{
+      const result=await probe(candidate);
+      if(result.codeHash!==primary.codeHash)throw new Error("Bridge runtime bytecode differs from primary RPC");
+      healthy.push(candidate);
+      log("info",label+" fallback RPC passed chain and bridge checks",{rpcEndpoint:new URL(candidate).host});
+    }catch(error){
+      log("warn",label+" fallback RPC excluded from failover",{rpcEndpoint:new URL(candidate).host,error:String(error)});
+    }
+  }
+  return {
+    client:createPublicClient({
+      chain,
+      transport:fallback(healthy.map(url=>viemHttp(url,{timeout:10000,retryCount:1})))
+    }),
+    healthyUrls:healthy
+  };
+}
+const [sourceRead,destinationRead]=await Promise.all([
+  checkedReadClient(sourceRpc,sourceFallbackUrls,sourceChain,sourceChainId,sourceBridge,"Source"),
+  checkedReadClient(destinationRpc,destinationFallbackUrls,destinationChain,destinationChainId,destinationBridge,"Destination")
+]);
+const sourceClient=sourceRead.client;
+const destinationClient=destinationRead.client;
 const [actualSourceChainId,actualDestinationChainId]=await Promise.all([
   sourceClient.getChainId(),
   destinationClient.getChainId()
 ]);
-if(BigInt(actualSourceChainId)!==sourceChainId)throw new Error("SOURCE_RPC_URL chain ID does not match SOURCE_CHAIN_ID");
-if(BigInt(actualDestinationChainId)!==destinationChainId)throw new Error("DESTINATION_RPC_URL chain ID does not match DESTINATION_CHAIN_ID");
+if(BigInt(actualSourceChainId)!==sourceChainId)throw new Error("Source fallback transport returned an unexpected chain ID");
+if(BigInt(actualDestinationChainId)!==destinationChainId)throw new Error("Destination fallback transport returned an unexpected chain ID");
 if(sourceFinalityMode==="finalized_tag") {
   const finalizedBlock=await sourceClient.getBlock({blockTag:"finalized"});
   if(finalizedBlock.number===null)throw new Error("Source RPC returned no block number for the finalized tag");
@@ -146,8 +198,12 @@ const walletAccount=configuredPrivateKey?privateKeyToAccount(configuredPrivateKe
 const walletClient=walletAccount?createWalletClient({
   account:walletAccount,chain:destinationChain,transport:viemHttp(destinationRpc)
 }):undefined;
-if(walletAccount)log("warn","Bridge relay transaction mode enabled",{relayer:walletAccount.address,destinationChainId:destinationChainId.toString()});
+if(walletAccount)log("warn","Bridge relay transaction mode enabled",{relayer:walletAccount.address,destinationChainId:destinationChainId.toString(),transactionRpc:new URL(destinationRpc).host});
 else log("info","Collect-only mode: no relay private key is configured",{destinationChainId:destinationChainId.toString()});
+log("info","Bridge relayer read RPCs are ready",{
+  sourceReadRpcCount:sourceRead.healthyUrls.length,
+  destinationReadRpcCount:destinationRead.healthyUrls.length
+});
 
 const endpoint=await destinationClient.readContract({
   address:destinationBridge,abi:DESTINATION_ABI,functionName:"canonicalMode"
