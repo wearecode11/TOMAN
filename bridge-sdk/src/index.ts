@@ -295,6 +295,7 @@ export class TomanBridgeSdk {
     if(message.amount>sourceRoute[1]||message.amount>destinationRoute.maxTransfer) {
       throw new Error("Message amount exceeds a configured endpoint transfer cap");
     }
+    await this.assertRouteCapacity(message.sourceChainId,message.amount,message.sourceBridge);
     if(sourceMessageId.toLowerCase()!==destinationMessageId.toLowerCase()) {
       throw new Error("Source and destination endpoints derive different message IDs");
     }
