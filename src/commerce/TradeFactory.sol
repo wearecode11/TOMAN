@@ -185,22 +185,23 @@ contract TradeFactory is AccessControl, EIP712, Pausable {
             agreementDigest
         );
 
-        TradeEscrow(escrowAddress).initialize(
-            address(tomanToken),
-            tradeId,
-            buyer,
-            terms.seller,
-            terms.arbitrator,
-            terms.deliveryAttestor,
-            terms.totalAmount,
-            terms.fundingDeadline,
-            terms.refundAfter,
-            terms.agreementHash,
-            agreementDigest,
-            terms.milestoneAmounts,
-            terms.deliveryReviewers,
-            terms.deliveryReviewQuorum
-        );
+        TradeEscrow.InitializationParams memory initialization = TradeEscrow.InitializationParams({
+            token: address(tomanToken),
+            tradeId: tradeId,
+            buyer: buyer,
+            seller: terms.seller,
+            arbitrator: terms.arbitrator,
+            deliveryAttestor: terms.deliveryAttestor,
+            totalAmount: terms.totalAmount,
+            fundingDeadline: terms.fundingDeadline,
+            refundAfter: terms.refundAfter,
+            agreementHash: terms.agreementHash,
+            agreementDigest: agreementDigest,
+            milestoneAmounts: terms.milestoneAmounts,
+            deliveryReviewers: terms.deliveryReviewers,
+            deliveryReviewQuorum: terms.deliveryReviewQuorum
+        });
+        TradeEscrow(escrowAddress).initialize(initialization);
 
 
     }
