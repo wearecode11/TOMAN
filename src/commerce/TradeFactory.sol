@@ -16,10 +16,11 @@ contract TradeFactory is AccessControl, EIP712, Pausable {
     bytes32 public constant UNPAUSER_ROLE = keccak256("UNPAUSER_ROLE");
 
     uint256 public constant MAX_MILESTONES = 32;
+    uint256 public constant MAX_DELIVERY_REVIEWERS = 5;
     uint64 public constant MIN_TRADE_WINDOW = 24 hours;
 
     bytes32 public constant TRADE_AGREEMENT_TYPEHASH = keccak256(
-        "TradeAgreement(uint256 tradeId,address buyer,address seller,address arbitrator,address deliveryAttestor,uint128 totalAmount,uint64 fundingDeadline,uint64 refundAfter,bytes32 agreementHash,bytes32 milestoneAmountsHash,uint64 signatureDeadline)"
+        "TradeAgreement(uint256 tradeId,address buyer,address seller,address arbitrator,address deliveryAttestor,uint128 totalAmount,uint64 fundingDeadline,uint64 refundAfter,bytes32 agreementHash,bytes32 milestoneAmountsHash,bytes32 deliveryReviewersHash,uint8 deliveryReviewQuorum,uint64 signatureDeadline)"
     );
 
     struct TradeTerms {
@@ -31,6 +32,8 @@ contract TradeFactory is AccessControl, EIP712, Pausable {
         uint64 refundAfter;
         bytes32 agreementHash;
         uint128[] milestoneAmounts;
+        address[] deliveryReviewers;
+        uint8 deliveryReviewQuorum;
         uint64 signatureDeadline;
     }
 
@@ -53,6 +56,8 @@ contract TradeFactory is AccessControl, EIP712, Pausable {
         address seller,
         address arbitrator,
         address deliveryAttestor,
+        uint8 deliveryReviewQuorum,
+        bytes32 deliveryReviewersHash,
         uint128 totalAmount,
         uint64 fundingDeadline,
         uint64 refundAfter,
@@ -114,12 +119,27 @@ contract TradeFactory is AccessControl, EIP712, Pausable {
             terms.deliveryAttestor == buyer ||
             terms.deliveryAttestor == terms.seller ||
             terms.deliveryAttestor == terms.arbitrator ||
+            terms.deliveryReviewers.length == 0 ||
+            terms.deliveryReviewers.length > MAX_DELIVERY_REVIEWERS ||
+            terms.deliveryReviewQuorum == 0 ||
+            terms.deliveryReviewQuorum > terms.deliveryReviewers.length ||
             terms.totalAmount == 0 ||
             terms.agreementHash == bytes32(0) ||
             terms.fundingDeadline < block.timestamp + MIN_TRADE_WINDOW ||
             terms.signatureDeadline > terms.fundingDeadline ||
             uint256(terms.refundAfter) < uint256(terms.fundingDeadline) + MIN_TRADE_WINDOW
         ) revert InvalidTradeTerms();
+
+        for (uint256 i; i < terms.deliveryReviewers.length; ++i) {
+            address reviewer = terms.deliveryReviewers[i];
+            if (
+                reviewer == address(0) || reviewer == buyer || reviewer == terms.seller ||
+                reviewer == terms.arbitrator || reviewer == terms.deliveryAttestor
+            ) revert InvalidTradeTerms();
+            for (uint256 j; j < i; ++j) {
+                if (terms.deliveryReviewers[j] == reviewer) revert InvalidTradeTerms();
+            }
+        }
 
         if (terms.signatureDeadline < block.timestamp) {
             revert SellerSignatureExpired(terms.signatureDeadline);
@@ -156,6 +176,8 @@ contract TradeFactory is AccessControl, EIP712, Pausable {
             terms.seller,
             terms.arbitrator,
             terms.deliveryAttestor,
+            terms.deliveryReviewQuorum,
+            keccak256(abi.encode(terms.deliveryReviewers)),
             terms.totalAmount,
             terms.fundingDeadline,
             terms.refundAfter,
@@ -175,7 +197,9 @@ contract TradeFactory is AccessControl, EIP712, Pausable {
             terms.refundAfter,
             terms.agreementHash,
             agreementDigest,
-            terms.milestoneAmounts
+            terms.milestoneAmounts,
+            terms.deliveryReviewers,
+            terms.deliveryReviewQuorum
         );
 
 
@@ -187,6 +211,7 @@ contract TradeFactory is AccessControl, EIP712, Pausable {
         TradeTerms calldata terms
     ) private view returns (bytes32) {
         bytes32 milestoneAmountsHash = keccak256(abi.encode(terms.milestoneAmounts));
+        bytes32 deliveryReviewersHash = keccak256(abi.encode(terms.deliveryReviewers));
         bytes32 structHash = keccak256(
             abi.encode(
                 TRADE_AGREEMENT_TYPEHASH,
@@ -200,6 +225,8 @@ contract TradeFactory is AccessControl, EIP712, Pausable {
                 terms.refundAfter,
                 terms.agreementHash,
                 milestoneAmountsHash,
+                deliveryReviewersHash,
+                terms.deliveryReviewQuorum,
                 terms.signatureDeadline
             )
         );
