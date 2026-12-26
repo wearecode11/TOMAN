@@ -293,7 +293,8 @@ function assertShipmentWriteAuthorization(
   actorId: string,
   shipment: ShipmentTrackingSnapshot,
   organization?: StoredOrganizationAccess,
-  grant?: StoredShipmentAccessGrant
+  grant?: StoredShipmentAccessGrant,
+  event?: ShipmentTrackingEvent
 ): void {
   if (!shipment.organizationId) {
     if (ownerId !== actorId) throw new Error("SHIPMENT_ACCESS_DENIED");
@@ -316,6 +317,10 @@ function assertShipmentWriteAuthorization(
     assignment.shipmentOwnerId === ownerId && assignment.shipmentId === shipment.shipmentId;
   const writer = member.roles.includes("org_admin") || member.roles.includes("logistics_operator");
   if (!writer && !assignedDriver) throw new Error("SHIPMENT_ACCESS_DENIED");
+  if (!writer && assignedDriver && event &&
+      (event.source !== "driver" || event.sourceId !== actorId)) {
+    throw new Error("SHIPMENT_ACCESS_DENIED");
+  }
   if (ownerId !== actorId && !assignedDriver) {
     if (!grant || grant.tenantId !== tenantId || grant.ownerId !== "__toman_shipment_acl__" ||
         grant.organizationId !== organization.id || grant.shipmentId !== shipment.shipmentId ||
@@ -868,7 +873,7 @@ export class MemoryAgentStore implements AgentStore {
           tenantId, "__toman_shipment_acl__", "shipment-access", shipmentAccessRecordId(shipmentId, audit.actorId)
         )) as StoredShipmentAccessGrant | undefined
       : undefined;
-    assertShipmentWriteAuthorization(tenantId, ownerId, audit.actorId, current, organization, grant);
+    assertShipmentWriteAuthorization(tenantId, ownerId, audit.actorId, current, organization, grant, event);
     const result = applyShipmentTrackingEvent(current, event);
     if (result.outcome === "duplicate") return result;
     if (this.audit.some((item) => item.id === audit.id)) throw new Error("AUDIT_EVENT_ID_CONFLICT");
@@ -1920,7 +1925,7 @@ export class PostgresAgentStore implements AgentStore {
         payload_ciphertext: Buffer; payload_iv: Buffer; payload_tag: Buffer;
       } | undefined;
       const grant = grantRow ? this.open<StoredShipmentAccessGrant>(grantRow) : undefined;
-      assertShipmentWriteAuthorization(tenantId, ownerId, audit.actorId, current, organizationRecord, grant);
+      assertShipmentWriteAuthorization(tenantId, ownerId, audit.actorId, current, organizationRecord, grant, event);
       const result = applyShipmentTrackingEvent(current, event);
       if (result.outcome === "duplicate") {
         await client.query("ROLLBACK");
