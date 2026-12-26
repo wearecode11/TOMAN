@@ -305,7 +305,8 @@ export class TomanBridgeSdk {
       sourceClient.getBlock({blockNumber:eventReference.blockNumber})
     ]);
     if(receipt.status!=="success") throw new Error("Source transaction did not succeed");
-    if(receipt.blockNumber!==eventReference.blockNumber||
+    if(receipt.transactionHash.toLowerCase()!==eventReference.transactionHash.toLowerCase()||
+      receipt.blockNumber!==eventReference.blockNumber||
       receipt.blockHash.toLowerCase()!==eventReference.blockHash.toLowerCase()||
       block.hash?.toLowerCase()!==eventReference.blockHash.toLowerCase()) {
       throw new Error("Source transaction receipt or block hash does not match the supplied event reference");
@@ -343,6 +344,10 @@ export class TomanBridgeSdk {
       if(finalizedBlock.number===null||finalizedBlock.number<eventReference.blockNumber) {
         throw new Error("Source event block is not covered by the RPC finalized tag");
       }
+      const finalizedCanonicalRecheck=await sourceClient.getBlock({blockNumber:eventReference.blockNumber});
+      if(finalizedCanonicalRecheck.hash?.toLowerCase()!==eventReference.blockHash.toLowerCase()) {
+        throw new Error("Source block hash changed during finalized-tag verification");
+      }
       return {
         messageId:sourceMessageId,
         sourceBlockNumber:eventReference.blockNumber,
@@ -356,6 +361,10 @@ export class TomanBridgeSdk {
     const confirmations=head>=eventReference.blockNumber?head-eventReference.blockNumber+1n:0n;
     if(confirmations<BigInt(finalityPolicy.minConfirmations)) {
       throw new Error("Source event does not meet the configured confirmation threshold");
+    }
+    const confirmationCanonicalRecheck=await sourceClient.getBlock({blockNumber:eventReference.blockNumber});
+    if(confirmationCanonicalRecheck.hash?.toLowerCase()!==eventReference.blockHash.toLowerCase()) {
+      throw new Error("Source block hash changed during confirmation-depth verification");
     }
     return {
       messageId:sourceMessageId,
