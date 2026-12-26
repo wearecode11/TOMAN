@@ -640,7 +640,11 @@ async function processFinalizedEvents(){
         if(localId.toLowerCase()!==id)throw new Error("Source event message ID does not match the destination contract's canonical message ID");
         const sourceBlockHash=entry.blockHash;
         const sourceBlockNumber=entry.blockNumber;
-        if(!sourceBlockHash||sourceBlockNumber===null)throw new Error("Source event is missing its block identity");
+        const sourceTransactionHash=entry.transactionHash;
+        if(!sourceBlockHash||sourceBlockNumber===null||!sourceTransactionHash) {
+          throw new Error("Source event is missing its transaction or block identity");
+        }
+        bytes32(sourceTransactionHash,"Source event transaction hash");
         const canonical=await sourceClient.getBlock({blockNumber:sourceBlockNumber});
         if(canonical.hash?.toLowerCase()!==sourceBlockHash.toLowerCase())throw new Error("Source event block is not canonical at observation time");
         const nonceKey=bridgeNonceKey(messageToJson(message));
@@ -655,7 +659,7 @@ async function processFinalizedEvents(){
             approvals:[],
             sourceBlockNumber:sourceBlockNumber.toString(),
             sourceBlockHash,
-            sourceTransactionHash:entry.transactionHash,
+            sourceTransactionHash,
             observedAt:new Date().toISOString()
           };
           nonceOwners.set(nonceKey,id);
