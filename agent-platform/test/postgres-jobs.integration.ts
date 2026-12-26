@@ -1154,3 +1154,71 @@ test("PostgreSQL organization records are encrypted and role revisions are audit
   );
   assert.equal(auditRows.rowCount, 2, "create plus exactly one winning revision must be audited");
 });
+
+
+test("PostgreSQL shipment event writes revalidate organization membership and share in the transaction", {
+  skip: !databaseUrl
+}, async (t) => {
+  if (!databaseUrl) return;
+  const tenantId = "pg-shipment-access-" + randomUUID();
+  const ownerId = "pg-shipment-owner";
+  const memberId = "pg-shipment-operator";
+  const owner: Principal = {
+    tenantId, subject: ownerId,
+    scopes: ["organizations:create", "organizations:members:write", "organizations:shipments:share"],
+    roles: []
+  };
+  const admin = new Pool({ connectionString: databaseUrl, max: 2 });
+  const store = new PostgresAgentStore({
+    connectionString: databaseUrl, encryptionKeyHex: "23".repeat(32)
+  });
+  t.after(async () => {
+    await store.close();
+    await admin.query("DELETE FROM toman_agent_audit WHERE tenant_id=$1", [tenantId]);
+    await admin.query("DELETE FROM toman_agent_records WHERE tenant_id=$1", [tenantId]);
+    await admin.end();
+  });
+  await store.initialize();
+  const access = new OrganizationAccessService(store);
+  const organization = await access.create(owner, "PostgreSQL Shipment ACL");
+  await access.addMember(owner, organization.id, memberId, ["logistics_operator"]);
+  const shipmentId = "pg-shipment-" + randomUUID();
+  const snapshot = {
+    shipmentId, status: "quoted" as const, events: [], organizationId: organization.id
+  };
+  const createdAt = new Date().toISOString();
+  assert.equal(await store.createShipmentTracking(tenantId, ownerId, snapshot, {
+    id: randomUUID(), tenantId, actorId: ownerId, agentId: "postgres-org-test",
+    eventType: "shipment.created", targetId: shipmentId, outcome: "success", createdAt
+  }), true);
+  await access.shareShipment(owner, organization.id, shipmentId, ownerId, memberId, "write");
+
+  const makeEvent = (sourceEventId: string, status: "booked" | "assigned") => {
+    const now = new Date().toISOString();
+    return {
+      id: randomUUID(), shipmentId, source: "operator" as const, sourceId: memberId,
+      sourceEventId, eventType: "shipment." + status, status,
+      occurredAt: now, receivedAt: now, payloadDigest: "ef".repeat(32), verified: true as const
+    };
+  };
+  const makeAudit = (target: string): AgentAuditEvent => ({
+    id: randomUUID(), tenantId, actorId: memberId, agentId: "postgres-org-test",
+    eventType: "shipment.tracking_event", targetId: shipmentId, inputDigest: target,
+    outcome: "success", createdAt: new Date().toISOString()
+  });
+  const firstWrite = await store.appendShipmentTrackingEvent(
+    tenantId, ownerId, shipmentId, makeEvent("operator-booked-1", "booked"), makeAudit("booked")
+  );
+  assert.equal(firstWrite.snapshot.status, "booked");
+
+  await access.updateMember(owner, organization.id, memberId, ["observer"]);
+  await assert.rejects(
+    () => store.appendShipmentTrackingEvent(
+      tenantId, ownerId, shipmentId, makeEvent("operator-assigned-after-role-change", "assigned"),
+      makeAudit("assigned")
+    ),
+    /SHIPMENT_ACCESS_DENIED/
+  );
+  const final = await store.get<typeof snapshot>(tenantId, ownerId, "shipment-tracking", shipmentId);
+  assert.equal(final?.status, "booked", "a denied role-revoked write must leave the shipment unchanged");
+});
