@@ -420,8 +420,8 @@ export async function createAgentPlatform(
 
   app.get("/v1/organizations/:id/fleet", authenticated, asyncRoute(async (req, res) => {
     requireScopes(req, ["fleet:read"]);
-    const organization = await organizationAccess.getForMember(req.principal!, routeParam(req, "id"));
-    res.json({ fleet: organization.fleet ?? { drivers: {}, vehicles: {}, assignments: {} } });
+    const visibleFleet = await fleet.getFleet(req.principal!, routeParam(req, "id"));
+    res.json({ fleet: visibleFleet });
   }));
 
   app.post("/v1/organizations/:id/fleet/drivers", authenticated, asyncRoute(async (req, res) => {
@@ -1160,7 +1160,7 @@ export async function createAgentPlatform(
       message.startsWith("INSUFFICIENT_SCOPE") || message === "A2A_TENANT_ADMIN_REQUIRED" ||
       message === "ORGANIZATION_MEMBERSHIP_REQUIRED" || message === "ORGANIZATION_ADMIN_REQUIRED" ||
       message === "ORGANIZATION_ROLE_FORBIDDEN" || message === "SHIPMENT_ACCESS_DENIED" ||
-      message === "FLEET_DRIVER_ROLE_REQUIRED" ? 403 :
+      message === "FLEET_DRIVER_ROLE_REQUIRED" || message === "FLEET_READ_FORBIDDEN" ? 403 :
       message === "A2A_REGISTRY_ENTRY_NOT_FOUND" || message === "REMOTE_A2A_SUBMISSION_ATTEMPT_NOT_FOUND" ||
       message === "REMOTE_A2A_CALLBACK_NOT_FOUND" || message === "REMOTE_A2A_CALLBACK_BINDING_NOT_FOUND" ||
       message === "REMOTE_A2A_MANDATE_BINDING_NOT_FOUND" || message === "A2A_OWNER_KEY_CHALLENGE_NOT_FOUND" ||
