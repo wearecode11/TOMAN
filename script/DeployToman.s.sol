@@ -17,6 +17,7 @@ import {TomanGovernedLiquidityVault} from "../src/markets/TomanGovernedLiquidity
 import {OracleRegistry} from "../src/oracle/OracleRegistry.sol";
 import {TomanPriceOracle} from "../src/oracle/TomanPriceOracle.sol";
 import {TradeFactory} from "../src/commerce/TradeFactory.sol";
+import {TomanMarginEngine} from "../src/markets/TomanMarginEngine.sol";
 
 /// @notice Full-system deployment bootstrap. Admin control ends at the governance timelock.
 contract DeployToman is Script {
@@ -35,7 +36,8 @@ contract DeployToman is Script {
         address priceOracle,
         address marketRegistry,
         address governedLiquidityVault,
-        address tradeFactory
+        address tradeFactory,
+        address marginEngine
     );
 
     function run() external {
@@ -156,6 +158,10 @@ contract DeployToman is Script {
         TradeFactory tradeFactory = new TradeFactory(address(timelock), address(token));
         OracleRegistry oracleRegistry = new OracleRegistry(deployer, deployer);
         TomanPriceOracle priceOracle = new TomanPriceOracle(deployer, deployer, oracleRegistry);
+        TomanMarginEngine marginEngine = new TomanMarginEngine(
+            address(timelock), address(emergencyCouncil), address(token), address(priceOracle)
+        );
+        emergencyCouncil.setMarginEngine(address(marginEngine));
 
         // These contracts are bound to the existing dual-chamber timelock from construction.
         // Market tokens (USDT/DAI/W-DOTO) remain unconfigured until their official DotOne token
@@ -244,7 +250,8 @@ contract DeployToman is Script {
             address(priceOracle),
             address(marketRegistry),
             address(governedLiquidityVault),
-            address(tradeFactory)
+            address(tradeFactory),
+            address(marginEngine)
         );
     }
 }

@@ -298,7 +298,8 @@ async function preflight() {
   const names = [
     "TomanToken", "TomanEmergencyCouncil", "ReserveRegistry", "IssuanceController", "RedemptionController",
     "TomanTimelock", "IdentityRegistry", "HolderAssembly", "CoalitionManager", "DualChamberGovernor",
-    "OracleRegistry", "TomanPriceOracle", "TomanMarketRegistry", "TomanGovernedLiquidityVault", "TradeFactory"
+    "OracleRegistry", "TomanPriceOracle", "TomanMarketRegistry", "TomanGovernedLiquidityVault", "TradeFactory",
+    "TomanMarginEngine"
   ];
   for (const name of names) await loadArtifact(name);
 
@@ -328,7 +329,7 @@ async function preflight() {
     }
   }
 
-  log("Preflight passed: chain ID, deployer account, thirteen unique role/signing wallets, three live DotOne V3 contracts, fifteen artifacts and ten EOA threshold signers are present.");
+  log("Preflight passed: chain ID, deployer account, thirteen unique role/signing wallets, three live DotOne V3 contracts, sixteen artifacts and ten EOA threshold signers are present.");
   log("DOTO balance: " + formatEther(balance) + ". Exact cost depends on live gas and bytecode; this tool does not promise that a fixed balance is sufficient.");
   return { roles: state.roles, balance };
 }
@@ -481,7 +482,7 @@ async function deployCore() {
     state.roles.emergencySigner4,
     state.roles.emergencySigner5
   ];
-  await deployOne("TomanEmergencyCouncil", [deployer, token, emergencySigners]);
+  const emergencyCouncil = await deployOne("TomanEmergencyCouncil", [deployer, token, emergencySigners]);
   const reserves = await deployOne("ReserveRegistry", [deployer, token, state.roles.reserveAttestor]);
   await deployOne("IssuanceController", [deployer, token, reserves, state.roles.issuerOperator]);
   const settlementSigners = [
@@ -496,6 +497,7 @@ async function deployCore() {
   await deployOne("TradeFactory", [timelock, token]);
   const oracleRegistry = await deployOne("OracleRegistry", [deployer, deployer]);
   const priceOracle = await deployOne("TomanPriceOracle", [deployer, deployer, oracleRegistry]);
+  await deployOne("TomanMarginEngine", [timelock, emergencyCouncil, token, priceOracle]);
   const identities = await deployOne("IdentityRegistry", [deployer, state.roles.identityAttestor]);
   const holderAssembly = await deployOne("HolderAssembly", [identities]);
   await deployOne("CoalitionManager", [identities]);
@@ -515,7 +517,7 @@ async function deployCore() {
     state.marketContracts.positionManager
   ]);
 
-  log("All fifteen TOMAN, oracle, governance, market and commerce-factory contracts are deployed. TradeFactory creates isolated TOMAN-only escrow clones; market price reads still fail closed until the Timelock configures source quorums/pairs and fresh oracle observations are available.");
+  log("All sixteen TOMAN, oracle, governance, market, commerce and margin contracts are deployed. TradeFactory creates isolated TOMAN-only escrow clones. Margin markets remain disabled until Timelock configures fresh TOMAN-denominated oracle pairs, insurance is funded and a keeper is operational.");
 
 }
 
@@ -567,6 +569,14 @@ async function configureSystem() {
   const marketRegistry = await contractAt("TomanMarketRegistry", a.TomanMarketRegistry);
   const liquidityVault = await contractAt("TomanGovernedLiquidityVault", a.TomanGovernedLiquidityVault);
   const tradeFactory = await contractAt("TradeFactory", a.TradeFactory);
+  const marginEngine = await contractAt("TomanMarginEngine", a.TomanMarginEngine);
+
+  const boundMarginEngine = await emergencyCouncil.marginEngine();
+  if (boundMarginEngine === ZERO) {
+    await sendContractTx(emergencyCouncil, "setMarginEngine", [a.TomanMarginEngine], "Bind Emergency Council to TomanMarginEngine");
+  } else if (boundMarginEngine.toLowerCase() !== a.TomanMarginEngine.toLowerCase()) {
+    throw new Error("Emergency Council is already bound to a different margin engine.");
+  }
 
   const issuanceNow = await token.issuanceController();
   if (issuanceNow === ZERO) await sendContractTx(token, "setIssuanceController", [a.IssuanceController], "Set token issuance controller");
@@ -608,7 +618,8 @@ async function configureSystem() {
     ["OracleRegistry", oracleRegistry],
     ["TomanPriceOracle", priceOracle],
     ["TomanMarketRegistry", marketRegistry],
-    ["TradeFactory", tradeFactory]
+    ["TradeFactory", tradeFactory],
+    ["TomanMarginEngine", marginEngine]
   ];
   for (const [name, contract] of adminTargets) {
     await ensureRole(contract, defaultAdmin, a.TomanTimelock, name + " admin to Timelock");
@@ -629,7 +640,8 @@ async function verifySystem() {
   const required = [
     "TomanToken", "TomanEmergencyCouncil", "ReserveRegistry", "IssuanceController", "RedemptionController",
     "TomanTimelock", "OracleRegistry", "TomanPriceOracle", "IdentityRegistry", "HolderAssembly",
-    "CoalitionManager", "DualChamberGovernor", "TomanMarketRegistry", "TomanGovernedLiquidityVault", "TradeFactory"
+    "CoalitionManager", "DualChamberGovernor", "TomanMarketRegistry", "TomanGovernedLiquidityVault", "TradeFactory",
+    "TomanMarginEngine"
   ];
   for (const name of required) {
     if (!a[name]) throw new Error("Missing " + name + " address.");
@@ -650,6 +662,7 @@ async function verifySystem() {
   const marketRegistry = await contractAt("TomanMarketRegistry", a.TomanMarketRegistry, provider);
   const liquidityVault = await contractAt("TomanGovernedLiquidityVault", a.TomanGovernedLiquidityVault, provider);
   const tradeFactory = await contractAt("TradeFactory", a.TradeFactory, provider);
+  const marginEngine = await contractAt("TomanMarginEngine", a.TomanMarginEngine, provider);
 
   const eq = (actual, expected, label) => {
     if (String(actual).toLowerCase() !== String(expected).toLowerCase()) {
@@ -678,6 +691,9 @@ async function verifySystem() {
   eq(await liquidityVault.marketRegistry(), a.TomanMarketRegistry, "LiquidityVault market registry");
   eq(await liquidityVault.positionManager(), state.marketContracts.positionManager, "LiquidityVault position manager");
   eq(await tradeFactory.tomanToken(), a.TomanToken, "TradeFactory TOMAN token");
+  eq(await marginEngine.toman(), a.TomanToken, "TomanMarginEngine TOMAN collateral");
+  eq(await marginEngine.priceOracle(), a.TomanPriceOracle, "TomanMarginEngine price oracle");
+  eq(await emergencyCouncil.marginEngine(), a.TomanMarginEngine, "EmergencyCouncil margin engine");
   const escrowImplementation = await tradeFactory.escrowImplementation();
   if (!escrowImplementation || escrowImplementation === ZERO || !(await provider.getCode(escrowImplementation))) {
     throw new Error("TradeFactory escrow implementation is missing runtime code.");
@@ -734,6 +750,8 @@ async function verifySystem() {
   }
   if (!(await priceOracle.hasRole(admin, a.TomanTimelock))) throw new Error("TomanPriceOracle is not administered by Timelock.");
   if (!(await priceOracle.hasRole(await priceOracle.PRICE_ADMIN_ROLE(), a.TomanTimelock))) throw new Error("TomanPriceOracle PRICE_ADMIN_ROLE is not held by Timelock.");
+  if (!(await marginEngine.hasRole(await marginEngine.PAUSER_ROLE(), a.TomanEmergencyCouncil))) throw new Error("EmergencyCouncil margin PAUSER role is missing.");
+  if (!(await marginEngine.hasRole(await marginEngine.UNPAUSER_ROLE(), a.TomanTimelock))) throw new Error("Timelock margin UNPAUSER role is missing.");
   if (await priceOracle.hasRole(admin, deployer) || await priceOracle.hasRole(await priceOracle.PRICE_ADMIN_ROLE(), deployer)) {
     throw new Error("Deployer still retains a TomanPriceOracle administration role.");
   }
@@ -792,7 +810,7 @@ async function verifySystem() {
   state.verifiedAt = new Date().toISOString();
   state.verifiedBlock = await provider.getBlockNumber();
   persist();
-  log("SUCCESS: fifteen TOMAN/oracle/market/commerce-factory contracts, verified DotOne V3 links, Timelock-owned LP vault and TradeFactory, independent 3-of-5 quorums, governance roles, and 72-hour minimum verified. Market quote tokens and price pairs remain disabled until governance configures them.");
+  log("SUCCESS: sixteen TOMAN/oracle/market/commerce/margin contracts, verified DotOne V3 links, Timelock-owned LP vault and margin admin, Emergency Council 3-of-5 margin pause, independent 3-of-5 settlement/emergency quorums, governance roles and 72-hour minimum verified. Markets remain disabled until governance configures fresh feeds and funds insurance.");
 }
 
 function renderAddresses() {

@@ -96,12 +96,13 @@
     <div class="step"><b>11</b><span>CoalitionManager</span></div><div class="step"><b>12</b><span>DualChamberGovernor</span></div>
     <div class="step"><b>13</b><span>TomanMarketRegistry (live oracle + admin: Timelock)</span></div><div class="step"><b>14</b><span>TomanGovernedLiquidityVault (NFT custodian: Timelock)</span></div>
     <div class="step"><b>15</b><span>TradeFactory (TOMAN-only isolated escrow clones; admin: Timelock)</span></div>
-    <button id="deployBtn" disabled>Deploy / resume all fifteen contracts</button>
+    <div class="step"><b>16</b><span>TomanMarginEngine (TOMAN-only isolated margin; admin: Timelock; emergency pause: 3-of-5 Council)</span></div>
+    <button id="deployBtn" disabled>Deploy / resume all sixteen contracts</button>
     <p class="small">Each deployment is a separate MetaMask transaction. The tool records each confirmed address locally and can resume after an interrupted deployment. Do not close this browser tab while a wallet confirmation is pending.</p>
   </section>
   <section class="card">
     <h2>5. Wire contracts and transfer administration</h2>
-    <p>This stage configures the token, redemption, identity and commerce links; grants the emergency roles; transfers administration of TOMAN, reserves, controllers, Emergency Council, MarketRegistry and TradeFactory to the dual-chamber Timelock; verifies both 3-of-5 signer groups, the official V3 factory links and the immutable TOMAN-only escrow implementation; and confirms that the LP NFT vault can only be operated by Timelock. Quote assets remain disabled until their official token addresses and runtime code hashes are approved. It skips already-completed actions when resuming.</p>
+    <p>This stage configures token, redemption, identity, commerce and margin links; grants emergency roles; binds the 3-of-5 Emergency Council to pause the margin engine; transfers administration of TOMAN, reserves, controllers, Emergency Council, MarketRegistry, TradeFactory and MarginEngine to the dual-chamber Timelock; verifies both 3-of-5 signer groups, the official V3 factory links and the immutable TOMAN-only escrow implementation; and confirms that the LP NFT vault can only be operated by Timelock. Quote assets remain disabled until their official token addresses and runtime code hashes are approved. It skips already-completed actions when resuming.</p>
     <button id="configureBtn" disabled>Configure roles and transfer admin</button>
     <button id="verifyBtn" class="secondary" disabled>Verify on-chain configuration</button>
   </section>

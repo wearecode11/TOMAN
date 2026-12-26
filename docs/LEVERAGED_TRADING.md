@@ -34,13 +34,13 @@ This is a risk-limited synthetic leveraged market foundation, **not an order-boo
 - A keeper/monitor service must refresh price references, track margin health, identify liquidatable positions, and submit liquidation transactions. The repository does not yet include that service.
 - Insurance capital must be funded before users open positions. The contract does not promise returns, guarantee that a market is solvent under arbitrary oracle compromise, or insure against validator/source collusion.
 - No automated market maker, order book, matching engine, LP-share product, funding payer/receiver settlement, fee withdrawal, liquidation auction or cross-margin feature is implemented.
-- The deployment script, MetaMask deployment UI, SDK, user trading UI, market-data adapters and position monitoring services have not yet been wired to this contract.
+- The full-system Foundry deployment script and MetaMask deployment UI now deploy and record the engine, bind the Emergency Council for 3-of-5 emergency pause, and verify Timelock administration. The user trading UI, SDK, market-data adapters and position monitoring/keeper service are still outstanding.
 - The market is synthetic: no base asset is purchased, borrowed, custodied or delivered. The price feed defines the reference exposure; PnL is paid only in TOMAN.
 - Foundry unit/fuzz/invariant tests, fork tests, liquidation simulations, solvency stress tests and independent audit are deferred to final validation. Do not configure production markets or accept user funds before those reviews.
 
 ## Deployment prerequisites
 
-1. Deploy `TomanMarginEngine` with TOMAN, the deployed `TomanPriceOracle`, the dual-chamber Timelock as governance admin and the emergency authority as pauser.
+1. Deploy `TomanMarginEngine` with TOMAN, the deployed `TomanPriceOracle`, the dual-chamber Timelock as governance admin and the Emergency Council as pauser. The deployment flow also binds the council to this engine exactly once.
 2. Transfer/confirm roles and verify that no deployer retains a privileged role.
 3. Fund the insurance pool with TOMAN; verify `insuranceBalance`, `reservedInsurance` and the token balance reconciliation.
 4. Configure each market with an independently attested TOMAN-denominated pair, conservative leverage/margin/funding/profit caps and an open-interest cap.

@@ -8,7 +8,8 @@ const outputDir = path.join(path.dirname(here), "public", "artifacts");
 const contracts = [
   "TomanToken", "TomanEmergencyCouncil", "ReserveRegistry", "IssuanceController", "RedemptionController",
   "TomanTimelock", "IdentityRegistry", "HolderAssembly", "CoalitionManager", "DualChamberGovernor",
-  "OracleRegistry", "TomanPriceOracle", "TomanMarketRegistry", "TomanGovernedLiquidityVault", "TradeFactory"
+  "OracleRegistry", "TomanPriceOracle", "TomanMarketRegistry", "TomanGovernedLiquidityVault", "TradeFactory",
+  "TomanMarginEngine"
 ];
 
 await mkdir(outputDir, { recursive: true });
