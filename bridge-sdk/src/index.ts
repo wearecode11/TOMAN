@@ -25,6 +25,7 @@ const bridgeAbi = parseAbi([
   "function lockTo(uint256 destinationChainId,address recipient,uint256 amount) returns (bytes32 messageId)",
   "function burnToOrigin(address recipient,uint256 amount) returns (bytes32 messageId)",
   "function routes(uint256 chainId) view returns (address peer,uint128 maxTransfer,uint128 dailyLimit,bool enabled)",
+  "function spentPerDay(uint256 chainId,uint256 day) view returns (uint256 amount)",
   "function outboundNonce(uint256 chainId) view returns (uint256)",
   "event BridgeMessageSent(bytes32 indexed messageId,uint8 indexed action,uint256 indexed destinationChainId,address destinationBridge,address sender,address recipient,uint256 amount,uint256 nonce,uint64 validUntil)",
   "event BridgeMessageExecuted(bytes32 indexed messageId,uint8 indexed action,uint256 indexed sourceChainId,address recipient,uint256 amount,uint8 approvals)"
@@ -181,6 +182,28 @@ export class TomanBridgeSdk {
     return this.config.publicClient.readContract({
       address:this.bridge,abi:bridgeAbi,functionName:"outboundNonce",args:[destinationChainId]
     });
+  }
+
+  private async assertRouteCapacity(remoteChainId: bigint, amount: bigint): Promise<void> {
+    const route=await this.readRoute(remoteChainId);
+    if(!route.enabled||route.peer==="0x0000000000000000000000000000000000000000") {
+      throw new Error("Bridge route is not enabled for chain "+remoteChainId.toString());
+    }
+    if(amount>route.maxTransfer) {
+      throw new Error("Transfer amount exceeds the configured per-transfer route cap");
+    }
+    const block=await this.config.publicClient.getBlock({blockTag:"latest"});
+    const day=block.timestamp/86400n;
+    const spent=await this.config.publicClient.readContract({
+      address:this.bridge,
+      abi:bridgeAbi,
+      functionName:"spentPerDay",
+      args:[remoteChainId,day]
+    });
+    const remaining=spent>=route.dailyLimit?0n:route.dailyLimit-spent;
+    if(amount>remaining) {
+      throw new Error("Transfer amount exceeds the remaining daily route capacity");
+    }
   }
 
   async readMessageId(message: BridgeMessage): Promise<Hex> {
@@ -440,6 +463,7 @@ export class TomanBridgeSdk {
     const endpoint=await this.readEndpoint();
     if (!endpoint.canonicalMode) throw new Error("lockTo is available only on the canonical endpoint");
     if (destinationChainId <= 0n || amount <= 0n) throw new Error("Destination chain and amount must be positive");
+    await this.assertRouteCapacity(destinationChainId,amount);
     return this.write("lockTo",[destinationChainId,address(recipient,"Recipient"),amount]);
   }
 
@@ -447,6 +471,7 @@ export class TomanBridgeSdk {
     const endpoint=await this.readEndpoint();
     if (endpoint.canonicalMode) throw new Error("burnToOrigin is available only on a wrapped-token endpoint");
     if (amount <= 0n) throw new Error("Amount must be positive");
+    await this.assertRouteCapacity(endpoint.originChainId,amount);
     return this.write("burnToOrigin",[address(recipient,"Recipient"),amount]);
   }
 

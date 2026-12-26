@@ -40,7 +40,7 @@ The SDK sorts signatures by the numeric EVM address value (matching Solidity's a
 
 ## Operations
 
-- Use `readRoute(chainId)` and `readEndpoint()` before accepting a transfer.
+- Use `readRoute(chainId)` and `readEndpoint()` before accepting a transfer. `lockTo` and `burnToOrigin` also preflight the enabled peer route, per-transfer cap and remaining daily capacity before submitting; the Solidity endpoint repeats all limits atomically.
 - Use `getSentMessages(fromBlock, toBlock?)` to retrieve source events for an external indexer.
 - Use `isProcessed(messageId)` to check a destination message replay status.
 - Amounts are raw TOMAN base units (18 decimals); use bigint only.
