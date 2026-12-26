@@ -630,7 +630,7 @@ async function configureSystem() {
   await renounceIfHeld(identities, defaultAdmin, deployer, "IdentityRegistry DEFAULT_ADMIN_ROLE");
   await renounceIfHeld(timelock, defaultAdmin, deployer, "Timelock bootstrap admin");
 
-  log("Market registry is timelock-administered and the LP NFT vault is immutably bound to Timelock. Quote tokens remain disabled pending official token mapping and separate governance approval. Run on-chain verification.");
+  log("Market registry, margin engine and LP NFT vault are Timelock-administered; Emergency Council can pause the margin engine with 3-of-5 signatures. Quote tokens and leveraged markets remain disabled pending governance configuration of official oracle sources, pair IDs and funded insurance.");
 }
 
 async function verifySystem() {
@@ -736,7 +736,8 @@ async function verifySystem() {
     ["OracleRegistry", oracleRegistry],
     ["TomanPriceOracle", priceOracle],
     ["TomanMarketRegistry", marketRegistry],
-    ["TradeFactory", tradeFactory]
+    ["TradeFactory", tradeFactory],
+    ["TomanMarginEngine", marginEngine]
   ];
   for (const [name, contract] of managed) {
     if (!(await contract.hasRole(admin, a.TomanTimelock))) throw new Error(name + " is not administered by Timelock.");
