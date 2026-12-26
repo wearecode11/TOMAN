@@ -399,7 +399,9 @@ export class OrganizationAccessService {
     };
     if (current) {
       if (current.organizationId !== organizationId || current.shipmentId !== shipmentId ||
-          current.subjectId !== subjectId) throw new Error("SHIPMENT_ACCESS_CONFLICT");
+          current.shipmentOwnerId !== shipmentOwnerId || current.subjectId !== subjectId) {
+        throw new Error("SHIPMENT_ACCESS_CONFLICT");
+      }
       const committed = await this.store.compareAndSwapWithAudit(
         actor.tenantId, SHIPMENT_ACCESS_OWNER, "shipment-access", id, current.revision, grant,
         auditEvent(actor, "organization.shipment_access.updated", id, {
