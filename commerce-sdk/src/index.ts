@@ -6,20 +6,25 @@ import {
 
 const factoryAbi = parseAbi([
   "function nextTradeId() view returns (uint256)",
-  "function tradeAgreementDigest(uint256 tradeId,address buyer,(address seller,address arbitrator,address deliveryAttestor,uint128 totalAmount,uint64 fundingDeadline,uint64 refundAfter,bytes32 agreementHash,uint128[] milestoneAmounts,uint64 signatureDeadline) terms) view returns (bytes32)",
+  "function tradeAgreementDigest(uint256 tradeId,address buyer,(address seller,address arbitrator,address deliveryAttestor,uint128 totalAmount,uint64 fundingDeadline,uint64 refundAfter,bytes32 agreementHash,uint128[] milestoneAmounts,address[] deliveryReviewers,uint8 deliveryReviewQuorum,uint64 signatureDeadline) terms) view returns (bytes32)",
   "function tradeEscrow(uint256 tradeId) view returns (address)",
-  "function createTrade((address seller,address arbitrator,address deliveryAttestor,uint128 totalAmount,uint64 fundingDeadline,uint64 refundAfter,bytes32 agreementHash,uint128[] milestoneAmounts,uint64 signatureDeadline) terms,bytes sellerSignature) returns (uint256 tradeId,address escrowAddress)"
+  "function createTrade((address seller,address arbitrator,address deliveryAttestor,uint128 totalAmount,uint64 fundingDeadline,uint64 refundAfter,bytes32 agreementHash,uint128[] milestoneAmounts,address[] deliveryReviewers,uint8 deliveryReviewQuorum,uint64 signatureDeadline) terms,bytes sellerSignature) returns (uint256 tradeId,address escrowAddress)"
 ]);
 const escrowAbi = parseAbi([
   "function buyer() view returns (address)", "function seller() view returns (address)",
   "function arbitrator() view returns (address)", "function deliveryAttestor() view returns (address)",
+  "function deliveryReviewQuorum() view returns (uint8)", "function deliveryReviewerCount() view returns (uint256)",
+  "function deliveryReviewer(uint256) view returns (address)",
+  "function milestoneReviewerCount(uint256) view returns (uint256)",
+  "function milestoneReviewerAt(uint256,uint256) view returns (address)",
   "function tomanToken() view returns (address)", "function totalAmount() view returns (uint128)",
   "function remainingBalance() view returns (uint128)", "function state() view returns (uint8)",
   "function fundingDeadline() view returns (uint64)", "function refundAfter() view returns (uint64)",
   "function milestoneCount() view returns (uint256)",
   "function milestone(uint256) view returns ((uint128 amount,uint64 releaseAt,bytes32 deliveryEvidenceHash,bytes32 deliveryAttestationDigest,uint64 deliveredAt,bytes32 buyerConfirmationHash,uint8 status,bool buyerConfirmed))",
   "function deliveryAttestationDigest(uint256,bytes32,uint64,uint64) view returns (bytes32)",
-  "function fund()", "function requestMilestoneRelease(uint256,bytes32,uint64,uint64,bytes)",
+  "function deliveryReviewDigest(uint256,bytes32,bytes32,address,uint64,uint64) view returns (bytes32)",
+  "function fund()", "function requestMilestoneRelease(uint256,bytes32,uint64,uint64,bytes,address[],bytes[])",
   "function confirmMilestoneDelivery(uint256,bytes32)", "function finalizeMilestoneRelease(uint256)",
   "function raiseDispute(bytes32)", "function resolveDispute(uint128,uint128,bytes32)",
   "function finalizeDisputeResolution()", "function requestRefund(bytes32)", "function finalizeRefund()", "function claim()"
@@ -33,6 +38,7 @@ const tradeAgreementTypes = {
     {name:"deliveryAttestor",type:"address"},{name:"totalAmount",type:"uint128"},
     {name:"fundingDeadline",type:"uint64"},{name:"refundAfter",type:"uint64"},
     {name:"agreementHash",type:"bytes32"},{name:"milestoneAmountsHash",type:"bytes32"},
+    {name:"deliveryReviewersHash",type:"bytes32"},{name:"deliveryReviewQuorum",type:"uint8"},
     {name:"signatureDeadline",type:"uint64"}
   ]
 } as const;
@@ -40,6 +46,13 @@ const deliveryTypes = {
   DeliveryAttestation: [
     {name:"tradeId",type:"uint256"},{name:"milestoneId",type:"uint256"},
     {name:"evidenceHash",type:"bytes32"},{name:"deliveredAt",type:"uint64"},{name:"validUntil",type:"uint64"}
+  ]
+} as const;
+const deliveryReviewTypes = {
+  DeliveryReview: [
+    {name:"tradeId",type:"uint256"},{name:"milestoneId",type:"uint256"},
+    {name:"evidenceHash",type:"bytes32"},{name:"attestationDigest",type:"bytes32"},
+    {name:"reviewer",type:"address"},{name:"deliveredAt",type:"uint64"},{name:"validUntil",type:"uint64"}
   ]
 } as const;
 const evidenceUploadTypes = {
@@ -85,6 +98,8 @@ export interface TradeTerms {
   refundAfter: bigint;
   agreementHash: Hex;
   milestoneAmounts: readonly bigint[];
+  deliveryReviewers: readonly Address[];
+  deliveryReviewQuorum: number;
   signatureDeadline: bigint;
 }
 export interface TradeSnapshot {
@@ -94,6 +109,8 @@ export interface TradeSnapshot {
   seller: Address;
   arbitrator: Address;
   deliveryAttestor: Address;
+  deliveryReviewers: readonly Address[];
+  deliveryReviewQuorum: number;
   token: Address;
   totalAmount: bigint;
   remainingBalance: bigint;
@@ -181,11 +198,15 @@ export class TomanCommerceSdk {
     const milestoneAmountsHash = keccak256(encodeAbiParameters(
       parseAbiParameters("uint128[]"), [input.terms.milestoneAmounts]
     ));
+    const deliveryReviewersHash = keccak256(encodeAbiParameters(
+      parseAbiParameters("address[]"), [input.terms.deliveryReviewers]
+    ));
     const message = {
       tradeId,buyer,seller:input.terms.seller,arbitrator:input.terms.arbitrator,
       deliveryAttestor:input.terms.deliveryAttestor,totalAmount:input.terms.totalAmount,
       fundingDeadline:input.terms.fundingDeadline,refundAfter:input.terms.refundAfter,
-      agreementHash:input.terms.agreementHash,milestoneAmountsHash,
+      agreementHash:input.terms.agreementHash,milestoneAmountsHash,deliveryReviewersHash,
+      deliveryReviewQuorum:input.terms.deliveryReviewQuorum,
       signatureDeadline:input.terms.signatureDeadline
     };
     const domain = {name:"TOMAN Trade Factory",version:"1",chainId:this.config.chainId,verifyingContract:this.factory};
@@ -219,13 +240,17 @@ export class TomanCommerceSdk {
     });
     if(escrow.toLowerCase()==="0x0000000000000000000000000000000000000000") throw new Error("Trade not found");
     const addressValue=getAddress(escrow);
-    const [buyer,seller,arbitrator,deliveryAttestor,token,totalAmount,remainingBalance,fundingDeadline,refundAfter,state,count] =
+    const [buyer,seller,arbitrator,deliveryAttestor,deliveryReviewQuorum,reviewerCount,token,totalAmount,remainingBalance,fundingDeadline,refundAfter,state,count] =
       await Promise.all([
-        "buyer","seller","arbitrator","deliveryAttestor","tomanToken","totalAmount","remainingBalance",
+        "buyer","seller","arbitrator","deliveryAttestor","deliveryReviewQuorum","deliveryReviewerCount",
+        "tomanToken","totalAmount","remainingBalance",
         "fundingDeadline","refundAfter","state","milestoneCount"
       ].map((name)=>this.config.publicClient.readContract({
         address:addressValue,abi:escrowAbi,functionName:name as never
-      } as never))) as unknown as [Address,Address,Address,Address,Address,bigint,bigint,bigint,bigint,number,bigint];
+      } as never))) as unknown as [Address,Address,Address,Address,bigint,bigint,Address,bigint,bigint,bigint,bigint,number,bigint];
+    const deliveryReviewers = await Promise.all(Array.from({length:Number(reviewerCount)},async(_,index)=>
+      this.config.publicClient.readContract({address:addressValue,abi:escrowAbi,functionName:"deliveryReviewer",args:[BigInt(index)]})
+    ));
     const milestones=await Promise.all(Array.from({length:Number(count)},async(_,index)=>{
       const item=await this.config.publicClient.readContract({
         address:addressValue,abi:escrowAbi,functionName:"milestone",args:[BigInt(index+1)]
@@ -236,7 +261,8 @@ export class TomanCommerceSdk {
         buyerConfirmed:item.buyerConfirmed
       };
     }));
-    return {tradeId,escrow:addressValue,buyer,seller,arbitrator,deliveryAttestor,token,totalAmount,
+    return {tradeId,escrow:addressValue,buyer,seller,arbitrator,deliveryAttestor,
+      deliveryReviewers,deliveryReviewQuorum:Number(deliveryReviewQuorum),token,totalAmount,
       remainingBalance,fundingDeadline,refundAfter,state:Number(state),milestones};
   }
 
@@ -269,14 +295,61 @@ export class TomanCommerceSdk {
     });
   }
 
-  async requestMilestoneRelease(input:{escrow:Address;milestoneId:bigint;evidenceHash:Hex;deliveredAt:bigint;validUntil:bigint;attestorSignature:Hex}):Promise<Hex>{
+  async signDeliveryReview(input:{
+    escrow:Address;tradeId:bigint;milestoneId:bigint;evidenceHash:Hex;
+    deliveredAt:bigint;validUntil:bigint;reviewer?:Address
+  }):Promise<{reviewer:Address;signature:Hex}>{
+    await this.assertChain();
+    const account=this.account(), target=address(input.escrow);
+    const reviewer=input.reviewer ? address(input.reviewer) : account.address;
+    if(account.address.toLowerCase()!==reviewer.toLowerCase()) throw new Error("Connected wallet must match the reviewer address");
+    const [buyer,seller,arbitrator,attestor,reviewerCount]=await Promise.all([
+      this.config.publicClient.readContract({address:target,abi:escrowAbi,functionName:"buyer"}),
+      this.config.publicClient.readContract({address:target,abi:escrowAbi,functionName:"seller"}),
+      this.config.publicClient.readContract({address:target,abi:escrowAbi,functionName:"arbitrator"}),
+      this.config.publicClient.readContract({address:target,abi:escrowAbi,functionName:"deliveryAttestor"}),
+      this.config.publicClient.readContract({address:target,abi:escrowAbi,functionName:"deliveryReviewerCount"})
+    ]);
+    const configured=await Promise.all(Array.from({length:Number(reviewerCount)},(_,index)=>
+      this.config.publicClient.readContract({address:target,abi:escrowAbi,functionName:"deliveryReviewer",args:[BigInt(index)]})
+    ));
+    if(!configured.some(value=>value.toLowerCase()===reviewer.toLowerCase())) throw new Error("Wallet is not an agreed delivery reviewer");
+    if([buyer,seller,arbitrator,attestor].some(value=>value.toLowerCase()===reviewer.toLowerCase())) {
+      throw new Error("Delivery reviewer must be independent of all trade parties and the attestor");
+    }
+    const attestationDigest=await this.config.publicClient.readContract({
+      address:target,abi:escrowAbi,functionName:"deliveryAttestationDigest",
+      args:[input.milestoneId,input.evidenceHash,input.deliveredAt,input.validUntil]
+    });
+    const domain={name:"TOMAN Trade Escrow",version:"1",chainId:this.config.chainId,verifyingContract:target};
+    const message={tradeId:input.tradeId,milestoneId:input.milestoneId,evidenceHash:input.evidenceHash,
+      attestationDigest,reviewer,deliveredAt:input.deliveredAt,validUntil:input.validUntil};
+    const signature=await this.config.walletClient.signTypedData({
+      account,domain,types:deliveryReviewTypes,primaryType:"DeliveryReview",message
+    });
+    return {reviewer,signature};
+  }
+
+  async requestMilestoneRelease(input:{
+    escrow:Address;tradeId:bigint;milestoneId:bigint;evidenceId:string;evidenceHash:Hex;
+    deliveredAt:bigint;validUntil:bigint;attestorSignature:Hex;
+    reviewerSignatures:readonly {reviewer:Address;signature:Hex}[]
+  }):Promise<Hex>{
     await this.assertChain();
     const account=this.account(), target=address(input.escrow);
     const seller=await this.config.publicClient.readContract({address:target,abi:escrowAbi,functionName:"seller"});
     if(account.address.toLowerCase()!==seller.toLowerCase()) throw new Error("Only seller can request release");
+    await this.verifyDelivery({
+      tradeId:input.tradeId,milestoneId:input.milestoneId,evidenceId:input.evidenceId,
+      evidenceHash:input.evidenceHash,deliveredAt:input.deliveredAt,validUntil:input.validUntil,
+      signature:input.attestorSignature,reviewerSignatures:input.reviewerSignatures
+    });
+    const reviewers=input.reviewerSignatures.map(item=>address(item.reviewer));
+    const signatures=input.reviewerSignatures.map(item=>item.signature);
     return this.writeContract({
       account,address:target,abi:escrowAbi,functionName:"requestMilestoneRelease",
-      args:[input.milestoneId,input.evidenceHash,input.deliveredAt,input.validUntil,input.attestorSignature]
+      args:[input.milestoneId,input.evidenceHash,input.deliveredAt,input.validUntil,
+        input.attestorSignature,reviewers,signatures]
     });
   }
 
@@ -302,15 +375,20 @@ export class TomanCommerceSdk {
     return result as EvidenceUploadResult;
   }
 
-  async verifyDelivery(input:{tradeId:bigint;milestoneId:bigint;evidenceHash:Hex;deliveredAt:bigint;validUntil:bigint;signature:Hex}):Promise<{verified:true;digest:Hex}>{
+  async verifyDelivery(input:{
+    tradeId:bigint;milestoneId:bigint;evidenceId:string;evidenceHash:Hex;
+    deliveredAt:bigint;validUntil:bigint;signature:Hex;
+    reviewerSignatures:readonly {reviewer:Address;signature:Hex}[]
+  }):Promise<{verified:true;digest:Hex;reviewers:readonly Address[];reviewQuorum:number}>{
     const response=await fetch(this.api("/v1/delivery/verify"),{
       method:"POST",headers:{"content-type":"application/json"},
       body:JSON.stringify({...input,tradeId:input.tradeId.toString(),milestoneId:input.milestoneId.toString(),
-        deliveredAt:input.deliveredAt.toString(),validUntil:input.validUntil.toString()})
+        deliveredAt:input.deliveredAt.toString(),validUntil:input.validUntil.toString(),
+        reviewerSignatures:input.reviewerSignatures.map(item=>({reviewer:item.reviewer,signature:item.signature}))})
     });
-    const result=await response.json() as {verified:true;digest:Hex}|{error:string};
+    const result=await response.json() as {verified:true;digest:Hex;reviewers:readonly Address[];reviewQuorum:number}|{error:string};
     if(!response.ok) throw new Error(responseError(result));
-    return result as {verified:true;digest:Hex};
+    return result as {verified:true;digest:Hex;reviewers:readonly Address[];reviewQuorum:number};
   }
 
   async raiseDispute(input:{tradeId:bigint;escrow:Address;evidenceHash:Hex;evidenceIds:readonly string[];deadline:bigint;nonce:bigint}):Promise<{transactionHash:Hex;caseId:string}>{
