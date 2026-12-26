@@ -366,7 +366,8 @@ function assertShipmentShareMutation(
 function validateFleetAssignmentAcceptance(
   current: StoredOrganizationAccess, next: StoredOrganizationAccess,
   tenantId: string, actorId: string, shipment: ShipmentTrackingSnapshot,
-  event: ShipmentTrackingEvent, input: FleetAssignmentAcceptanceCommitInput
+  event: ShipmentTrackingEvent, input: FleetAssignmentAcceptanceCommitInput,
+  dispatchGrant?: StoredShipmentAccessGrant
 ): void {
   if (current.id !== input.organizationId || current.tenantId !== tenantId ||
       current.ownerId !== "__toman_org_registry__" || current.status !== "active" ||
@@ -378,6 +379,11 @@ function validateFleetAssignmentAcceptance(
   const previous = current.fleet?.assignments?.[input.shipmentId];
   const driver = current.fleet?.drivers?.[actorId];
   const vehicle = assignment ? current.fleet?.vehicles?.[assignment.vehicleId] : undefined;
+  if (previous && shipment) {
+    assertShipmentWriteAuthorization(
+      tenantId, previous.shipmentOwnerId, previous.createdBy, shipment, current, dispatchGrant
+    );
+  }
   if (!actor || actor.status !== "active" || !actor.roles?.includes("driver") ||
       !driver || driver.status !== "verified" || !vehicle || vehicle.status !== "verified" ||
       !assignment || assignment.status !== "active" || assignment.shipmentId !== input.shipmentId ||
@@ -793,9 +799,16 @@ export class MemoryAgentStore implements AgentStore {
     const currentOrganization = this.records.get(organizationKey) as StoredOrganizationAccess | undefined;
     const currentShipment = this.records.get(shipmentKey) as ShipmentTrackingSnapshot | undefined;
     if (!currentOrganization || !currentShipment) return false;
+    const previousAssignment = currentOrganization.fleet?.assignments?.[input.shipmentId];
+    const dispatchGrant = previousAssignment && previousAssignment.shipmentOwnerId !== previousAssignment.createdBy
+      ? this.records.get(recordKey(
+          input.tenantId, "__toman_shipment_acl__", "shipment-access",
+          shipmentAccessRecordId(input.shipmentId, previousAssignment.createdBy)
+        )) as StoredShipmentAccessGrant | undefined
+      : undefined;
     validateFleetAssignmentAcceptance(
       currentOrganization, input.nextOrganization as StoredOrganizationAccess,
-      input.tenantId, input.actorId, currentShipment, input.event, input
+      input.tenantId, input.actorId, currentShipment, input.event, input, dispatchGrant
     );
     const result = applyShipmentTrackingEvent(currentShipment, input.event);
     if (result.outcome !== "appended") throw new Error("FLEET_ASSIGNMENT_TRACKING_EVENT_DUPLICATE");
@@ -1747,6 +1760,106 @@ export class PostgresAgentStore implements AgentStore {
         [audit.id,audit.tenantId,audit.actorId,audit.agentId,audit.eventType,
           audit.targetId ?? null,audit.inputDigest ?? null,audit.outcome,audit.createdAt]
       );
+      await client.query("COMMIT");
+      return true;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally { client.release(); }
+  }
+
+  async commitFleetAssignmentAcceptance(input: FleetAssignmentAcceptanceCommitInput): Promise<boolean> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const shipmentResult = await client.query(
+        `SELECT payload_ciphertext,payload_iv,payload_tag FROM toman_agent_records
+         WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='shipment-tracking' AND record_id=$3
+         FOR UPDATE`,
+        [input.tenantId, input.shipmentOwnerId, input.shipmentId]
+      );
+      const shipmentRow = shipmentResult.rows[0] as {
+        payload_ciphertext: Buffer; payload_iv: Buffer; payload_tag: Buffer;
+      } | undefined;
+      if (!shipmentRow) { await client.query("ROLLBACK"); return false; }
+      const shipment = this.open<ShipmentTrackingSnapshot>(shipmentRow);
+      const organizationResult = await client.query(
+        `SELECT payload_ciphertext,payload_iv,payload_tag,record_revision FROM toman_agent_records
+         WHERE tenant_id=$1 AND owner_id='__toman_org_registry__'
+           AND record_kind='organization' AND record_id=$2
+         FOR UPDATE`,
+        [input.tenantId, input.organizationId]
+      );
+      const organizationRow = organizationResult.rows[0] as {
+        payload_ciphertext: Buffer; payload_iv: Buffer; payload_tag: Buffer; record_revision: number | string | null;
+      } | undefined;
+      if (!organizationRow) { await client.query("ROLLBACK"); return false; }
+      const organization = this.open<StoredOrganizationAccess>(organizationRow);
+      if (organizationRow.record_revision !== null &&
+          Number(organizationRow.record_revision) !== input.expectedOrganizationRevision) {
+        await client.query("ROLLBACK"); return false;
+      }
+      const previousAssignment = organization.fleet?.assignments?.[input.shipmentId];
+      const dispatchGrantResult = previousAssignment &&
+          previousAssignment.shipmentOwnerId !== previousAssignment.createdBy
+        ? await client.query(
+            `SELECT payload_ciphertext,payload_iv,payload_tag FROM toman_agent_records
+             WHERE tenant_id=$1 AND owner_id='__toman_shipment_acl__'
+               AND record_kind='shipment-access' AND record_id=$2
+             FOR UPDATE`,
+            [input.tenantId, shipmentAccessRecordId(input.shipmentId, previousAssignment.createdBy)]
+          )
+        : undefined;
+      const dispatchGrantRow = dispatchGrantResult?.rows[0] as {
+        payload_ciphertext: Buffer; payload_iv: Buffer; payload_tag: Buffer;
+      } | undefined;
+      const dispatchGrant = dispatchGrantRow
+        ? this.open<StoredShipmentAccessGrant>(dispatchGrantRow)
+        : undefined;
+      const nextOrganization = input.nextOrganization as StoredOrganizationAccess;
+      validateFleetAssignmentAcceptance(
+        organization, nextOrganization, input.tenantId, input.actorId,
+        shipment, input.event, input, dispatchGrant
+      );
+      const result = applyShipmentTrackingEvent(shipment, input.event);
+      if (result.outcome !== "appended") throw new Error("FLEET_ASSIGNMENT_TRACKING_EVENT_DUPLICATE");
+      const sealedOrganization = this.seal(input.nextOrganization);
+      const sealedShipment = this.seal(result.snapshot);
+      const updatedOrganization = await client.query(
+        `UPDATE toman_agent_records SET payload_ciphertext=$4,payload_iv=$5,payload_tag=$6,
+           record_revision=$7,updated_at=now()
+         WHERE tenant_id=$1 AND owner_id='__toman_org_registry__' AND record_kind='organization'
+           AND record_id=$2 AND (record_revision=$3 OR record_revision IS NULL)`,
+        [input.tenantId,input.organizationId,input.expectedOrganizationRevision,
+          sealedOrganization.ciphertext,sealedOrganization.iv,sealedOrganization.tag,
+          nextOrganization.revision]
+      );
+      if (updatedOrganization.rowCount !== 1) { await client.query("ROLLBACK"); return false; }
+      await client.query(
+        `UPDATE toman_agent_records SET payload_ciphertext=$4,payload_iv=$5,payload_tag=$6,updated_at=now()
+         WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='shipment-tracking' AND record_id=$3`,
+        [input.tenantId,input.shipmentOwnerId,input.shipmentId,
+          sealedShipment.ciphertext,sealedShipment.iv,sealedShipment.tag]
+      );
+      const indexSealed = this.seal(input.assignmentIndex);
+      await client.query(
+        `INSERT INTO toman_agent_records
+         (tenant_id,owner_id,record_kind,record_id,payload_ciphertext,payload_iv,payload_tag)
+         VALUES ($1,'__toman_fleet_registry__','fleet-driver-assignment',$2,$3,$4,$5)
+         ON CONFLICT (tenant_id,owner_id,record_kind,record_id)
+         DO UPDATE SET payload_ciphertext=EXCLUDED.payload_ciphertext,payload_iv=EXCLUDED.payload_iv,
+           payload_tag=EXCLUDED.payload_tag,updated_at=now()`,
+        [input.tenantId,input.assignmentIndex.id,indexSealed.ciphertext,indexSealed.iv,indexSealed.tag]
+      );
+      for (const audit of input.audits) {
+        await client.query(
+          `INSERT INTO toman_agent_audit
+           (event_id,tenant_id,actor_id,agent_id,event_type,target_id,input_digest,outcome,created_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+          [audit.id,audit.tenantId,audit.actorId,audit.agentId,audit.eventType,
+            audit.targetId ?? null,audit.inputDigest ?? null,audit.outcome,audit.createdAt]
+        );
+      }
       await client.query("COMMIT");
       return true;
     } catch (error) {
