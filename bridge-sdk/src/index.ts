@@ -321,6 +321,9 @@ export class TomanBridgeSdk {
   async signMessage(message: BridgeMessage): Promise<SignedBridgeMessage> {
     await this.assertChain();
     this.validateMessageShape(message);
+    if(message.validUntil<=BigInt(Math.floor(Date.now()/1000))) {
+      throw new Error("Bridge message is already expired");
+    }
     const account=this.account();
     const validator=address(account.address,"Validator");
     const enabled=await this.config.publicClient.readContract({
