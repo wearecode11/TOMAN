@@ -330,7 +330,14 @@ contract MultiAssetReserveRegistryTest is Test {
         assertEq(storedAt, uint64(block.timestamp), "fresh report timestamp should be stored exactly");
         vm.warp(block.timestamp + 1 days + 1);
 
-        vm.expectRevert(ReserveRegistry.StaleReserveReport.selector);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                ReserveRegistry.StaleReserveReport.selector,
+                IRR_ID,
+                storedAt,
+                uint32(1 days)
+            )
+        );
         reserves.availableBacking();
     }
 
