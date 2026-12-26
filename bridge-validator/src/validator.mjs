@@ -334,6 +334,16 @@ async function verifyAndSign(m,id,ref){
     const headAgain=await source.getBlockNumber();
     if((headAgain>=bn?headAgain-bn+1n:0n)<BigInt(minConfirmations))throw new Error("Source confirmation depth regressed during external signing");
   }
+  const destinationHeadAgain=await destination.getBlock({blockTag:"latest"});
+  if(m.validUntil<=destinationHeadAgain.timestamp)throw new PolicyError("expired","Bridge message expired while the external signer was processing");
+  const destinationDayAgain=destinationHeadAgain.timestamp/86400n;
+  const destinationSpentAgain=await destination.readContract({
+    address:destinationBridge,abi:DST_ABI,functionName:"spentPerDay",args:[m.sourceChainId,destinationDayAgain]
+  });
+  const destinationRemainingAgain=destinationSpentAgain>=destinationRouteAgain[2]?0n:destinationRouteAgain[2]-destinationSpentAgain;
+  if(m.amount>destinationRemainingAgain){
+    throw new PolicyError("daily","Destination daily transfer capacity was consumed during external signing",Number((destinationDayAgain+1n)*86400n*1000n));
+  }
   return {signature:result.signature,digest,confirmations:confirmations?.toString()??null,finalizedBlock:finalityMode==="finalized_tag"?finalityBlock.toString():null};
 }
 async function processEvent(entry){
