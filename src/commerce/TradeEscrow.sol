@@ -18,9 +18,13 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
     uint64 public constant MAX_DELIVERY_ATTESTATION_AGE = 30 days;
     uint64 public constant MAX_DELIVERY_SIGNATURE_LIFETIME = 7 days;
     uint256 public constant MAX_MILESTONES = 32;
+    uint256 public constant MAX_DELIVERY_REVIEWERS = 5;
 
     bytes32 public constant DELIVERY_ATTESTATION_TYPEHASH = keccak256(
         "DeliveryAttestation(uint256 tradeId,uint256 milestoneId,bytes32 evidenceHash,uint64 deliveredAt,uint64 validUntil)"
+    );
+    bytes32 public constant DELIVERY_REVIEW_TYPEHASH = keccak256(
+        "DeliveryReview(uint256 tradeId,uint256 milestoneId,bytes32 evidenceHash,bytes32 attestationDigest,address reviewer,uint64 deliveredAt,uint64 validUntil)"
     );
     bytes32 public constant MUTUAL_RESOLUTION_TYPEHASH = keccak256(
         "MutualResolution(uint256 tradeId,uint128 sellerAward,uint128 buyerRefund,bytes32 decisionHash,uint256 nonce,uint64 deadline)"
@@ -65,6 +69,10 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
     address public seller;
     address public arbitrator;
     address public deliveryAttestor;
+    uint8 public deliveryReviewQuorum;
+    address[] private _deliveryReviewers;
+    mapping(address reviewer => bool allowed) public isDeliveryReviewer;
+    mapping(uint256 milestoneId => address[] reviewers) private _milestoneReviewers;
     uint128 public totalAmount;
     uint128 public totalFunded;
     uint128 public remainingBalance;
@@ -120,6 +128,8 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
     error DeliveryAttestationExpired(uint64 validUntil);
     error DeliveryAttestationStale(uint64 deliveredAt);
     error DeliveryAttestationFromFuture(uint64 deliveredAt);
+    error InvalidDeliveryReviewers();
+    error InvalidDeliveryReview();
 
     event TradeInitialized(
         uint256 indexed tradeId,
@@ -143,7 +153,15 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
         uint64 deliveredAt,
         uint64 releaseAt,
         bytes32 evidenceHash,
-        bytes32 attestationDigest
+        bytes32 attestationDigest,
+        bytes32 reviewerSetHash,
+        uint8 reviewerCount
+    );
+    event MilestoneReviewAccepted(
+        uint256 indexed tradeId,
+        uint256 indexed milestoneId,
+        address indexed reviewer,
+        bytes32 reviewDigest
     );
     event MilestoneBuyerConfirmed(
         uint256 indexed tradeId,
@@ -215,7 +233,9 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
         uint64 refundAfter_,
         bytes32 agreementHash_,
         bytes32 agreementDigest_,
-        uint128[] calldata milestoneAmounts
+        uint128[] calldata milestoneAmounts,
+        address[] calldata deliveryReviewers_,
+        uint8 deliveryReviewQuorum_
     ) external onlyFactory {
         if (initialized) revert AlreadyInitialized();
         if (
@@ -238,8 +258,22 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
             agreementHash_ == bytes32(0) ||
             agreementDigest_ == bytes32(0) ||
             milestoneAmounts.length == 0 ||
-            milestoneAmounts.length > MAX_MILESTONES
+            milestoneAmounts.length > MAX_MILESTONES ||
+            deliveryReviewers_.length == 0 ||
+            deliveryReviewers_.length > MAX_DELIVERY_REVIEWERS ||
+            deliveryReviewQuorum_ == 0 ||
+            deliveryReviewQuorum_ > deliveryReviewers_.length
         ) revert InvalidInitialization();
+
+        for (uint256 i; i < deliveryReviewers_.length; ++i) {
+            address reviewer = deliveryReviewers_[i];
+            if (
+                reviewer == address(0) || reviewer == buyer_ || reviewer == seller_ ||
+                reviewer == arbitrator_ || reviewer == deliveryAttestor_ || isDeliveryReviewer[reviewer]
+            ) revert InvalidDeliveryReviewers();
+            isDeliveryReviewer[reviewer] = true;
+            _deliveryReviewers.push(reviewer);
+        }
 
         uint256 totalMilestones = 0;
         for (uint256 i; i < milestoneAmounts.length; ++i) {
@@ -268,6 +302,7 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
         seller = seller_;
         arbitrator = arbitrator_;
         deliveryAttestor = deliveryAttestor_;
+        deliveryReviewQuorum = deliveryReviewQuorum_;
         totalAmount = totalAmount_;
         fundingDeadline = fundingDeadline_;
         refundAfter = refundAfter_;
@@ -281,6 +316,26 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
 
     function milestoneCount() external view returns (uint256) {
         return _milestones.length;
+    }
+
+    function deliveryReviewerCount() external view returns (uint256) {
+        return _deliveryReviewers.length;
+    }
+
+    function deliveryReviewer(uint256 index) external view returns (address) {
+        if (index >= _deliveryReviewers.length) revert InvalidDeliveryReviewers();
+        return _deliveryReviewers[index];
+    }
+
+    function milestoneReviewerCount(uint256 milestoneId) external view returns (uint256) {
+        _getMilestone(milestoneId);
+        return _milestoneReviewers[milestoneId].length;
+    }
+
+    function milestoneReviewerAt(uint256 milestoneId, uint256 index) external view returns (address) {
+        _getMilestone(milestoneId);
+        if (index >= _milestoneReviewers[milestoneId].length) revert InvalidDeliveryReview();
+        return _milestoneReviewers[milestoneId][index];
     }
 
     /// @notice Milestone IDs are 1-based for user-facing APIs.
@@ -320,7 +375,9 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
         bytes32 evidenceHash,
         uint64 deliveredAt,
         uint64 validUntil,
-        bytes calldata attestorSignature
+        bytes calldata attestorSignature,
+        address[] calldata reviewers,
+        bytes[] calldata reviewerSignatures
     ) external {
         if (msg.sender != seller) revert UnauthorizedParty();
         if (state != State.Funded && state != State.InProgress) revert InvalidState(state);
@@ -346,6 +403,9 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
         if (!SignatureChecker.isValidSignatureNow(deliveryAttestor, attestationDigest, attestorSignature)) {
             revert InvalidDeliveryAttestation();
         }
+        bytes32 reviewerSetHash = _validateAndStoreDeliveryReviews(
+            milestoneId, evidenceHash, attestationDigest, deliveredAt, validUntil, reviewers, reviewerSignatures
+        );
 
         item.status = MilestoneStatus.ReleasePending;
         item.releaseAt = _toUint64(block.timestamp + RELEASE_DELAY);
@@ -362,8 +422,83 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
             deliveredAt,
             item.releaseAt,
             evidenceHash,
-            attestationDigest
+            attestationDigest,
+            reviewerSetHash,
+            uint8(reviewers.length)
         );
+    }
+
+    /// @notice EIP-712 digest that each independent reviewer signs for the exact attested milestone.
+    function deliveryReviewDigest(
+        uint256 milestoneId,
+        bytes32 evidenceHash,
+        bytes32 attestationDigest,
+        address reviewer,
+        uint64 deliveredAt,
+        uint64 validUntil
+    ) external view returns (bytes32) {
+        _getMilestone(milestoneId);
+        return _deliveryReviewDigest(
+            milestoneId, evidenceHash, attestationDigest, reviewer, deliveredAt, validUntil
+        );
+    }
+
+    function _validateAndStoreDeliveryReviews(
+        uint256 milestoneId,
+        bytes32 evidenceHash,
+        bytes32 attestationDigest,
+        uint64 deliveredAt,
+        uint64 validUntil,
+        address[] calldata reviewers,
+        bytes[] calldata reviewerSignatures
+    ) private returns (bytes32 reviewerSetHash) {
+        if (
+            reviewers.length != reviewerSignatures.length ||
+            reviewers.length < deliveryReviewQuorum ||
+            reviewers.length > _deliveryReviewers.length
+        ) revert InvalidDeliveryReview();
+
+        bytes32[] memory reviewerHashes = new bytes32[](reviewers.length);
+        for (uint256 i; i < reviewers.length; ++i) {
+            address reviewer = reviewers[i];
+            if (!isDeliveryReviewer[reviewer]) revert InvalidDeliveryReview();
+            for (uint256 j; j < i; ++j) {
+                if (reviewers[j] == reviewer) revert InvalidDeliveryReview();
+            }
+            bytes32 digest = _deliveryReviewDigest(
+                milestoneId, evidenceHash, attestationDigest, reviewer, deliveredAt, validUntil
+            );
+            if (!SignatureChecker.isValidSignatureNow(reviewer, digest, reviewerSignatures[i])) {
+                revert InvalidDeliveryReview();
+            }
+            reviewerHashes[i] = bytes32(uint256(uint160(reviewer)));
+            _milestoneReviewers[milestoneId].push(reviewer);
+            emit MilestoneReviewAccepted(tradeId, milestoneId, reviewer, digest);
+        }
+        reviewerSetHash = keccak256(abi.encode(reviewerHashes));
+    }
+
+    function _deliveryReviewDigest(
+        uint256 milestoneId,
+        bytes32 evidenceHash,
+        bytes32 attestationDigest,
+        address reviewer,
+        uint64 deliveredAt,
+        uint64 validUntil
+    ) private view returns (bytes32) {
+        bytes32 structHash = keccak256(
+            abi.encode(
+                DELIVERY_REVIEW_TYPEHASH,
+                tradeId,
+                milestoneId,
+                evidenceHash,
+                attestationDigest,
+                reviewer,
+                deliveredAt,
+                validUntil
+            )
+        );
+        return _hashTypedDataV4(structHash);
     }
 
     /// @notice EIP-712 digest for a delivery attestor. The signer is the independent attestor in the signed agreement.
