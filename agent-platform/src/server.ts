@@ -24,6 +24,7 @@ import { SHIPMENT_STATUSES, type ShipmentTrackingEvent, type ShipmentTrackingSna
 import type { Principal, AgentArtifactRecord, ConversationRecord, PendingApproval } from "./types.ts";
 import { pendingApprovalDigest } from "./approvals.ts";
 import { OrganizationAccessService, ORGANIZATION_ROLES, publicOrganization } from "./organizations.ts";
+import { FleetService, FLEET_ENUMS } from "./fleet.ts";
 
 type AuthenticatedRequest = Request & { principal?: Principal };
 
@@ -67,6 +68,7 @@ export async function createAgentPlatform(
 ): Promise<AgentPlatformRuntime> {
   const store = await createAgentStore(env);
   const organizationAccess = new OrganizationAccessService(store);
+  const fleet = new FleetService(store);
   const authConfig = readAuthConfig(env);
   const authenticator = new TokenAuthenticator(authConfig);
   const legal = new LegalKnowledgeService(store);
@@ -367,6 +369,182 @@ export async function createAgentPlatform(
       req.principal!, routeParam(req, "id"), routeParam(req, "shipmentId"), routeParam(req, "subjectId")
     );
     res.json({ grant });
+  }));
+
+  const fleetDriverRegistrationSchema = z.object({
+    subjectId: z.string().min(1).max(128),
+    licenceExpiresAt: z.string().datetime({ offset: true }),
+    licenceEvidenceDigest: z.string().regex(/^[a-f0-9]{64}$/)
+  }).strict();
+  const fleetReviewSchema = z.object({
+    status: z.enum(["verified", "rejected", "suspended"]),
+    reviewEvidenceDigest: z.string().regex(/^[a-f0-9]{64}$/)
+  }).strict();
+  const fleetVehicleSchema = z.object({
+    registrationReference: z.string().min(1).max(160),
+    vehicleType: z.enum(FLEET_ENUMS.vehicleTypes),
+    maxPayloadKg: z.number().int().min(1).max(100000),
+    capabilities: z.array(z.enum(FLEET_ENUMS.capabilities)).max(FLEET_ENUMS.capabilities.length),
+    registrationExpiresAt: z.string().datetime({ offset: true }),
+    insuranceExpiresAt: z.string().datetime({ offset: true }),
+    registrationEvidenceDigest: z.string().regex(/^[a-f0-9]{64}$/),
+    insuranceEvidenceDigest: z.string().regex(/^[a-f0-9]{64}$/)
+  }).strict();
+  const fleetAssignmentSchema = z.object({
+    driverSubjectId: z.string().min(1).max(128),
+    vehicleId: z.string().uuid(),
+    pickupAt: z.string().datetime({ offset: true }),
+    deliveryDueAt: z.string().datetime({ offset: true }),
+    cargoWeightKg: z.number().int().min(0).max(100000),
+    requiredCapabilities: z.array(z.enum(FLEET_ENUMS.capabilities)).max(FLEET_ENUMS.capabilities.length),
+    freightAmountMinor: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    currencyCode: z.enum(FLEET_ENUMS.currencies)
+  }).strict();
+  const fleetAssignmentResponseSchema = z.object({ accept: z.boolean() }).strict();
+  const carrierWaybillReferenceSchema = z.object({
+    issuerName: z.string().min(1).max(160),
+    documentSerial: z.string().min(1).max(160),
+    issuedAt: z.string().datetime({ offset: true }),
+    documentDigest: z.string().regex(/^[a-f0-9]{64}$/)
+  }).strict();
+  const driverEventSchema = z.object({
+    sourceEventId: z.string().min(1).max(160),
+    status: z.enum(["pickup_confirmed", "in_transit", "delivery_attempted", "delivered", "returned", "disputed"]),
+    occurredAt: z.string().datetime({ offset: true }),
+    latitude: z.number().min(-90).max(90).optional(),
+    longitude: z.number().min(-180).max(180).optional(),
+    accuracyMeters: z.number().min(0).max(100000).optional()
+  }).strict().refine((value) => (value.latitude === undefined) === (value.longitude === undefined), {
+    message: "GPS_COORDINATES_MUST_BE_PAIRED"
+  });
+
+  app.get("/v1/organizations/:id/fleet", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["fleet:read"]);
+    const organization = await organizationAccess.getForMember(req.principal!, routeParam(req, "id"));
+    res.json({ fleet: organization.fleet ?? { drivers: {}, vehicles: {}, assignments: {} } });
+  }));
+
+  app.post("/v1/organizations/:id/fleet/drivers", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["fleet:write"]);
+    const body = fleetDriverRegistrationSchema.parse(req.body);
+    const driver = await fleet.registerDriver(req.principal!, routeParam(req, "id"), body);
+    res.status(201).json({ driver });
+  }));
+
+  app.post("/v1/organizations/:id/fleet/drivers/:subjectId/review", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["fleet:write"]);
+    const body = fleetReviewSchema.parse(req.body);
+    const driver = await fleet.reviewDriver(
+      req.principal!, routeParam(req, "id"), routeParam(req, "subjectId"),
+      body.status, body.reviewEvidenceDigest
+    );
+    res.json({ driver });
+  }));
+
+  app.post("/v1/organizations/:id/fleet/vehicles", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["fleet:write"]);
+    const body = fleetVehicleSchema.parse(req.body);
+    const vehicle = await fleet.registerVehicle(req.principal!, routeParam(req, "id"), body);
+    res.status(201).json({ vehicle });
+  }));
+
+  app.post("/v1/organizations/:id/fleet/vehicles/:vehicleId/review", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["fleet:write"]);
+    const body = fleetReviewSchema.parse(req.body);
+    const vehicle = await fleet.reviewVehicle(
+      req.principal!, routeParam(req, "id"), routeParam(req, "vehicleId"),
+      body.status, body.reviewEvidenceDigest
+    );
+    res.json({ vehicle });
+  }));
+
+  app.post("/v1/organizations/:id/shipments/:shipmentId/assignments", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["fleet:write", "logistics:write"]);
+    const parsed = fleetAssignmentSchema.parse(req.body);
+    const assignment = await fleet.createAssignment(
+      req.principal!, routeParam(req, "id"), { ...parsed, shipmentId: routeParam(req, "shipmentId") }
+    );
+    res.status(201).json({ assignment, status: "driver_acceptance_pending" });
+  }));
+
+  app.post("/v1/organizations/:id/shipments/:shipmentId/assignment-response", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["fleet:driver:write"]);
+    const body = fleetAssignmentResponseSchema.parse(req.body);
+    const assignment = await fleet.respondToAssignment(
+      req.principal!, routeParam(req, "id"), routeParam(req, "shipmentId"), body.accept
+    );
+    res.json({ assignment, shipmentStatus: assignment.status === "active" ? "assigned" : "booked" });
+  }));
+
+  app.post("/v1/organizations/:id/shipments/:shipmentId/assignment-cancel", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["fleet:write"]);
+    const assignment = await fleet.cancelAssignment(
+      req.principal!, routeParam(req, "id"), routeParam(req, "shipmentId")
+    );
+    res.json({ assignment });
+  }));
+
+  app.post("/v1/organizations/:id/shipments/:shipmentId/carrier-waybill-reference", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["fleet:write"]);
+    const body = carrierWaybillReferenceSchema.parse(req.body);
+    const reference = await fleet.recordCarrierWaybillReference(
+      req.principal!, routeParam(req, "id"), routeParam(req, "shipmentId"), body
+    );
+    res.status(201).json({
+      carrierWaybillReference: reference,
+      legalStatus: "unverified_external_reference_not_a_toman_waybill"
+    });
+  }));
+
+  app.post("/v1/organizations/:id/shipments/:shipmentId/assignment-complete", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["fleet:write", "logistics:read"]);
+    const assignment = await fleet.completeAssignment(
+      req.principal!, routeParam(req, "id"), routeParam(req, "shipmentId")
+    );
+    res.json({ assignment });
+  }));
+
+  app.get("/v1/shipments/:id/assignment", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["fleet:read", "logistics:read"]);
+    const resolved = await organizationAccess.resolveShipment(req.principal!, routeParam(req, "id"), "read");
+    if (!resolved?.snapshot.organizationId) { res.status(404).json({ error: "FLEET_ASSIGNMENT_NOT_FOUND" }); return; }
+    const assignment = await fleet.getAssignment(req.principal!, resolved.snapshot.organizationId, routeParam(req, "id"));
+    if (!assignment) { res.status(404).json({ error: "FLEET_ASSIGNMENT_NOT_FOUND" }); return; }
+    res.json({ assignment });
+  }));
+
+  app.post("/v1/shipments/:id/driver-events", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["logistics:driver:write"]);
+    const actor = req.principal!;
+    const shipmentId = routeParam(req, "id");
+    const access = await organizationAccess.resolveShipment(actor, shipmentId, "write");
+    if (!access?.snapshot.organizationId) { res.status(404).json({ error: "FLEET_ASSIGNMENT_NOT_FOUND" }); return; }
+    const parsed = driverEventSchema.parse(req.body);
+    const now = new Date().toISOString();
+    const canonicalPayload = JSON.stringify(Object.fromEntries(
+      Object.entries(parsed).sort(([left], [right]) => left.localeCompare(right))
+    ));
+    const payloadDigest = createHash("sha256").update(canonicalPayload).digest("hex");
+    const event: ShipmentTrackingEvent = {
+      id: crypto.randomUUID(), shipmentId, source: "driver", sourceId: actor.subject,
+      sourceEventId: parsed.sourceEventId, eventType: "shipment." + parsed.status,
+      status: parsed.status, occurredAt: parsed.occurredAt, receivedAt: now,
+      payloadDigest, verified: false,
+      ...(parsed.latitude === undefined ? {} : { latitude: parsed.latitude }),
+      ...(parsed.longitude === undefined ? {} : { longitude: parsed.longitude }),
+      ...(parsed.accuracyMeters === undefined ? {} : { accuracyMeters: parsed.accuracyMeters })
+    };
+    const result = await store.appendShipmentTrackingEvent(actor.tenantId, access.ownerId, shipmentId, event, {
+      id: crypto.randomUUID(), tenantId: actor.tenantId, actorId: actor.subject,
+      agentId: "fleet-driver", eventType: "shipment.driver_tracking_event",
+      targetId: shipmentId, inputDigest: payloadDigest, outcome: "success", createdAt: now
+    });
+    if (result.snapshot.status === "delivered" || result.snapshot.status === "returned") {
+      await fleet.completeAssignment(actor, access.snapshot.organizationId, shipmentId);
+    }
+    res.status(result.outcome === "duplicate" ? 200 : 201).json({
+      ...result, trackingTrust: "authenticated_driver_self_report_not_independent_proof"
+    });
   }));
 
   const shipmentCreateSchema = z.object({
@@ -981,7 +1159,8 @@ export async function createAgentPlatform(
     const status = error instanceof AuthenticationError || message === "REMOTE_A2A_CALLBACK_UNAUTHORIZED" ? 401 :
       message.startsWith("INSUFFICIENT_SCOPE") || message === "A2A_TENANT_ADMIN_REQUIRED" ||
       message === "ORGANIZATION_MEMBERSHIP_REQUIRED" || message === "ORGANIZATION_ADMIN_REQUIRED" ||
-      message === "ORGANIZATION_ROLE_FORBIDDEN" || message === "SHIPMENT_ACCESS_DENIED" ? 403 :
+      message === "ORGANIZATION_ROLE_FORBIDDEN" || message === "SHIPMENT_ACCESS_DENIED" ||
+      message === "FLEET_DRIVER_ROLE_REQUIRED" ? 403 :
       message === "A2A_REGISTRY_ENTRY_NOT_FOUND" || message === "REMOTE_A2A_SUBMISSION_ATTEMPT_NOT_FOUND" ||
       message === "REMOTE_A2A_CALLBACK_NOT_FOUND" || message === "REMOTE_A2A_CALLBACK_BINDING_NOT_FOUND" ||
       message === "REMOTE_A2A_MANDATE_BINDING_NOT_FOUND" || message === "A2A_OWNER_KEY_CHALLENGE_NOT_FOUND" ||
@@ -989,6 +1168,9 @@ export async function createAgentPlatform(
       message === "CONVERSATION_NOT_FOUND" || message === "SHIPMENT_TRACKING_NOT_FOUND" ||
       message === "ORGANIZATION_NOT_FOUND" || message === "ORGANIZATION_MEMBERSHIP_NOT_FOUND" ||
       message === "SHIPMENT_NOT_FOUND" || message === "SHIPMENT_SHARE_NOT_FOUND" ||
+      message === "FLEET_DRIVER_PROFILE_NOT_FOUND" || message === "FLEET_VEHICLE_PROFILE_NOT_FOUND" ||
+      message === "FLEET_ASSIGNMENT_NOT_FOUND" || message === "FLEET_ASSIGNMENT_NOT_ACTIVE" ||
+      message === "FLEET_ASSIGNMENT_NOT_OFFERED" ||
       message === "WORKFLOW_NOT_FOUND" || message === "APPROVAL_NOT_FOUND" ||
       message === "EXECUTION_JOB_NOT_FOUND" || message === "NOTIFICATION_NOT_FOUND" ? 404 :
       message === "REMOTE_A2A_CALLBACK_EXPIRED" || message === "REMOTE_A2A_MANDATE_REVOKED" ||
@@ -1002,6 +1184,9 @@ export async function createAgentPlatform(
       message === "ORGANIZATION_REVISION_CONFLICT" || message === "LAST_ORGANIZATION_ADMIN_REQUIRED" ||
       message === "SHIPMENT_ACCESS_CONFLICT" || message === "SHIPMENT_ACCESS_REVISION_CONFLICT" ||
       message === "SHIPMENT_ORGANIZATION_MISMATCH" ||
+      message === "FLEET_DRIVER_PROFILE_EXISTS" || message === "FLEET_RESOURCE_ALREADY_RESERVED" ||
+      message === "FLEET_ASSIGNMENT_ALREADY_ACTIVE" || message === "FLEET_ASSIGNMENT_REVISION_CONFLICT" ||
+      message === "FLEET_WAYBILL_REFERENCE_DUPLICATE" ||
       message === "TRACKING_EVENT_IDEMPOTENCY_CONFLICT" || message === "TRACKING_EVENT_ID_ALREADY_EXISTS" ||
       message === "AUDIT_EVENT_ID_CONFLICT" ? 409 :
       message === "A2A_REGISTRY_ENDPOINT_INVALID" || message === "A2A_REGISTRY_ENDPOINT_HOST_INVALID" ||
