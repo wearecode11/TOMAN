@@ -228,3 +228,52 @@ test("fleet dispatch verifies credentials, prevents double-booking and scopes dr
   assert.ok(auditEvents.includes("fleet.waybill_reference.recorded"));
   assert.ok(auditEvents.includes("fleet.assignment.closed"));
 });
+
+test("expired dispatch offers release driver and vehicle reservations without an external scheduler", async () => {
+  const store = new MemoryAgentStore();
+  const organizations = new OrganizationAccessService(store);
+  const fleet = new FleetService(store);
+  const admin = principal("fleet-expiry-tenant", "org-admin");
+  const driver = principal("fleet-expiry-tenant", "driver-expiry");
+  const organization = await organizations.create(admin, "Offer Expiry");
+  await organizations.addMember(admin, organization.id, driver.subject, ["driver"]);
+  await fleet.registerDriver(driver, organization.id, {
+    subjectId: driver.subject, licenceExpiresAt: future(24 * 60), licenceEvidenceDigest: digest
+  });
+  await fleet.reviewDriver(admin, organization.id, driver.subject, "verified", digest);
+  const vehicle = await fleet.registerVehicle(admin, organization.id, {
+    registrationReference: "expiry-vehicle",
+    vehicleType: "van", maxPayloadKg: 3000, capabilities: [],
+    registrationExpiresAt: future(24 * 60), insuranceExpiresAt: future(24 * 60),
+    registrationEvidenceDigest: digest, insuranceEvidenceDigest: digest
+  });
+  await fleet.reviewVehicle(admin, organization.id, vehicle.vehicleId, "verified", digest);
+  const firstShipment = "fleet-expired-offer-001";
+  const secondShipment = "fleet-expired-offer-002";
+  await createBookedShipment(store, admin, organization.id, firstShipment);
+  await createBookedShipment(store, admin, organization.id, secondShipment);
+  const first = await fleet.createAssignment(admin, organization.id, {
+    shipmentId: firstShipment, driverSubjectId: driver.subject, vehicleId: vehicle.vehicleId,
+    pickupAt: future(48), deliveryDueAt: future(72), cargoWeightKg: 900,
+    requiredCapabilities: [], freightAmountMinor: 1, currencyCode: "IRR"
+  });
+  const orgKey = await store.get<any>(admin.tenantId, "__toman_org_registry__", "organization", organization.id);
+  const edited = structuredClone(orgKey);
+  edited.fleet.assignments[firstShipment].offerExpiresAt = new Date(Date.now() - 1000).toISOString();
+  edited.revision = orgKey.revision + 1;
+  await store.compareAndSwapWithAudit(
+    admin.tenantId, "__toman_org_registry__", "organization", organization.id,
+    orgKey.revision, edited, {
+      id: randomUUID(), tenantId: admin.tenantId, actorId: admin.subject,
+      agentId: "fleet-test", eventType: "fleet.test.expire_offer", targetId: organization.id,
+      inputDigest: digest, outcome: "success", createdAt: new Date().toISOString()
+    }
+  );
+  const next = await fleet.createAssignment(admin, organization.id, {
+    shipmentId: secondShipment, driverSubjectId: driver.subject, vehicleId: vehicle.vehicleId,
+    pickupAt: future(48), deliveryDueAt: future(72), cargoWeightKg: 900,
+    requiredCapabilities: [], freightAmountMinor: 1, currencyCode: "IRR"
+  });
+  assert.equal(next.status, "offered");
+  assert.notEqual(next.id, first.id);
+});
