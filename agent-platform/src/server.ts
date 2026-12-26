@@ -23,6 +23,7 @@ import { AgentNotificationService } from "./notifications.ts";
 import { SHIPMENT_STATUSES, type ShipmentTrackingEvent, type ShipmentTrackingSnapshot } from "./logistics.ts";
 import type { Principal, AgentArtifactRecord, ConversationRecord, PendingApproval } from "./types.ts";
 import { pendingApprovalDigest } from "./approvals.ts";
+import { OrganizationAccessService, ORGANIZATION_ROLES, publicOrganization } from "./organizations.ts";
 
 type AuthenticatedRequest = Request & { principal?: Principal };
 
@@ -65,6 +66,7 @@ export async function createAgentPlatform(
   executors: readonly ActionExecutor[] = []
 ): Promise<AgentPlatformRuntime> {
   const store = await createAgentStore(env);
+  const organizationAccess = new OrganizationAccessService(store);
   const authConfig = readAuthConfig(env);
   const authenticator = new TokenAuthenticator(authConfig);
   const legal = new LegalKnowledgeService(store);
@@ -288,8 +290,88 @@ export async function createAgentPlatform(
     res.json({ workflow, completionBasis: workflow.status === "completed_reported" ? "owner_reported" : undefined });
   }));
 
+  const organizationCreateSchema = z.object({
+    name: z.string().min(2).max(120)
+  }).strict();
+  const organizationMemberSchema = z.object({
+    subjectId: z.string().min(1).max(128),
+    roles: z.array(z.enum(ORGANIZATION_ROLES)).min(1).max(ORGANIZATION_ROLES.length)
+  }).strict();
+  const organizationRoleUpdateSchema = z.object({
+    roles: z.array(z.enum(ORGANIZATION_ROLES)).min(1).max(ORGANIZATION_ROLES.length)
+  }).strict();
+  const shipmentShareSchema = z.object({
+    shipmentOwnerId: z.string().min(1).max(128),
+    subjectId: z.string().min(1).max(128),
+    permission: z.enum(["read", "write"])
+  }).strict();
+
+  app.post("/v1/organizations", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["organizations:create"]);
+    const body = organizationCreateSchema.parse(req.body);
+    const organization = await organizationAccess.create(req.principal!, body.name);
+    res.status(201).json({ organization: publicOrganization(organization) });
+  }));
+
+  app.get("/v1/organizations/:id", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["organizations:read"]);
+    const organization = await organizationAccess.getForMember(req.principal!, routeParam(req, "id"));
+    res.json({ organization: publicOrganization(organization) });
+  }));
+
+  app.get("/v1/organizations/:id/members", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["organizations:read"]);
+    const members = await organizationAccess.listMembers(req.principal!, routeParam(req, "id"));
+    res.json({ members });
+  }));
+
+  app.post("/v1/organizations/:id/members", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["organizations:members:write"]);
+    const body = organizationMemberSchema.parse(req.body);
+    const member = await organizationAccess.addMember(
+      req.principal!, routeParam(req, "id"), body.subjectId, body.roles
+    );
+    res.status(201).json({ member });
+  }));
+
+  app.patch("/v1/organizations/:id/members/:subjectId", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["organizations:members:write"]);
+    const body = organizationRoleUpdateSchema.parse(req.body);
+    const member = await organizationAccess.updateMember(
+      req.principal!, routeParam(req, "id"), routeParam(req, "subjectId"), body.roles
+    );
+    res.json({ member });
+  }));
+
+  app.delete("/v1/organizations/:id/members/:subjectId", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["organizations:members:write"]);
+    const member = await organizationAccess.revokeMember(
+      req.principal!, routeParam(req, "id"), routeParam(req, "subjectId")
+    );
+    res.json({ member });
+  }));
+
+  app.post("/v1/organizations/:id/shipments/:shipmentId/shares", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["organizations:shipments:share"]);
+    const body = shipmentShareSchema.parse(req.body);
+    const grant = await organizationAccess.shareShipment(
+      req.principal!, routeParam(req, "id"), routeParam(req, "shipmentId"),
+      body.shipmentOwnerId, body.subjectId, body.permission
+    );
+    res.status(201).json({ grant });
+  }));
+
+  app.delete("/v1/organizations/:id/shipments/:shipmentId/shares/:subjectId", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["organizations:shipments:share"]);
+    const grant = await organizationAccess.revokeShipmentShare(
+      req.principal!, routeParam(req, "id"), routeParam(req, "shipmentId"), routeParam(req, "subjectId")
+    );
+    res.json({ grant });
+  }));
+
   const shipmentCreateSchema = z.object({
-    id: z.string().uuid().optional()
+    id: z.string().uuid().optional(),
+    organizationId: z.string().uuid().optional()
   }).strict();
   const shipmentEventSchema = z.object({
     sourceEventId: z.string().min(1).max(160),
@@ -308,9 +390,15 @@ export async function createAgentPlatform(
     requireScopes(req, ["logistics:write"]);
     const parsed = shipmentCreateSchema.parse(req.body ?? {});
     const actor = req.principal!;
+    const organization = parsed.organizationId
+      ? await organizationAccess.assertCanCreateShipment(actor, parsed.organizationId)
+      : undefined;
     const shipmentId = parsed.id ?? crypto.randomUUID();
     const now = new Date().toISOString();
-    const snapshot: ShipmentTrackingSnapshot = { shipmentId, status: "quoted", events: [] };
+    const snapshot: ShipmentTrackingSnapshot = {
+      shipmentId, status: "quoted", events: [],
+      ...(organization ? { organizationId: organization.id } : {})
+    };
     const created = await store.createShipmentTracking(actor.tenantId, actor.subject, snapshot, {
       id: crypto.randomUUID(), tenantId: actor.tenantId, actorId: actor.subject,
       agentId: "logistics-domain", eventType: "shipment.created", targetId: shipmentId,
@@ -323,17 +411,17 @@ export async function createAgentPlatform(
   app.get("/v1/shipments/:id", authenticated, asyncRoute(async (req, res) => {
     requireScopes(req, ["logistics:read"]);
     const actor = req.principal!;
-    const shipment = await store.get<ShipmentTrackingSnapshot>(
-      actor.tenantId, actor.subject, "shipment-tracking", routeParam(req, "id")
-    );
+    const shipment = await organizationAccess.resolveShipment(actor, routeParam(req, "id"), "read");
     if (!shipment) { res.status(404).json({ error: "SHIPMENT_NOT_FOUND" }); return; }
-    res.json({ shipment });
+    res.json({ shipment: shipment.snapshot });
   }));
 
   app.post("/v1/shipments/:id/events", authenticated, asyncRoute(async (req, res) => {
     requireScopes(req, ["logistics:write"]);
     const actor = req.principal!;
     const shipmentId = routeParam(req, "id");
+    const access = await organizationAccess.resolveShipment(actor, shipmentId, "write");
+    if (!access) { res.status(404).json({ error: "SHIPMENT_NOT_FOUND" }); return; }
     const parsed = shipmentEventSchema.parse(req.body);
     const now = new Date().toISOString();
     const canonicalPayload = JSON.stringify(Object.fromEntries(Object.entries(parsed).sort(([left], [right]) => left.localeCompare(right))));
@@ -349,7 +437,7 @@ export async function createAgentPlatform(
       ...(parsed.accuracyMeters === undefined ? {} : { accuracyMeters: parsed.accuracyMeters }),
       ...(parsed.correctsEventId === undefined ? {} : { correctsEventId: parsed.correctsEventId })
     };
-    const result = await store.appendShipmentTrackingEvent(actor.tenantId, actor.subject, shipmentId, event, {
+    const result = await store.appendShipmentTrackingEvent(actor.tenantId, access.ownerId, shipmentId, event, {
       id: crypto.randomUUID(), tenantId: actor.tenantId, actorId: actor.subject,
       agentId: "logistics-domain", eventType: "shipment.tracking_event",
       targetId: shipmentId, inputDigest: payloadDigest,
@@ -891,12 +979,17 @@ export async function createAgentPlatform(
     if (res.headersSent) return;
     const message = error instanceof Error ? error.message : "INTERNAL_ERROR";
     const status = error instanceof AuthenticationError || message === "REMOTE_A2A_CALLBACK_UNAUTHORIZED" ? 401 :
-      message.startsWith("INSUFFICIENT_SCOPE") || message === "A2A_TENANT_ADMIN_REQUIRED" ? 403 :
+      message.startsWith("INSUFFICIENT_SCOPE") || message === "A2A_TENANT_ADMIN_REQUIRED" ||
+      message === "ORGANIZATION_MEMBERSHIP_REQUIRED" || message === "ORGANIZATION_ADMIN_REQUIRED" ||
+      message === "ORGANIZATION_ROLE_FORBIDDEN" || message === "SHIPMENT_ACCESS_DENIED" ? 403 :
       message === "A2A_REGISTRY_ENTRY_NOT_FOUND" || message === "REMOTE_A2A_SUBMISSION_ATTEMPT_NOT_FOUND" ||
       message === "REMOTE_A2A_CALLBACK_NOT_FOUND" || message === "REMOTE_A2A_CALLBACK_BINDING_NOT_FOUND" ||
       message === "REMOTE_A2A_MANDATE_BINDING_NOT_FOUND" || message === "A2A_OWNER_KEY_CHALLENGE_NOT_FOUND" ||
       message === "A2A_OWNER_KEY_ROTATION_CHALLENGE_NOT_FOUND" ||
-      message === "CONVERSATION_NOT_FOUND" || message === "SHIPMENT_TRACKING_NOT_FOUND" || message === "WORKFLOW_NOT_FOUND" || message === "APPROVAL_NOT_FOUND" ||
+      message === "CONVERSATION_NOT_FOUND" || message === "SHIPMENT_TRACKING_NOT_FOUND" ||
+      message === "ORGANIZATION_NOT_FOUND" || message === "ORGANIZATION_MEMBERSHIP_NOT_FOUND" ||
+      message === "SHIPMENT_NOT_FOUND" || message === "SHIPMENT_SHARE_NOT_FOUND" ||
+      message === "WORKFLOW_NOT_FOUND" || message === "APPROVAL_NOT_FOUND" ||
       message === "EXECUTION_JOB_NOT_FOUND" || message === "NOTIFICATION_NOT_FOUND" ? 404 :
       message === "REMOTE_A2A_CALLBACK_EXPIRED" || message === "REMOTE_A2A_MANDATE_REVOKED" ||
       message === "A2A_OWNER_KEY_CHALLENGE_EXPIRED" || message === "A2A_PREFLIGHT_PROOF_EXPIRED" ? 410 :
@@ -905,6 +998,10 @@ export async function createAgentPlatform(
       message === "A2A_OWNER_SIGNING_KEY_UNCHANGED" || message === "WORKFLOW_REVISION_CONFLICT" ||
       message === "A2A_REGISTRY_REVISION_CONFLICT" || message === "A2A_PREFLIGHT_PROOF_MISSING_OR_STALE" ||
       message === "A2A_REGISTRY_NOT_ACTIVATABLE" || message === "SHIPMENT_ALREADY_EXISTS" ||
+      message === "ORGANIZATION_ALREADY_EXISTS" || message === "ORGANIZATION_MEMBERSHIP_ALREADY_EXISTS" ||
+      message === "ORGANIZATION_REVISION_CONFLICT" || message === "LAST_ORGANIZATION_ADMIN_REQUIRED" ||
+      message === "SHIPMENT_ACCESS_CONFLICT" || message === "SHIPMENT_ACCESS_REVISION_CONFLICT" ||
+      message === "SHIPMENT_ORGANIZATION_MISMATCH" ||
       message === "TRACKING_EVENT_IDEMPOTENCY_CONFLICT" || message === "TRACKING_EVENT_ID_ALREADY_EXISTS" ||
       message === "AUDIT_EVENT_ID_CONFLICT" ? 409 :
       message === "A2A_REGISTRY_ENDPOINT_INVALID" || message === "A2A_REGISTRY_ENDPOINT_HOST_INVALID" ||
