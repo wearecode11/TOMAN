@@ -5,6 +5,7 @@ on:
     branches: [main, "feat/**"]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -24,10 +25,10 @@ jobs:
           forge install OpenZeppelin/openzeppelin-contracts@v5.6.0 --no-commit
           forge install foundry-rs/forge-std@v1.9.7 --no-commit
 
-      - name: Build contracts and deployment scripts
-        run: forge build --sizes
+      - name: Build production contracts and deployment scripts
+        run: forge build --sizes --skip test
 
-      - name: Run tests
+      - name: Compile and run Foundry tests
         run: forge test -vvv
 
       - name: Set up Node.js for MetaMask deployment UI

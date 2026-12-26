@@ -1,79 +1,105 @@
 # TOMAN Smart Commerce & Escrow
 
-**Status:** architecture specification; marketplace, factory, escrow, delivery, and dispute contracts are not yet implemented in this repository.
+**Status:** Stage 7 contracts, self-hosted Commerce API, browser workspace and repository-local TypeScript SDK are implemented and CI-validated. On head `757aa3525c3194e8f38876a43987913a2f3e5c31`, Solidity CI run 485 passed 180 Foundry tests (0 failed, 0 skipped), deployment build and 15 artifacts. Smart Commerce CI run 58 passed API tests/typecheck, UI build and SDK typecheck. Independent audit and legal review remain outstanding. No commerce escrow has been deployed to a public network or funded.
 
-## Design
+## Scope and separation of funds
 
-TOMAN is the settlement asset. A central `TradeFactory` creates a separate `TradeEscrow` instance for each trade. The factory provides a common entry point and registry; each escrow isolates the assets, parties, milestones, and dispute state of one transaction.
+TOMAN Smart Commerce is a TOMAN-only contractual escrow layer. It is not a reserve, issuance, redemption, or spot-market liquidity contract. A funded trade is not counted as reserve backing, does not increase minting capacity, and cannot be used by the reserve registry.
 
-## Planned components
+The system has two on-chain components:
 
-- `TradeFactory`: validates trade parameters, deploys or clones a per-trade escrow, assigns a unique trade ID, and emits the canonical trade-created event.
-- `TradeEscrow`: holds TOMAN for one trade and enforces the state machine, milestone accounting, refund rules, and release conditions.
-- `MultiSigAgreement`: records buyer/seller (and optional guarantor/inspector) approval of a versioned agreement digest. It does not store confidential contract documents.
-- `DeliveryManager`: accepts authorized carrier, buyer, or inspector attestations for delivery milestones.
-- `DisputeResolution`: freezes only the disputed trade's settlement path and applies a defined resolution or arbitration outcome.
-- `SettlementManager`: coordinates milestone release, refunds, and final settlement.
-- Optional later modules: invoice registry, guarantee/insurance, fee manager, reputation, recurring orders, batch settlement.
+- `TradeFactory`: verifies the seller's acceptance of the buyer-specific, trade-specific terms, creates a minimal-proxy clone and registers a unique trade ID. The factory stores no customer escrow balance.
+- `TradeEscrow`: one immutable-code, isolated instance for one trade. It owns the trade's TOMAN, milestones, deadline, dispute and claim accounting.
 
-## Trade state machine
+The factory deploys one `TradeEscrow` implementation from its constructor. The implementation embeds the deploying factory address as an immutable; its initializer can only be called by that factory. Every clone has separate storage. The factory has no implementation-upgrade or arbitrary-escrow-call function. A new reviewed factory version is required to change future escrow semantics; already-created trades keep their original code.
 
-`Created -> Funded -> InProgress -> Delivered -> Settled`
+## Agreement and trade creation
 
-Alternative terminal or exceptional paths:
+1. Buyer submits `createTrade` with the seller, independent arbitrator, independent delivery-attestor address, total TOMAN amount, milestone amounts, a funding deadline, a separate refund-after timestamp and a non-zero agreement digest.
+2. The buyer's transaction is the buyer's on-chain acceptance.
+3. The seller signs an EIP-712 `TradeAgreement` digest. It binds the factory domain, chain, trade ID, buyer, seller, arbitrator, delivery attestor, total amount, funding deadline, refund-after timestamp, agreement digest, exact milestone array hash and signature deadline. EOA and ERC-1271 seller signatures are supported by OpenZeppelin `SignatureChecker`.
+4. The factory checks that the funding deadline is at least 24 hours after creation, the seller-signature deadline does not exceed the funding deadline, and the refund-after time is at least 24 hours after the funding deadline. It also checks that milestone amounts are positive, there are 1–32 milestones, and their sum equals the exact trade amount. It then clones and initializes the escrow in the same transaction.
+5. The agreement document and private attachments stay off-chain. Only their digest and the minimum operational evidence hashes are stored on-chain.
 
-- `Created -> Cancelled` before funding, subject to agreement.
-- `Funded / InProgress -> Disputed` when a valid dispute is opened.
-- `Disputed -> Settled` or `Disputed -> Refunded` only after the configured resolution authority acts.
-- `Funded -> Refunded` only under explicit cancellation, timeout, or adjudication rules.
+The arbitrator and delivery attestor must be non-zero third parties, distinct from buyer, seller and each other. Seller acceptance cannot be replayed for another buyer, trade ID, chain or factory. Changing either deadline, signer or milestone array changes the signed digest.
 
-No privileged operator may withdraw arbitrary user escrow funds. Emergency controls may pause new trade creation or a narrowly defined transition, but must not redirect or confiscate escrowed funds. Every state transition must be explicit, evented, and covered by tests.
+## Funding and accounting
 
-## Funding and release invariants
+- The configured TOMAN token is immutable; no other ERC-20 can be deposited.
+- Only the buyer may fund, once, before the seller-signed funding deadline, for the exact agreed total. Funding after the deadline is rejected; either party can cancel the still-unfunded trade. The refund-after timestamp is separate and at least 24 hours after the funding deadline, giving the seller a minimum buffer even when the buyer funds at the last allowed moment. The escrow measures the balance delta and rejects fee-on-transfer or short deposits.
+- Each trade keeps a separate ledger: `remainingBalance`, `totalClaimable`, `totalAllocated` and `totalClaimed`.
+- Core conservation invariant after funding: `totalFunded = totalAllocated + remainingBalance`. On-chain token liability is `remainingBalance + totalClaimable`; the contract checks that its TOMAN balance is not below this amount after settlement operations.
+- Releases and refunds create pull claims. Beneficiaries must call `claim()`; the contract pays only the caller's own wallet. A relayer cannot redirect someone else's claim.
+- No factory owner, arbitrator, emergency operator or admin can sweep, seize, redirect or change an escrow's token, buyer, seller, amounts or terms. There is no generic rescue/withdraw function.
 
-- Escrow accepts only the configured TOMAN token address and exact measured amounts.
-- Use checks-effects-interactions, reentrancy protection, pull-based claims, and safe token transfer wrappers.
-- Track per-trade deposits, released amounts, refunded amounts, fees, and remaining escrow; enforce conservation of funds.
-- Reject duplicate trade IDs, duplicate milestone IDs, replayed signatures, stale agreement versions, and unauthorized transitions.
-- Agreement changes require the required parties to sign the new digest; no unilateral mutation after funding.
-- A release must satisfy the exact milestone rule agreed before funding (e.g. buyer confirmation, authorized inspector attestation, or adjudicator decision).
-- A timeout must not imply physical delivery. Timeout outcomes must be explicitly negotiated and encoded.
-- Disputes affect only the relevant trade and must preserve a complete audit trail.
+## Milestones and the 24-hour challenge window
 
-## Delivery evidence and oracles
+A seller can submit one delivery-evidence hash for each pre-agreed milestone, but the hash by itself is insufficient to start release. The escrow requires an EIP-712 signature from the independent `deliveryAttestor` address bound into the seller-signed agreement. The signature binds the escrow EIP-712 domain, trade ID, milestone ID, evidence hash, deliveredAt timestamp and validUntil. The contract rejects proofs from the future, proofs older than 30 days, and signatures outside their validity window. Only then does the milestone enter `ReleasePending` and start the fixed 24-hour buyer challenge window. The buyer may place a confirmation hash on-chain, but explicit confirmation does not bypass the delay. After the window, anyone can finalize the milestone and the amount becomes claimable by the seller, unless a party opened a dispute first.
 
-A blockchain oracle cannot independently observe that goods physically arrived or match their quality. Delivery can be supported by multiple independent signed claims: carrier scan, buyer confirmation, authorized warehouse receipt, or independent inspector. Evidence files stay encrypted off-chain; only their digest and the minimum attestation metadata may be anchored on-chain.
+The Commerce API verifies the proof against the on-chain attestor address. The browser workspace lets the designated attestor sign through MetaMask; the seller then submits the same signature to the contract. The API also supports signed evidence upload/read requests, validates content hashes and file types, encrypts evidence using AES-256-GCM in the current self-hosted adapter, and enforces single-use local nonces.
 
-For high-value trades, policy may require 2-of-3 independent delivery attestations. A dispute path remains available for contradictory evidence, missing delivery, damaged/short shipments, or quality disagreement. Oracle quorum is evidence policy, not a substitute for legal adjudication.
+**Physical-delivery limitation:** a valid signature proves that the configured attestor key authorized the claim, not that a parcel physically arrived or a service met quality criteria. No carrier API, inspector institution, GPS/IoT device, proof-of-delivery partner, provider KMS/HSM or service contract is connected. A real provider must independently verify its evidence and operate the attestor key under a reviewed contract. A hash, signed statement and timeout are not objective proof of delivery.
 
-## Optional credit-enabled purchase
+**Extensible logistics and arbitration target:** [LOGISTICS_AND_ARBITRATION_ARCHITECTURE.md](LOGISTICS_AND_ARBITRATION_ARCHITECTURE.md) defines replaceable carrier adapters, driver/vehicle onboarding, live tracking, the official-waybill boundary, and party-selected or mutually accepted TOMAN-panel arbitration. None of the listed carriers or arbitration professionals is currently connected or credentialed by this repository. The current escrow version binds one arbitrator and one delivery-attestor address at trade creation; `resolveDispute` can only be called by that exact arbitrator address. A TOMAN roster that appoints a human after a dispute therefore needs a reviewed Factory/Escrow version change, not only an API/database update. The delivery-attestor address is likewise immutable for an existing trade.
 
-A business may request a narrowly scoped credit assessment before offering deferred payment. The flow is:
+## Refunds and disputes
 
-1. Buyer reviews the stated purpose, data scopes, providers, and expiry.
-2. Buyer grants explicit consent for the exact credit/bank claims needed.
-3. Oracle Gateway obtains permitted data from authorized providers.
-4. The attestation layer returns only the minimum eligibility/risk claim required by the seller's policy.
-5. The seller decides whether to offer credit; the raw score and bank records are not published on-chain.
-6. If accepted, the agreement and repayment milestones are signed and funded/secured under the selected product terms.
+- The buyer may request a refund only after the agreed `refundAfter` timestamp, for the unallocated remaining balance, when no milestone release is awaiting finalization. A buyer cannot wait until the refund window has opened and only then deposit TOMAN because funding is already closed.
+- Refund request starts a separate 24-hour seller challenge window. It does not pay automatically at the deadline.
+- Buyer or seller can open a dispute while value remains in escrow. A dispute freezes only that trade; other escrows and ordinary TOMAN transfers remain unaffected.
+- The named arbitrator may propose an exact seller/buyer split of the remaining balance. The resolution gets a further 24-hour execution delay.
+- The API exposes a signed arbitration docket. A party can register a case only after the escrow is on-chain `Disputed`, the evidence hash matches the contract's dispute hash, and each referenced encrypted evidence item belongs to the same escrow. The registering party signs an EIP-712 record.
+- The named arbitrator signs the exact split, decision hash, expiry and nonce. The API validates the signature and confirms that seller award plus buyer refund equals the current remaining balance. It records the docket decision and returns the on-chain call data; the arbitrator must still submit the transaction from the arbitrator wallet. A participant/attestor can retrieve the docket and any recorded decision only after a separate EIP-712 access signature. The UI and SDK include a retry path to submit a previously recorded decision if the first wallet transaction fails.
+- Alternatively, the buyer and seller can sign the same EIP-712 split (with nonce and deadline) directly on-chain to settle without waiting for the arbitrator. This provides a liveness path if both parties agree.
+- After the resolution delay, anyone may execute the allocation. Claims are still pull-based.
 
-A credit attestation is not itself a loan, guarantee, or proof of repayment capacity. Do not enable automatic bank monitoring or undisclosed credit checks.
+This is a technical docket and named-wallet arbitration workflow, not an operating independent arbitration institution. No external arbitration provider, professional credential verification, hearing service, case officer, legal enforcement or service-level commitment is connected. There is deliberately no admin timeout that automatically sends disputed funds to either party. If the arbitrator is unavailable and the parties do not mutually sign a resolution, the disputed balance remains locked. A real independent provider, signed service contract, conflicts/recusal rules, procedural safeguards and legal review are mandatory before real funds are used.
 
-## Factory and escrow security
+## State model
 
-- Prefer audited minimal-proxy clones with immutable implementation/version tracking, or deterministic deployment where operationally justified.
-- Factory upgrades must not silently alter existing escrow semantics. Each escrow records its implementation/version and immutable core parameters.
-- No factory owner or emergency role may arbitrarily change beneficiaries, token address, amount, or release conditions after funding.
-- Restrict roles to pause creation, register approved implementations, and perform narrowly scoped maintenance.
-- Use per-trade isolation, non-reentrant state transitions, signature domain separation, nonces, deadlines, and chain/factory binding.
-- Add invariant/fuzz tests for conservation, unauthorized releases, partial fills, refunds, disputes, and adversarial callback/reentrancy behavior.
+Trade-level states:
 
-## Build order
+`Created → Funded → InProgress → Settled`
 
-1. Define typed trade terms, agreement digest, state machine, and accounting invariants.
-2. Implement `TradeFactory` and per-trade `TradeEscrow` with TOMAN-only funding and release/refund.
-3. Implement agreement signatures and milestone payments.
-4. Implement delivery attestations and dispute/adjudication interface.
-5. Integrate Oracle Gateway attestations using the claim-verification interface.
-6. Add dashboards, merchant APIs, invoice flows, and optional credit-enabled purchases.
-7. Perform independent contract audit and legal review before handling real funds.
+Alternative paths:
+
+- `Created → Cancelled` before funding, by either party.
+- `Funded / InProgress → Disputed → Resolved` after arbitrator or mutual resolution.
+- `Funded / InProgress → Refunded` only after a buyer-initiated refund request, its 24-hour challenge period and no dispute.
+
+Milestones independently move from `Pending → ReleasePending → Released`. A dispute prevents all further milestone finalization and refund finalization for that escrow. No party can unilaterally change a milestone amount after funding.
+
+## Operational controls and limitations
+
+- `TradeFactory` can be paused for **new trade creation only** by its Timelock-controlled pause roles. Existing escrows remain usable and funds are not moved by pausing the factory.
+- The factory is deployed with its immutable TOMAN token and its implementation address. The main deployment flow places factory administration under the dual-chamber Timelock.
+- A frozen buyer or seller may be unable to receive a claim until the TOMAN account restriction is lifted. The claim remains accounted for and is not redirected to another wallet.
+- Global TOMAN pause can temporarily stop deposits and claims at the token layer; once the token is unpaused, the isolated escrow state remains intact.
+- No protocol fee, merchant fee, platform fee, reputation score, invoice engine, credit check, recurring order, insurance or external payment rail is implemented in this stage.
+- Evidence hashes and EIP-712 signatures do not prove physical-delivery truth. The current API stores encrypted evidence on a private local filesystem with a process-supplied AES key and local single-host nonce files. Production requires KMS/HSM envelope encryption, private object storage, key rotation, shared atomic nonce storage, immutable access logs, authenticated ingress and retention/deletion controls.
+
+## Implementation files and current gates
+
+- `src/commerce/TradeFactory.sol`
+- `src/commerce/TradeEscrow.sol`
+- `test/TradeEscrow.t.sol`
+- `commerce-api/`: read-only chain API, signed delivery proof verification, AES-256-GCM evidence store, signed evidence access and arbitration docket endpoints.
+- `commerce-ui/`: MetaMask buyer/seller/attestor/arbitrator workspace.
+- `commerce-sdk/`: viem TypeScript SDK with EIP-712 digest cross-checks against TradeFactory.
+- `docs/COMMERCE_OPERATIONS.md`, `docs/SECURITY_REVIEW_PACKAGE.md`, `docs/LEGAL_REVIEW_CHECKLIST.md`.
+- Deployment flow: `TradeFactory` is the fifteenth top-level deployment item. Its constructor also deploys the shared `TradeEscrow` implementation used by its clones.
+- The MetaMask deployment UI verifies the factory's TOMAN token, implementation bytecode, Timelock admin and pause roles.
+
+The Solidity tests cover isolated clone creation, seller-signature binding and replay, funding-deadline expiry and minimum refund buffer, exact funding, attestor signature binding/wrong signer/wrong milestone/future and stale proofs, milestone delay, buyer confirmation, dispute freeze, arbitrator split, mutual signed resolution, refund delay, refund dispute, pull-claim isolation and pausing new creation without disabling existing trades. Smart Commerce CI separately tests typed delivery proof verification (including historical events with current signatures), evidence encryption/integrity, nonce replay protection, write-once arbitration case/decision records, API typecheck, UI build and SDK typecheck.
+
+**Not a production launch:** no escrow is deployed or funded on mainnet. The API, UI and SDK are development implementations. No carrier/inspector provider or independent arbitration institution is connected. Local evidence encryption/nonce/case storage must be replaced with hardened production infrastructure. No independent audit, signed legal opinion, or provider contract has been completed. Do not use real funds until the independent contract/application audit, remediation verification, provider agreements, arbitration rules, consumer/merchant terms, jurisdictional review and operational evidence process are approved.
+
+## Independent human delivery-review quorum (new contract gate)
+
+The latest Stage 7 contract work changes the release condition so that one attestor signature and a 24-hour delay are no longer sufficient. Trade agreements now bind an ordered list of 1–5 independent delivery reviewers and a seller-signed quorum. The allowlist rejects zero/duplicate addresses and any address that is the buyer, seller, arbitrator or delivery attestor. Each milestone release request must include at least the configured number of unique reviewer signatures.
+
+Each review is EIP-712 typed data over the escrow domain and the exact `tradeId`, `milestoneId`, `evidenceHash`, attestor digest, reviewer address, `deliveredAt` and `validUntil`. The contract checks these signatures with OpenZeppelin `SignatureChecker`, stores the reviewer addresses against the milestone, emits `MilestoneReviewAccepted`, and includes a reviewer-set hash/count in `MilestoneReleaseRequested`. Only after the quorum passes does the 24-hour challenge window begin. API verification is additional: `POST /v1/delivery/verify` requires the encrypted evidence ID and checks its metadata bindings plus the same reviewer quorum; it does not replace on-chain validation.
+
+The MetaMask UI adds reviewer/quorum fields to the seller-signed terms. A reviewer connects the agreed wallet, downloads the encrypted evidence and explicitly confirms independent inspection before signing. The seller assembles the reviewer signatures and requests release. The API currently verifies 65-byte EOA signatures; contract-side ERC-1271 verification exists via `SignatureChecker`, but API-side ERC-1271 verification is not implemented yet.
+
+**Human review is not physical sensing:** reviewer signatures prove the configured wallets approved a specific evidence hash and delivery claim. They do not prove the document is truthful or that a parcel physically arrived. No carrier provider, GPS device or independent arbitration institution has been connected. Existing deployed escrow clones cannot gain this new gate; a new audited Factory/implementation version is required. This code must not be used with real funds before Foundry, API, SDK, UI CI passes and independent contract/application/legal review completes.

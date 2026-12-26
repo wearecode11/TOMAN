@@ -1,0 +1,94 @@
+name: TOMAN Agent Platform CI
+# Includes provider-neutral logistics domain validation in the backend test and typecheck jobs.
+
+on:
+  push:
+    branches: ["feat/**"]
+    paths:
+      - "agent-platform/**"
+      - "agent-sdk/**"
+      - "agent-ui/**"
+      - ".github/workflows/agent-platform.yml"
+  pull_request:
+    paths:
+      - "agent-platform/**"
+      - "agent-sdk/**"
+      - "agent-ui/**"
+      - ".github/workflows/agent-platform.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  agent-platform:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: toman_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d toman_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/toman_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        working-directory: agent-platform
+        run: npm install
+      - name: Test Agent Platform
+        working-directory: agent-platform
+        run: npm test
+      - name: Test PostgreSQL Queue, Workflow, A2A, Organization, Fleet and Webhook Integrations
+        working-directory: agent-platform
+        run: npm run test:postgres
+      - name: Type-check Agent Platform
+        working-directory: agent-platform
+        run: npm run typecheck
+
+  agent-sdk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        working-directory: agent-sdk
+        run: npm install
+      - name: Type-check Agent SDK
+        working-directory: agent-sdk
+        run: npm run typecheck
+
+  agent-ui:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        working-directory: agent-ui
+        run: npm install
+      - name: Type-check Agent UI
+        working-directory: agent-ui
+        run: npm run typecheck
+      - name: Build Agent UI
+        working-directory: agent-ui
+        run: npm run build
+      - name: Install Playwright Chromium
+        working-directory: agent-ui
+        run: npx playwright install --with-deps chromium
+      - name: Test browser-held A2A owner keys
+        working-directory: agent-ui
+        run: npm run test:e2e

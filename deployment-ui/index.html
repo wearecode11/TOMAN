@@ -59,34 +59,60 @@
   </section>
   <section class="card">
     <h2>2. Separate operational wallets</h2>
-    <p>Use six controlled addresses. This deployer UI requires all six role addresses to be non-zero, different from the deployer, and different from one another. Role wallets do not need DOTO merely to receive their roles.</p>
+    <p>Use seventeen independent, non-zero addresses, all different from the deployer and from one another. Five reserve attestation signers, five redemption settlement signers and five Emergency Council signers form three separate 3-of-5 EIP-712 quorums; the issuer and identity attestor are separate operational roles. All quorum signers must be EOA wallets with separate ECDSA keys; hardware wallets are supported, but Safe/ERC-1271 contract-wallet addresses are not supported by this version. Emergency approval can pause TOMAN for at most 72 hours per approval, temporarily freeze a suspicious wallet for at most 72 hours, and decide a freeze appeal. A fresh 3-of-5 approval is required to renew a global pause. The council cannot mint, transfer, seize or withdraw assets. PAUSER and UNPAUSER are not assigned to individual people; their roles are granted to the Emergency Council and the governance Timelock. Wallets do not need DOTO merely to receive their roles.</p>
     <div class="grid">
-      <div><label for="pauser">PAUSER</label><input id="pauser" placeholder="0x..."></div>
-      <div><label for="unpauser">UNPAUSER</label><input id="unpauser" placeholder="0x..."></div>
-      <div><label for="reserveAttestor">RESERVE_ATTESTOR</label><input id="reserveAttestor" placeholder="0x..."></div>
+      <div><label for="reserveAttestor">RESERVE_ATTESTOR_1</label><input id="reserveAttestor" placeholder="0x..."></div>
+      <div><label for="reserveAttestor2">RESERVE_ATTESTOR_2</label><input id="reserveAttestor2" placeholder="0x..."></div>
+      <div><label for="reserveAttestor3">RESERVE_ATTESTOR_3</label><input id="reserveAttestor3" placeholder="0x..."></div>
+      <div><label for="reserveAttestor4">RESERVE_ATTESTOR_4</label><input id="reserveAttestor4" placeholder="0x..."></div>
+      <div><label for="reserveAttestor5">RESERVE_ATTESTOR_5</label><input id="reserveAttestor5" placeholder="0x..."></div>
       <div><label for="issuerOperator">ISSUER_OPERATOR</label><input id="issuerOperator" placeholder="0x..."></div>
-      <div><label for="redemptionOperator">REDEMPTION_OPERATOR</label><input id="redemptionOperator" placeholder="0x..."></div>
+      <div><label for="redemptionOperator">REDEMPTION_SIGNER_1 (existing REDEMPTION_OPERATOR)</label><input id="redemptionOperator" placeholder="0x..."></div>
+      <div><label for="redemptionSigner2">REDEMPTION_SIGNER_2</label><input id="redemptionSigner2" placeholder="0x..."></div>
+      <div><label for="redemptionSigner3">REDEMPTION_SIGNER_3</label><input id="redemptionSigner3" placeholder="0x..."></div>
+      <div><label for="redemptionSigner4">REDEMPTION_SIGNER_4</label><input id="redemptionSigner4" placeholder="0x..."></div>
+      <div><label for="redemptionSigner5">REDEMPTION_SIGNER_5</label><input id="redemptionSigner5" placeholder="0x..."></div>
       <div><label for="identityAttestor">IDENTITY_ATTESTOR</label><input id="identityAttestor" placeholder="0x..."></div>
+      <div><label for="emergencySigner1">EMERGENCY_SIGNER_1</label><input id="emergencySigner1" placeholder="0x..."></div>
+      <div><label for="emergencySigner2">EMERGENCY_SIGNER_2</label><input id="emergencySigner2" placeholder="0x..."></div>
+      <div><label for="emergencySigner3">EMERGENCY_SIGNER_3</label><input id="emergencySigner3" placeholder="0x..."></div>
+      <div><label for="emergencySigner4">EMERGENCY_SIGNER_4</label><input id="emergencySigner4" placeholder="0x..."></div>
+      <div><label for="emergencySigner5">EMERGENCY_SIGNER_5</label><input id="emergencySigner5" placeholder="0x..."></div>
     </div>
   </section>
   <section class="card">
-    <h2>3. Deploy the nine core contracts</h2>
-    <div class="step"><b>1</b><span>TomanToken</span></div><div class="step"><b>2</b><span>ReserveRegistry</span></div>
-    <div class="step"><b>3</b><span>IssuanceController</span></div><div class="step"><b>4</b><span>RedemptionController</span></div>
-    <div class="step"><b>5</b><span>TomanTimelock (72-hour minimum; open executor)</span></div><div class="step"><b>6</b><span>IdentityRegistry</span></div>
-    <div class="step"><b>7</b><span>HolderAssembly</span></div><div class="step"><b>8</b><span>CoalitionManager</span></div>
-    <div class="step"><b>9</b><span>DualChamberGovernor</span></div>
-    <button id="deployBtn" disabled>Deploy / resume core contracts</button>
+    <h2>3. DotOneSwap V3 core and periphery</h2>
+    <p>These are candidate addresses taken from deployment broadcast records in DotOne's official V3 Core and V3 Periphery repositories. The connected DotOne RPC is checked before deployment for runtime bytecode, PositionManager/SwapRouter factory linkage and enabled fee tiers 500/3000/10000. The broadcast records are not a substitute for an independent explorer/source verification.</p>
+    <div class="grid">
+      <div><label for="dotOneV3Factory">DotOneSwap V3 Factory</label><input id="dotOneV3Factory" value="0x97dbc1528eba37d8c35ae54bd21f2c9fe08d6e5e"></div>
+      <div><label for="dotOneV3PositionManager">DotOneSwap V3 NonfungiblePositionManager</label><input id="dotOneV3PositionManager" value="0x3668cf0db95bc8ffa866bda1cac49b30a1d63071"></div>
+      <div><label for="dotOneV3SwapRouter">DotOneSwap V3 SwapRouter</label><input id="dotOneV3SwapRouter" value="0x4f61f2bc2c265fd7d62066c5361499f8a036abc7"></div>
+    </div>
+    <p class="small">USDT, DAI and W-DOTO token contracts are intentionally not preconfigured. Their official DotOne token addresses and runtime code hashes must be verified and approved through governance before a market can be enabled or seeded.</p>
+  </section>
+  <section class="card">
+    <h2>4. Deploy the seventeen TOMAN system contracts</h2>
+    <div class="step"><b>1</b><span>TomanToken</span></div><div class="step"><b>2</b><span>TomanEmergencyCouncil (3-of-5)</span></div>
+    <div class="step"><b>3</b><span>ReserveRegistry (reserve accounting)</span></div><div class="step"><b>4</b><span>ReserveAttestationController (3-of-5 EIP-712 custody snapshots)</span></div>
+    <div class="step"><b>5</b><span>IssuanceController</span></div><div class="step"><b>6</b><span>RedemptionController (3-of-5)</span></div>
+    <div class="step"><b>7</b><span>TomanTimelock (72-hour minimum; open executor)</span></div>
+    <div class="step"><b>8</b><span>TradeFactory (TOMAN-only isolated escrow clones; admin: Timelock)</span></div>
+    <div class="step"><b>9</b><span>OracleRegistry (admin: Timelock)</span></div><div class="step"><b>10</b><span>TomanPriceOracle (price admin: Timelock)</span></div>
+    <div class="step"><b>11</b><span>TomanMarginEngine (TOMAN-only isolated margin; admin: Timelock; emergency pause: 3-of-5 Council)</span></div>
+    <div class="step"><b>12</b><span>IdentityRegistry</span></div><div class="step"><b>13</b><span>HolderAssembly</span></div>
+    <div class="step"><b>14</b><span>CoalitionManager</span></div><div class="step"><b>15</b><span>DualChamberGovernor</span></div>
+    <div class="step"><b>16</b><span>TomanMarketRegistry (live oracle + admin: Timelock)</span></div><div class="step"><b>17</b><span>TomanGovernedLiquidityVault (NFT custodian: Timelock)</span></div>
+    <button id="deployBtn" disabled>Deploy / resume all seventeen contracts</button>
     <p class="small">Each deployment is a separate MetaMask transaction. The tool records each confirmed address locally and can resume after an interrupted deployment. Do not close this browser tab while a wallet confirmation is pending.</p>
   </section>
   <section class="card">
-    <h2>4. Wire contracts and transfer administration</h2>
-    <p>This stage sets the token minter, redemption-controller permission and HolderAssembly; grants Governor proposer/canceller permissions; grants Timelock the admin role for the core contracts; then removes the deployer admin role. It skips already-completed actions when resuming.</p>
+    <h2>5. Wire contracts and transfer administration</h2>
+    <p>This stage binds the ReserveAttestationController to ReserveRegistry and verifies that it alone holds ATTESTOR_ROLE; checks all five reserve signers and the separate 3-of-5 redemption and Emergency Council quorums; configures token, identity, commerce and margin links; binds the Emergency Council to pause the margin engine; transfers administration of TOMAN, reserves, reserve controller, other controllers, Emergency Council, MarketRegistry, TradeFactory and MarginEngine to the dual-chamber Timelock; verifies the official V3 factory links and immutable TOMAN-only escrow implementation; and confirms that the LP NFT vault is operated only by Timelock. Quote assets remain disabled until official token addresses and runtime code hashes are approved. It skips already-completed actions when resuming.</p>
     <button id="configureBtn" disabled>Configure roles and transfer admin</button>
     <button id="verifyBtn" class="secondary" disabled>Verify on-chain configuration</button>
   </section>
   <section class="card">
-    <h2>5. Deployment record</h2>
+    <h2>6. Deployment record</h2>
     <button id="exportBtn" class="secondary" disabled>Export deployment manifest (JSON)</button>
     <p class="small">Keep the exported manifest, deployment transaction hashes and contract addresses. It contains public addresses only, never private keys.</p>
     <div id="addresses" class="small"></div>

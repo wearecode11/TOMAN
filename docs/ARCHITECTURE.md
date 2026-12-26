@@ -5,7 +5,7 @@
 | Contract | Responsibility |
 | --- | --- |
 | `TomanToken` | TOMAN ERC-20, Permit, token voting checkpoints, holder burn, pause/unpause |
-| `ReserveRegistry` | Off-chain reserve attestations and reported backing accounting |
+| `ReserveRegistry` | Per-asset IRR/USDT/DAI/DOTO quantities; oracle valuation, haircuts, caps, concentration and aggregate issuance backing |
 | `IssuanceController` | Single-use, reserve-capped mint requests |
 | `RedemptionController` | Escrow, cancel/reject and payout-confirmed burn |
 | `IdentityRegistry` | One active identity commitment mapped to one wallet |
@@ -13,6 +13,8 @@
 | `CoalitionManager` | Opt-in member groups and representative selection |
 | `DualChamberGovernor` | Independent token and human chamber voting; requires both to approve |
 | `TomanTimelock` | At least 72 hours between scheduling and execution |
+| `TradeFactory` | Verifies seller acceptance and creates unique, isolated TOMAN-only escrow clones; Timelock controls new-trade pause |
+| `TradeEscrow` | One trade per clone: exact funding, milestones, 24-hour challenge windows, dispute resolution, refunds and pull claims |
 
 ## Dual chamber voting
 
@@ -35,8 +37,8 @@ Coalitions organize members but have no independent voting power. Joining a coal
 
 - Identity attestors remain trusted to ensure that different commitments represent different verified people. The on-chain mapping prevents reuse of the same active commitment, not identity fraud using multiple commitments.
 - A revoked representative is immediately blocked from casting Holder Assembly ballots. Members who delegated to that representative must re-delegate to an active member; the contract does not iterate an unbounded list of delegators during revocation.
-- A reserve attestor is trusted to verify bank/custody statements. The registry does not prove that fiat exists.
-- A redemption operator is trusted to send the fiat payout before completing a redemption.
+- A reserve attestor is trusted to verify bank/custody statements. The registry stores quantity deltas and evidence hashes but does not prove that fiat or tokens exist in custody.
+- The current legacy redemption completion callback is rejected by the multi-asset registry because it does not identify the payout asset and quantity. Stage 4 must replace it with asset-specific, threshold-attested settlement.
 - The timelock governs administrative roles. Pause and unpause remain separate operational roles pending the emergency-council phase.
 
 ## Not in this phase
@@ -50,11 +52,11 @@ The accepted design is **multi-oracle**, **privacy-minimal**, and **consent-base
 
 Banking and credit checks require explicit, purpose-bound, scope-limited, time-limited consent and an authorized provider route. Provider examples are integration targets only; no government, bank, or private credit API is represented as connected until access and tests are verified.
 
-See [Oracle Network specification](ORACLE_NETWORK.md).
+Market-price feeds are a separate subsystem from identity/claims attestations. See [PRICE_ORACLE.md](PRICE_ORACLE.md) and [MULTI_ASSET_RESERVES.md](MULTI_ASSET_RESERVES.md), in addition to the [Oracle Network specification](ORACLE_NETWORK.md).
 
 ## Smart commerce and escrow
 
-TOMAN Smart Commerce uses a central `TradeFactory` to create an isolated `TradeEscrow` per transaction. Each escrow has its own parties, terms, TOMAN balance, milestones, state machine, and dispute status. No administrator may arbitrarily withdraw or redirect escrowed funds. Delivery attestations are evidence, not an automatic substitute for dispute resolution.
+TOMAN Smart Commerce uses a central `TradeFactory` to create an isolated `TradeEscrow` clone per transaction. Seller acceptance is signed over buyer-specific terms; buyer acceptance is the on-chain creation call. The clone has fixed TOMAN-only funding, immutable parties and milestones, 24-hour release/refund/arbitration delays, pull claims and no admin rescue or sweep path. The arbitrator or a mutual buyer/seller signature can allocate disputed funds. Evidence hashes do not independently prove physical delivery, and no arbitration or evidence service is connected. See the [implemented Smart Commerce specification](SMART_COMMERCE.md).
 
 See [Smart Commerce specification](SMART_COMMERCE.md).
 

@@ -1,0 +1,43 @@
+name: Reserve SDK CI
+
+on:
+  push:
+    branches: ["feat/**"]
+    paths:
+      - "reserve-sdk/**"
+      - "src/ReserveAttestationController.sol"
+      - "src/ReserveRegistry.sol"
+      - ".github/workflows/reserve-sdk.yml"
+  pull_request:
+    paths:
+      - "reserve-sdk/**"
+      - "src/ReserveAttestationController.sol"
+      - "src/ReserveRegistry.sol"
+      - ".github/workflows/reserve-sdk.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install reserve SDK dependencies
+        working-directory: reserve-sdk
+        run: npm install
+
+      - name: Run reserve SDK tests
+        working-directory: reserve-sdk
+        run: npm test
+
+      - name: Type-check reserve SDK
+        working-directory: reserve-sdk
+        run: npm run typecheck

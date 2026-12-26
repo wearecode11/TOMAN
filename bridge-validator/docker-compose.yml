@@ -1,0 +1,27 @@
+services:
+  bridge-validator:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: toman-bridge-validator:local
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      VALIDATOR_BIND: 0.0.0.0
+      VALIDATOR_PORT: 8791
+      VALIDATOR_STATE_PATH: /app/.state/validator.json
+    ports:
+      - "127.0.0.1:8791:8791"
+    volumes:
+      - validator-state:/app/.state
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    init: true
+volumes:
+  validator-state:

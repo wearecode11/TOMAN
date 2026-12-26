@@ -1,4 +1,5 @@
 
+import { recoverAddress } from "viem";
 import { GatewayError, type AttestationEncoder, type AttestationPayload, type AuditSink, type ConsentService, type EncryptedEvidenceStore, type EvidenceCipher, type IdempotencyStore, type OracleRequest, type OracleSigner, type PolicyRegistry, type ProviderAdapter, type RateLimiter, type SignedAttestation } from "./types.ts";
 
 const stableJson = (value: unknown): string => {
@@ -23,6 +24,9 @@ export class OracleGateway {
     this.providers = new Map(deps.providers.map((p) => [p.providerId, p]));
     if (this.providers.size !== deps.providers.length) throw new GatewayError("DUPLICATE_PROVIDER", "Provider IDs must be unique");
     const addresses = deps.signers.map((s) => s.address.toLowerCase());
+    if (deps.signers.some((s) => !/^0x[0-9a-fA-F]{40}$/.test(s.address))) {
+      throw new GatewayError("INVALID_SIGNER", "Signer addresses must be valid EVM addresses");
+    }
     if (new Set(addresses).size !== addresses.length) throw new GatewayError("DUPLICATE_SIGNER", "Signer addresses must be unique");
   }
   async issue(request: OracleRequest): Promise<SignedAttestation> {
@@ -109,20 +113,41 @@ export class OracleGateway {
         }
         const digest = await this.deps.encoder.digest(payload);
         const configuredSigners = new Map(this.deps.signers.map((signer) => [signer.address.toLowerCase(), signer]));
-        const orderedSigners = policy.authorizedSigners
+        const availableSigners = policy.authorizedSigners
           .map((address) => configuredSigners.get(address.toLowerCase()))
           .filter((signer): signer is OracleSigner => signer !== undefined)
-          .sort((a, b) => a.address.toLowerCase().localeCompare(b.address.toLowerCase()))
-          .slice(0, policy.quorum);
-        if (orderedSigners.length < policy.quorum) {
+          .sort((a, b) => a.address.toLowerCase().localeCompare(b.address.toLowerCase()));
+        if (availableSigners.length < policy.quorum) {
           throw new GatewayError("SIGNER_QUORUM_UNAVAILABLE", "Configured claim signers cannot satisfy the required quorum");
         }
-        if (new Set(orderedSigners.map((signer) => signer.address.toLowerCase())).size !== orderedSigners.length) {
+        if (new Set(availableSigners.map((signer) => signer.address.toLowerCase())).size !== availableSigners.length) {
           throw new GatewayError("INVALID_SIGNER_POLICY", "Required signer addresses must be unique");
         }
-        const signatures = await Promise.all(orderedSigners.map(async (signer) => ({
-          signer: signer.address, signature: await signer.signDigest(digest),
-        })));
+
+        // Try every authorized signer. One unavailable HSM/KMS endpoint must not defeat
+        // an otherwise satisfiable quorum. Never return an unchecked signer response.
+        const signerAttempts = await Promise.allSettled(availableSigners.map(async (signer) => {
+          const signature = await signer.signDigest(digest);
+          if (!/^0x[0-9a-fA-F]{130}$/.test(signature)) {
+            throw new GatewayError("INVALID_SIGNATURE", "Signer returned a malformed recoverable ECDSA signature");
+          }
+          const recovered = await recoverAddress({ hash: digest, signature });
+          if (recovered.toLowerCase() !== signer.address.toLowerCase()) {
+            throw new GatewayError("SIGNER_IDENTITY_MISMATCH", "Signer response does not recover the configured EVM address");
+          }
+          return { signer: signer.address, signature };
+        }));
+        const successfulSignatures = signerAttempts
+          .filter((entry): entry is PromiseFulfilledResult<{ signer: string; signature: `0x${string}` }> => entry.status === "fulfilled")
+          .map((entry) => entry.value)
+          .sort((a, b) => a.signer.toLowerCase().localeCompare(b.signer.toLowerCase()));
+        if (successfulSignatures.length < policy.quorum) {
+          throw new GatewayError(
+            "SIGNER_QUORUM_UNAVAILABLE",
+            `only ${successfulSignatures.length} authorized signers returned valid signatures; ${policy.quorum} required`,
+          );
+        }
+        const signatures = successfulSignatures.slice(0, policy.quorum);
         await this.deps.audit.append({ ...auditBase, event: "attestation.issued", providerIds, outcome: "accepted" });
         return { payload, digest, signatures };
       } catch (error) {

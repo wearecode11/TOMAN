@@ -6,8 +6,10 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "../..");
 const outputDir = path.join(path.dirname(here), "public", "artifacts");
 const contracts = [
-  "TomanToken", "ReserveRegistry", "IssuanceController", "RedemptionController",
-  "TomanTimelock", "IdentityRegistry", "HolderAssembly", "CoalitionManager", "DualChamberGovernor"
+  "TomanToken", "TomanEmergencyCouncil", "ReserveRegistry", "ReserveAttestationController", "IssuanceController", "RedemptionController",
+  "TomanTimelock", "IdentityRegistry", "HolderAssembly", "CoalitionManager", "DualChamberGovernor",
+  "OracleRegistry", "TomanPriceOracle", "TomanMarketRegistry", "TomanGovernedLiquidityVault", "TradeFactory",
+  "TomanMarginEngine"
 ];
 
 await mkdir(outputDir, { recursive: true });
