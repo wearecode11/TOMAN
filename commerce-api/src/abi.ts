@@ -14,6 +14,11 @@ export const escrowAbi = parseAbi([
   "function seller() view returns (address)",
   "function arbitrator() view returns (address)",
   "function deliveryAttestor() view returns (address)",
+  "function deliveryReviewQuorum() view returns (uint8)",
+  "function deliveryReviewerCount() view returns (uint256)",
+  "function deliveryReviewer(uint256 index) view returns (address)",
+  "function milestoneReviewerCount(uint256 milestoneId) view returns (uint256)",
+  "function milestoneReviewerAt(uint256 milestoneId,uint256 index) view returns (address)",
   "function totalAmount() view returns (uint128)",
   "function totalFunded() view returns (uint128)",
   "function remainingBalance() view returns (uint128)",
@@ -38,7 +43,9 @@ export const escrowAbi = parseAbi([
   "function resolutionNonce() view returns (uint256)",
   "function claimable(address) view returns (uint256)",
   "function accountingInvariant() view returns (uint256 escrowLiabilities,uint256 tokenBalance,bool solvent)",
-  "function deliveryAttestationDigest(uint256 milestoneId,bytes32 evidenceHash,uint64 deliveredAt,uint64 validUntil) view returns (bytes32)"
+  "function deliveryAttestationDigest(uint256 milestoneId,bytes32 evidenceHash,uint64 deliveredAt,uint64 validUntil) view returns (bytes32)",
+  "function deliveryReviewDigest(uint256 milestoneId,bytes32 evidenceHash,bytes32 attestationDigest,address reviewer,uint64 deliveredAt,uint64 validUntil) view returns (bytes32)",
+  "function requestMilestoneRelease(uint256 milestoneId,bytes32 evidenceHash,uint64 deliveredAt,uint64 validUntil,bytes attestorSignature,address[] reviewers,bytes[] reviewerSignatures)"
 ]);
 
 export const stateNames = [
