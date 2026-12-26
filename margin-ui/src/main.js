@@ -26,6 +26,7 @@ const ENGINE_ABI = [
   "function emergencySettlementPrices(bytes32) view returns (uint256 priceWad,uint64 validUntil)",
   "function positions(uint256) view returns (address owner,bytes32 marketId,bool isLong,bool active,uint64 openedAt,uint256 collateralWad,uint256 notionalWad,uint256 baseSizeWad,uint256 entryPriceWad,uint256 fundingIndexAtOpenWad,uint256 reservedProfitWad)",
   "function getPositionHealth(uint256) view returns (uint256 equityWad,uint256 maintenanceMarginWad,bool liquidatable,uint256 markPriceWad)",
+  "function getPositionFunding(uint256) view returns (uint256 currentFundingIndexWad,uint256 grossFundingDueWad,uint256 fundingPayableWad,uint256 remainingCollateralWad)",
   "function openPosition(bytes32,bool,uint256,uint256,uint256) returns (uint256)",
   "function closePosition(uint256,uint256) returns (uint256)",
   "function liquidatePosition(uint256) returns (uint256)",
@@ -229,19 +230,29 @@ async function inspectPosition() {
     $("equity").textContent="—";
     $("maintenance").textContent="—";
     $("positionMark").textContent="—";
+    $("fundingGross").textContent="—";
+    $("fundingPayable").textContent="—";
+    $("collateralAfterFunding").textContent="—";
     $("liquidationState").textContent="Closed";
     $("liquidationState").className="muted";
     log("Position #"+id+" is closed. Owner="+owner+", original notional="+format(p.notionalWad)+" TOMAN.");
     return;
   }
-  const health=await e.getPositionHealth(id);
+  const [health,funding]=await Promise.all([
+    e.getPositionHealth(id),
+    e.getPositionFunding(id)
+  ]);
+  $("fundingGross").textContent=format(funding.grossFundingDueWad);
+  $("fundingPayable").textContent=format(funding.fundingPayableWad);
+  $("collateralAfterFunding").textContent=format(funding.remainingCollateralWad);
   $("equity").textContent=format(health.equityWad);
   $("maintenance").textContent=format(health.maintenanceMarginWad);
   $("positionMark").textContent=format(health.markPriceWad);
   $("liquidationState").textContent=health.liquidatable?"LIQUIDATABLE":"Healthy";
   $("liquidationState").className=health.liquidatable?"dangerText":"good";
   log("Position #"+id+" owner="+owner+" active=true direction="+(p.isLong?"long":"short")+
-    " notional="+format(p.notionalWad)+" TOMAN, collateral="+format(p.collateralWad)+" TOMAN, entry="+format(p.entryPriceWad)+".");
+    " notional="+format(p.notionalWad)+" TOMAN, collateral="+format(p.collateralWad)+" TOMAN, entry="+format(p.entryPriceWad)+
+    ", gross accrued funding="+format(funding.grossFundingDueWad)+" TOMAN, funding payable="+format(funding.fundingPayableWad)+" TOMAN.");
 }
 async function closePosition() {
   await requireWallet();

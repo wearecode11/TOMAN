@@ -40,3 +40,5 @@ The interface includes a 3-of-5 Emergency Council flow for a market that has alr
 4. Any connected account can submit the three or more verified signatures. The contract rechecks the Council nonce, signature threshold, signature deadline and engine's 24-hour settlement-price bound.
 
 Do not collect signatures for a price that has not been independently reviewed by each signer. The emergency price does not enable new positions and does not reset the circuit breaker. Timelock governance must still review the oracle incident and reset/reseed the market before trading resumes.
+
+The position panel displays the on-chain funding preview separately from equity: gross accrued financing charge, the charge payable after the isolated-collateral cap, and collateral remaining after that charge. These values are read-only and do not settle funding.
