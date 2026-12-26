@@ -99,6 +99,10 @@ const sourceBridge=validAddress(required("SOURCE_BRIDGE_ADDRESS"),"SOURCE_BRIDGE
 const destinationBridge=validAddress(required("DESTINATION_BRIDGE_ADDRESS"),"DESTINATION_BRIDGE_ADDRESS");
 const minConfirmations=positiveInt(process.env.MIN_SOURCE_CONFIRMATIONS,"MIN_SOURCE_CONFIRMATIONS",20);
 if(minConfirmations<1||minConfirmations>100000)throw new Error("MIN_SOURCE_CONFIRMATIONS must be from 1 to 100000");
+const sourceFinalityMode=(process.env.SOURCE_FINALITY_MODE?.trim()||"confirmations").toLowerCase();
+if(sourceFinalityMode!=="confirmations"&&sourceFinalityMode!=="finalized_tag") {
+  throw new Error("SOURCE_FINALITY_MODE must be confirmations or finalized_tag");
+}
 const pollInterval=positiveInt(process.env.POLL_INTERVAL_MS,"POLL_INTERVAL_MS",10000);
 if(pollInterval<3000)throw new Error("POLL_INTERVAL_MS must be at least 3000ms");
 const startBlock=BigInt(positiveInt(process.env.START_BLOCK,"START_BLOCK",0));
@@ -128,6 +132,10 @@ const [actualSourceChainId,actualDestinationChainId]=await Promise.all([
 ]);
 if(BigInt(actualSourceChainId)!==sourceChainId)throw new Error("SOURCE_RPC_URL chain ID does not match SOURCE_CHAIN_ID");
 if(BigInt(actualDestinationChainId)!==destinationChainId)throw new Error("DESTINATION_RPC_URL chain ID does not match DESTINATION_CHAIN_ID");
+if(sourceFinalityMode==="finalized_tag") {
+  const finalizedBlock=await sourceClient.getBlock({blockTag:"finalized"});
+  if(finalizedBlock.number===null)throw new Error("Source RPC returned no block number for the finalized tag");
+}
 const [sourceCanonicalMode,sourceOriginChainId]=await Promise.all([
   sourceClient.readContract({address:sourceBridge,abi:SOURCE_ABI,functionName:"canonicalMode"}),
   sourceClient.readContract({address:sourceBridge,abi:SOURCE_ABI,functionName:"originChainId"})
@@ -246,20 +254,36 @@ function pendingSummary(){
 
 async function sourceBlockStillCanonical(item){
   const blockNumber=BigInt(item.sourceBlockNumber);
-  const [head,block]=await Promise.all([
-    sourceClient.getBlockNumber(),
-    sourceClient.getBlock({blockNumber})
+  const [block,finality] = await Promise.all([
+    sourceClient.getBlock({blockNumber}),
+    sourceFinalityMode==="finalized_tag"
+      ? sourceClient.getBlock({blockTag:"finalized"})
+      : sourceClient.getBlockNumber()
   ]);
   if(block.hash?.toLowerCase()!==item.sourceBlockHash.toLowerCase())return {ok:false,reason:"source block hash changed"};
+  if(sourceFinalityMode==="finalized_tag") {
+    if(finality.number===null||finality.number<blockNumber) {
+      return {ok:false,reason:"source block is not covered by the RPC finalized tag"};
+    }
+    return {ok:true,finalityMode:sourceFinalityMode,finalizedBlockNumber:finality.number.toString()};
+  }
+  const head=finality;
   const confirmations=head>=blockNumber?head-blockNumber+1n:0n;
   if(confirmations<BigInt(minConfirmations))return {ok:false,reason:"source confirmations dropped below the configured threshold"};
-  return {ok:true,confirmations:confirmations.toString()};
+  return {ok:true,finalityMode:sourceFinalityMode,confirmations:confirmations.toString()};
 }
 
 async function processFinalizedEvents(){
-  const head=await sourceClient.getBlockNumber();
-  if(head<BigInt(minConfirmations-1))return;
-  const safeHead=head-BigInt(minConfirmations)+1n;
+  let safeHead;
+  if(sourceFinalityMode==="finalized_tag") {
+    const finalizedBlock=await sourceClient.getBlock({blockTag:"finalized"});
+    if(finalizedBlock.number===null)throw new Error("Source RPC returned no block number for the finalized tag");
+    safeHead=finalizedBlock.number;
+  } else {
+    const head=await sourceClient.getBlockNumber();
+    if(head<BigInt(minConfirmations-1))return;
+    safeHead=head-BigInt(minConfirmations)+1n;
+  }
   let cursor=BigInt(state.lastScannedBlock);
   while(cursor<safeHead){
     const fromBlock=cursor+1n;
@@ -512,7 +536,7 @@ const server=http.createServer(async(request,response)=>{
   try{
     const url=new URL(request.url||"/","http://localhost");
     if(request.method==="GET"&&url.pathname==="/health"){
-      respond(response,200,{ok:true,sourceChainId:sourceChainId.toString(),destinationChainId:destinationChainId.toString(),cursor:state.lastScannedBlock,relayEnabled:Boolean(walletClient)});
+      respond(response,200,{ok:true,sourceChainId:sourceChainId.toString(),destinationChainId:destinationChainId.toString(),sourceFinalityMode,cursor:state.lastScannedBlock,relayEnabled:Boolean(walletClient)});
       return;
     }
     if(!authorized(request)){respond(response,401,{error:"Unauthorized"});return;}

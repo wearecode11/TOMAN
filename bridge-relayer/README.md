@@ -5,13 +5,13 @@ Single-route event watcher and signature relay service. Run one instance for eac
 ## What it does
 
 1. Reads `BridgeMessageSent` events from one source bridge.
-2. Waits for `MIN_SOURCE_CONFIRMATIONS` on the source RPC before queueing each message.
+2. Waits for `MIN_SOURCE_CONFIRMATIONS` in `confirmations` mode, or scans only through the source RPC's `finalized` block tag in `finalized_tag` mode.
 3. Reconstructs the exact `BridgeMessage` tuple and checks its message ID against the destination contract.
 4. Checks the destination chain ID, canonical/wrapped direction, origin chain ID and configured route peer.
 5. Exposes a token-protected API for validator signatures. Each approval must recover to an enabled validator on the destination endpoint and match the destination EIP-712 digest.
 6. Relays only after the destination endpoint's signature threshold is met. The contract repeats signature, peer, expiry, cap and replay checks.
 
-The source confirmation threshold is an operator setting, not a light client or consensus proof. Validators must independently verify the source event, block finality, transaction receipt, route, amount and recipient before signing. Do not treat the relayer's pending queue as a source of truth for signing authorization.
+The confirmation threshold is an operator setting, not a light client or consensus proof. The optional `finalized_tag` mode trusts the source RPC's finalized-tag response; it still does not independently verify consensus or prove source-state inclusion. Validators must independently verify the source event, block finality, transaction receipt, route, amount and recipient before signing. Do not treat the relayer's pending queue as a source of truth for signing authorization.
 
 ## Install
 
@@ -21,7 +21,7 @@ npm install
 cp .env.example .env
 ```
 
-Set source/destination RPCs and chain IDs, origin ID, the exact source/destination bridge addresses, a strong `RELAYER_API_TOKEN` of at least 32 characters, and the correct `START_BLOCK`. Verify the destination route is already enabled and its peer exactly equals the source bridge.
+Set source/destination RPCs and chain IDs, origin ID, the exact source/destination bridge addresses, a strong `RELAYER_API_TOKEN` of at least 32 characters, and the correct `START_BLOCK`. Keep `SOURCE_FINALITY_MODE=confirmations` unless the source RPC supports and correctly implements the standard `finalized` block tag; in that case, `finalized_tag` makes the relayer wait for that RPC-reported finalized height. Verify the destination route is already enabled and its peer exactly equals the source bridge.
 
 ## API
 
