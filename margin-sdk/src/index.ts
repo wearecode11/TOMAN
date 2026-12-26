@@ -16,7 +16,7 @@ const marginAbi = parseAbi([
   "function reservedInsurance() view returns (uint256)",
   "function totalPositionCollateral() view returns (uint256)",
   "function nextPositionId() view returns (uint256)",
-  "function getMarket(bytes32 marketId) view returns ((bytes32 pricePairId,uint16 maxLeverageBps,uint16 maintenanceMarginBps,uint16 tradingFeeBps,uint16 fundingRateBpsPerHour,uint16 liquidatorRewardBps,uint16 maxProfitBps,uint16 maxOracleDeviationBps,uint256 maxOpenInterestWad,bool enabled) config,uint256 openInterestWad,uint256 fundingIndexWad,uint256 lastMarkPriceWad,uint64 fundingUpdatedAt,bool circuitBroken)",
+  "function getMarket(bytes32 marketId) view returns (((bytes32 pricePairId,uint16 maxLeverageBps,uint16 maintenanceMarginBps,uint16 tradingFeeBps,uint16 fundingRateBpsPerHour,uint16 liquidatorRewardBps,uint16 maxProfitBps,uint16 maxOracleDeviationBps,uint256 maxOpenInterestWad,bool enabled) config,uint256 openInterestWad,uint256 fundingIndexWad,uint256 lastMarkPriceWad,uint64 fundingUpdatedAt,bool circuitBroken) market)",
   "function positions(uint256 positionId) view returns (address owner,bytes32 marketId,bool isLong,bool active,uint64 openedAt,uint256 collateralWad,uint256 notionalWad,uint256 baseSizeWad,uint256 entryPriceWad,uint256 fundingIndexAtOpenWad,uint256 reservedProfitWad)",
   "function getPositionHealth(uint256 positionId) view returns (uint256 equityWad,uint256 maintenanceMarginWad,bool liquidatable,uint256 markPriceWad)",
   "function openPosition(bytes32 marketId,bool isLong,uint256 notionalWad,uint256 collateralWad,uint256 limitPriceWad) returns (uint256 positionId)",

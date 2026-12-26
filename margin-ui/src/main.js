@@ -17,7 +17,7 @@ const ENGINE_ABI = [
   "function reservedInsurance() view returns (uint256)",
   "function totalPositionCollateral() view returns (uint256)",
   "function nextPositionId() view returns (uint256)",
-  "function getMarket(bytes32) view returns ((bytes32 pricePairId,uint16 maxLeverageBps,uint16 maintenanceMarginBps,uint16 tradingFeeBps,uint16 fundingRateBpsPerHour,uint16 liquidatorRewardBps,uint16 maxProfitBps,uint16 maxOracleDeviationBps,uint256 maxOpenInterestWad,bool enabled) config,uint256 openInterestWad,uint256 fundingIndexWad,uint256 lastMarkPriceWad,uint64 fundingUpdatedAt,bool circuitBroken)",
+  "function getMarket(bytes32) view returns (tuple(tuple(bytes32 pricePairId,uint16 maxLeverageBps,uint16 maintenanceMarginBps,uint16 tradingFeeBps,uint16 fundingRateBpsPerHour,uint16 liquidatorRewardBps,uint16 maxProfitBps,uint16 maxOracleDeviationBps,uint256 maxOpenInterestWad,bool enabled) config,uint256 openInterestWad,uint256 fundingIndexWad,uint256 lastMarkPriceWad,uint64 fundingUpdatedAt,bool circuitBroken) market)",
   "function positions(uint256) view returns (address owner,bytes32 marketId,bool isLong,bool active,uint64 openedAt,uint256 collateralWad,uint256 notionalWad,uint256 baseSizeWad,uint256 entryPriceWad,uint256 fundingIndexAtOpenWad,uint256 reservedProfitWad)",
   "function getPositionHealth(uint256) view returns (uint256 equityWad,uint256 maintenanceMarginWad,bool liquidatable,uint256 markPriceWad)",
   "function openPosition(bytes32,bool,uint256,uint256,uint256) returns (uint256)",
@@ -70,7 +70,10 @@ function amount(value,label) {
   return parsed;
 }
 function format(value) {
-  return Number(formatUnits(value,18)).toLocaleString(undefined,{maximumFractionDigits:6});
+  const [whole,fraction=""] = formatUnits(value,18).split(".");
+  const grouped = BigInt(whole || "0").toLocaleString();
+  const trimmed = fraction.replace(/0+$/,"").slice(0,6);
+  return trimmed ? grouped + "." + trimmed : grouped;
 }
 function engineAddress() { return address($("engineAddress").value.trim(),"Margin engine"); }
 function tokenAddress() { return address($("tokenAddress").value.trim(),"TOMAN token"); }
@@ -190,14 +193,24 @@ async function inspectPosition() {
   const id=BigInt($("positionId").value.trim());
   if(id<=0n) throw new Error("Enter a valid positive position ID.");
   const e=engineRead();
-  const [p,health]=await Promise.all([e.positions(id),e.getPositionHealth(id)]);
+  const p=await e.positions(id);
+  const owner=getAddress(p.owner);
+  if(!p.active) {
+    $("equity").textContent="—";
+    $("maintenance").textContent="—";
+    $("positionMark").textContent="—";
+    $("liquidationState").textContent="Closed";
+    $("liquidationState").className="muted";
+    log("Position #"+id+" is closed. Owner="+owner+", original notional="+format(p.notionalWad)+" TOMAN.");
+    return;
+  }
+  const health=await e.getPositionHealth(id);
   $("equity").textContent=format(health.equityWad);
   $("maintenance").textContent=format(health.maintenanceMarginWad);
   $("positionMark").textContent=format(health.markPriceWad);
   $("liquidationState").textContent=health.liquidatable?"LIQUIDATABLE":"Healthy";
   $("liquidationState").className=health.liquidatable?"dangerText":"good";
-  const owner=getAddress(p.owner);
-  log("Position #"+id+" owner="+owner+" active="+p.active+" direction="+(p.isLong?"long":"short")+
+  log("Position #"+id+" owner="+owner+" active=true direction="+(p.isLong?"long":"short")+
     " notional="+format(p.notionalWad)+" TOMAN, collateral="+format(p.collateralWad)+" TOMAN, entry="+format(p.entryPriceWad)+".");
 }
 async function closePosition() {
