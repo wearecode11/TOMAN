@@ -188,7 +188,10 @@ try{
   await lock.writeFile(JSON.stringify({pid:process.pid,startedAt:new Date().toISOString()}));
   await lock.sync();
 }catch(error){
-  await lock?.close().catch(()=>undefined);
+  if(lock){
+    await lock.close().catch(()=>undefined);
+    await unlink(lockPath).catch(()=>undefined);
+  }
   if(error?.code==="EEXIST")throw new Error("Validator state is locked by another process; verify its PID before removing a stale lock");
   throw error;
 }
