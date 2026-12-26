@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { privateKeyToAccount } from "viem/accounts";
 import type { Hex } from "viem";
-import { verifyDeliveryProof, deliveryAttestationTypes } from "../src/attestations.ts";
+import {
+  verifyDeliveryProof, deliveryAttestationTypes, verifyDeliveryReviews, deliveryReviewTypes
+} from "../src/attestations.ts";
 
 const attestor = privateKeyToAccount("0x00000000000000000000000000000000000000000000000000000000000000a1");
 const other = privateKeyToAccount("0x00000000000000000000000000000000000000000000000000000000000000a2");
@@ -11,6 +13,29 @@ const domain = { name:"TOMAN Trade Escrow", version:"1", chainId:505, verifyingC
 const deliveredAt = 1_700_000_000n;
 const validUntil = deliveredAt + 24n * 60n * 60n;
 const evidenceHash = ("0x" + "ab".repeat(32)) as Hex;
+
+const reviewerOne = privateKeyToAccount("0x00000000000000000000000000000000000000000000000000000000000000b1");
+const reviewerTwo = privateKeyToAccount("0x00000000000000000000000000000000000000000000000000000000000000b2");
+const reviewerThree = privateKeyToAccount("0x00000000000000000000000000000000000000000000000000000000000000b3");
+const attestationDigest = ("0x" + "cd".repeat(32)) as Hex;
+
+async function reviewFor(
+  signer: typeof reviewerOne,
+  reviewer: Address,
+  overrides: Partial<{ milestoneId: bigint; evidenceHash: Hex; attestationDigest: Hex }> = {}
+) {
+  const message = {
+    tradeId: 7n, milestoneId: overrides.milestoneId ?? 2n,
+    evidenceHash: overrides.evidenceHash ?? evidenceHash,
+    attestationDigest: overrides.attestationDigest ?? attestationDigest,
+    reviewer, deliveredAt, validUntil
+  };
+  const signature = await signer.signTypedData({
+    domain, types: deliveryReviewTypes, primaryType: "DeliveryReview", message
+  });
+  return { reviewer, signature };
+}
+
 
 async function proofFor(signer: typeof attestor, hash = evidenceHash) {
   const message = { tradeId:7n, milestoneId:2n, evidenceHash:hash, deliveredAt, validUntil };
@@ -99,4 +124,66 @@ test("rejects proofs past their signed validity window", async () => {
     }),
     /DELIVERY_ATTESTATION_EXPIRED/
   );
+});
+
+
+test("accepts two independent reviewer signatures from the immutable trade reviewer set", async () => {
+  const reviews = [
+    await reviewFor(reviewerOne, reviewerOne.address),
+    await reviewFor(reviewerTwo, reviewerTwo.address)
+  ];
+  const result = await verifyDeliveryReviews({
+    chainId: 505, escrow, proof: await proofFor(attestor), attestationDigest,
+    allowedReviewers: [reviewerOne.address, reviewerTwo.address, reviewerThree.address],
+    quorum: 2, reviews
+  });
+  assert.equal(result.valid, true);
+  assert.deepEqual(result.reviewers.map((value) => value.toLowerCase()), [
+    reviewerOne.address.toLowerCase(), reviewerTwo.address.toLowerCase()
+  ]);
+});
+
+test("rejects a reviewer set that does not meet the agreed quorum", async () => {
+  const reviews = [await reviewFor(reviewerOne, reviewerOne.address)];
+  await assert.rejects(() => verifyDeliveryReviews({
+    chainId: 505, escrow, proof: await proofFor(attestor), attestationDigest,
+    allowedReviewers: [reviewerOne.address, reviewerTwo.address], quorum: 2, reviews
+  }), /DELIVERY_REVIEW_QUORUM_NOT_MET/);
+});
+
+test("rejects duplicate or non-configured reviewer wallets", async () => {
+  const one = await reviewFor(reviewerOne, reviewerOne.address);
+  await assert.rejects(() => verifyDeliveryReviews({
+    chainId: 505, escrow, proof: await proofFor(attestor), attestationDigest,
+    allowedReviewers: [reviewerOne.address, reviewerTwo.address], quorum: 2,
+    reviews: [one, one]
+  }), /DUPLICATE_DELIVERY_REVIEWER/);
+
+  const unapproved = await reviewFor(reviewerThree, reviewerThree.address);
+  await assert.rejects(() => verifyDeliveryReviews({
+    chainId: 505, escrow, proof: await proofFor(attestor), attestationDigest,
+    allowedReviewers: [reviewerOne.address, reviewerTwo.address], quorum: 1,
+    reviews: [unapproved]
+  }), /DELIVERY_REVIEWER_NOT_CONFIGURED/);
+});
+
+test("review signatures are bound to reviewer, trade, milestone, evidence and attestor digest", async () => {
+  const valid = await reviewFor(reviewerOne, reviewerOne.address);
+  const tampered = await reviewFor(reviewerTwo, reviewerTwo.address, {
+    evidenceHash: ("0x" + "ef".repeat(32)) as Hex
+  });
+  await assert.rejects(() => verifyDeliveryReviews({
+    chainId: 505, escrow, proof: await proofFor(attestor), attestationDigest,
+    allowedReviewers: [reviewerOne.address, reviewerTwo.address], quorum: 2,
+    reviews: [valid, tampered]
+  }), /INVALID_DELIVERY_REVIEW_SIGNATURE/);
+});
+
+test("rejects repeated or duplicate reviewer configuration", async () => {
+  const one = await reviewFor(reviewerOne, reviewerOne.address);
+  await assert.rejects(() => verifyDeliveryReviews({
+    chainId: 505, escrow, proof: await proofFor(attestor), attestationDigest,
+    allowedReviewers: [reviewerOne.address, reviewerOne.address], quorum: 1,
+    reviews: [one]
+  }), /INVALID_DELIVERY_REVIEW_CONFIGURATION/);
 });
