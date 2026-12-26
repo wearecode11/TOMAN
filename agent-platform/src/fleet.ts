@@ -670,14 +670,18 @@ export class FleetService {
     shipmentId: string
   ): Promise<FleetAssignmentRecord> {
     const current = await this.load(actor, organizationId);
-    requireRole(activeMember(current, actor.subject), ["org_admin", "logistics_operator"]);
+    const fleet = fleetState(current);
+    const existing = fleet.assignments[shipmentId];
+    const member = activeMember(current, actor.subject);
+    const dispatcher = member.roles.includes("org_admin") || member.roles.includes("logistics_operator");
+    const assignedDriver = member.roles.includes("driver") &&
+      existing?.status === "active" && existing.driverSubjectId === actor.subject;
+    if (!dispatcher && !assignedDriver) throw new Error("ORGANIZATION_ROLE_FORBIDDEN");
     const resolved = await this.organizations.resolveShipment(actor, shipmentId, "read");
     if (!resolved || resolved.snapshot.organizationId !== organizationId) throw new Error("SHIPMENT_NOT_FOUND");
     if (!["delivered", "returned", "cancelled"].includes(resolved.snapshot.status)) {
       throw new Error("FLEET_ASSIGNMENT_TERMINAL_SHIPMENT_REQUIRED");
     }
-    const fleet = fleetState(current);
-    const existing = fleet.assignments[shipmentId];
     if (!existing || existing.status !== "active") throw new Error("FLEET_ASSIGNMENT_NOT_ACTIVE");
     const now = new Date().toISOString();
     const status = resolved.snapshot.status === "delivered" ? "completed"
