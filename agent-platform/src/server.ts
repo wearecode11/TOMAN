@@ -123,7 +123,7 @@ export async function createAgentPlatform(
   });
   const carrierIngressRate = new Map<string, { startedAt: number; count: number }>();
   const carrierWebhookRateLimit = (req: Request, res: Response, next: NextFunction): void => {
-    const key = (req.socket.remoteAddress ?? "unknown") + ":" + routeParam(req, "providerId");
+    const key = req.socket.remoteAddress ?? "unknown";
     const now = Date.now();
     const current = carrierIngressRate.get(key);
     if (!current || now - current.startedAt > 60_000) {
