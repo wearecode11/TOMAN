@@ -77,6 +77,7 @@ test("DotOne adapter accepts only configured chain, DOTO/USDT market, and pool a
 test("DotOne adapter fails closed when the pool address changes", async () => {
   const adapter = new DotOneSwapDotoUsdtAdapter(SOURCE, USDT_PER_DOTO, {
     expectedPoolAddress: POOL,
+    expectedWrappedTokenAddress: WRAPPED,
     fetch: jsonFetch({
       chainId: 505,
       symbol: "DOTO",
