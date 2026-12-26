@@ -111,7 +111,7 @@ test("organization roles, last-admin protection and shipment grants are tenant-s
   assert.equal(await access.resolveShipment(foreignTenant, shipmentId, "read"), undefined);
   await assert.rejects(
     () => access.getForMember(foreignTenant, organization.id),
-    /ORGANIZATION_MEMBERSHIP_REQUIRED/
+    /ORGANIZATION_NOT_FOUND/
   );
 
   const eventTypes = store.auditEvents().map((event) => event.eventType);
