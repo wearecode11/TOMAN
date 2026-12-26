@@ -24,6 +24,7 @@ contract TomanMarginEngine is AccessControl, Pausable, ReentrancyGuard {
     uint16 public constant MAX_FUNDING_BPS_PER_HOUR = 25;
     uint16 public constant MAX_LIQUIDATOR_REWARD_BPS = 1_000; // 10%
     uint16 public constant MAX_ORACLE_DEVIATION_BPS = 3_000; // 30%
+    uint64 public constant MAX_EMERGENCY_SETTLEMENT_VALIDITY = 1 days;
 
     bytes32 public constant PAUSER_ROLE = keccak256("PAUSER_ROLE");
     bytes32 public constant UNPAUSER_ROLE = keccak256("UNPAUSER_ROLE");
@@ -64,6 +65,11 @@ contract TomanMarginEngine is AccessControl, Pausable, ReentrancyGuard {
         uint256 reservedProfitWad;
     }
 
+    struct EmergencySettlementPrice {
+        uint256 priceWad;
+        uint64 validUntil;
+    }
+
     struct Settlement {
         uint256 payoutWad;
         uint256 realizedLossWad;
@@ -77,6 +83,7 @@ contract TomanMarginEngine is AccessControl, Pausable, ReentrancyGuard {
 
     mapping(bytes32 marketId => Market market) private _markets;
     mapping(uint256 positionId => Position position) public positions;
+    mapping(bytes32 marketId => EmergencySettlementPrice price) public emergencySettlementPrices;
     uint256 public nextPositionId = 1;
 
     /// @notice Insurance assets available for realized PnL; reservedInsurance is a subset of this balance.
@@ -103,6 +110,10 @@ contract TomanMarginEngine is AccessControl, Pausable, ReentrancyGuard {
     error InexactTokenTransfer(uint256 expected, uint256 received);
     error MinimumPayoutNotMet(uint256 payout, uint256 minimum);
     error InsuranceAccountingInvariant();
+    error EmergencySettlementRequiresCircuitBreaker(bytes32 marketId);
+    error InvalidEmergencySettlementPrice();
+    error EmergencySettlementPriceUnavailable(bytes32 marketId);
+    error EmergencySettlementPriceExpired(bytes32 marketId, uint64 validUntil);
 
     event MarketConfigured(bytes32 indexed marketId, bytes32 indexed pricePairId, bool enabled);
     event MarketPriceRefreshed(bytes32 indexed marketId, uint256 priceWad, uint64 observedAt);
@@ -113,6 +124,13 @@ contract TomanMarginEngine is AccessControl, Pausable, ReentrancyGuard {
         uint256 deviationBps
     );
     event MarketCircuitBreakerReset(bytes32 indexed marketId, address indexed admin);
+    event EmergencySettlementPriceSet(
+        bytes32 indexed marketId,
+        uint256 priceWad,
+        uint64 validUntil,
+        address indexed admin
+    );
+    event EmergencySettlementPriceCleared(bytes32 indexed marketId, address indexed admin);
     event InsuranceFunded(address indexed provider, uint256 amount, uint256 newBalance);
     event PositionOpened(
         uint256 indexed positionId,
@@ -252,7 +270,39 @@ contract TomanMarginEngine is AccessControl, Pausable, ReentrancyGuard {
         if (!market.circuitBroken) revert InvalidMarket();
         market.circuitBroken = false;
         market.lastMarkPriceWad = 0;
+        delete emergencySettlementPrices[marketId];
+        emit EmergencySettlementPriceCleared(marketId, msg.sender);
         emit MarketCircuitBreakerReset(marketId, msg.sender);
+    }
+
+    /// @notice Set a short-lived governance price for closing/liquidating positions after a breaker.
+    /// @dev This never re-enables new positions. The value is visible on-chain and expires within 24 hours.
+    function setEmergencySettlementPrice(bytes32 marketId, uint256 priceWad, uint64 validUntil)
+        external
+        onlyRole(DEFAULT_ADMIN_ROLE)
+    {
+        Market storage market = _market(marketId);
+        if (!market.circuitBroken) revert EmergencySettlementRequiresCircuitBreaker(marketId);
+        if (
+            priceWad == 0 ||
+            validUntil <= block.timestamp ||
+            validUntil > block.timestamp + MAX_EMERGENCY_SETTLEMENT_VALIDITY
+        ) revert InvalidEmergencySettlementPrice();
+
+        emergencySettlementPrices[marketId] = EmergencySettlementPrice({
+            priceWad: priceWad,
+            validUntil: validUntil
+        });
+        emit EmergencySettlementPriceSet(marketId, priceWad, validUntil, msg.sender);
+    }
+
+    function clearEmergencySettlementPrice(bytes32 marketId)
+        external
+        onlyRole(DEFAULT_ADMIN_ROLE)
+    {
+        _market(marketId);
+        delete emergencySettlementPrices[marketId];
+        emit EmergencySettlementPriceCleared(marketId, msg.sender);
     }
 
     function pauseEngine() external onlyRole(PAUSER_ROLE) {
@@ -371,7 +421,7 @@ contract TomanMarginEngine is AccessControl, Pausable, ReentrancyGuard {
 
         Market storage market = _market(position.marketId);
         _accrueMarketFunding(market);
-        uint256 priceWad = _validatedPrice(position.marketId, market);
+        uint256 priceWad = _validatedSettlementPrice(position.marketId, market);
         Settlement memory settlement =
             _settlePosition(market, position, priceWad, market.config.tradingFeeBps);
         payoutWad = settlement.payoutWad;
@@ -436,7 +486,7 @@ contract TomanMarginEngine is AccessControl, Pausable, ReentrancyGuard {
     {
         Position storage position = _activePosition(positionId);
         Market storage market = _market(position.marketId);
-        markPriceWad = _validatedPrice(position.marketId, market);
+        markPriceWad = _validatedSettlementPrice(position.marketId, market);
         (equityWad, maintenanceMarginWad) =
             _positionEquity(market, position, markPriceWad, _currentFundingIndex(market));
         liquidatable = equityWad < maintenanceMarginWad;
@@ -550,6 +600,20 @@ contract TomanMarginEngine is AccessControl, Pausable, ReentrancyGuard {
         bool priceUp = exitNotional >= position.notionalWad;
         if (position.isLong) return priceUp ? delta : -delta;
         return priceUp ? -delta : delta;
+    }
+
+    function _validatedSettlementPrice(bytes32 marketId, Market storage market)
+        internal
+        view
+        returns (uint256 priceWad)
+    {
+        if (!market.circuitBroken) return _validatedPrice(marketId, market);
+        EmergencySettlementPrice memory emergencyPrice = emergencySettlementPrices[marketId];
+        if (emergencyPrice.priceWad == 0) revert EmergencySettlementPriceUnavailable(marketId);
+        if (block.timestamp > emergencyPrice.validUntil) {
+            revert EmergencySettlementPriceExpired(marketId, emergencyPrice.validUntil);
+        }
+        return emergencyPrice.priceWad;
     }
 
     function _validatedPrice(bytes32 marketId, Market storage market)
