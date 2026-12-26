@@ -2,11 +2,12 @@
 pragma solidity ^0.8.27;
 
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+import {ERC20Burnable} from "@openzeppelin/contracts/token/ERC20/extensions/ERC20Burnable.sol";
 
 /// @title TomanWrappedToken
 /// @notice Non-governance wrapped TOMAN representation for one explicitly configured destination bridge.
 /// @dev The bridge can be configured exactly once. No admin mint, arbitrary transfer, or supply-reset path exists.
-contract TomanWrappedToken is ERC20 {
+contract TomanWrappedToken is ERC20, ERC20Burnable {
     address public immutable admin;
     address public bridge;
 
