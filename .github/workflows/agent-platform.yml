@@ -49,7 +49,7 @@ jobs:
       - name: Test Agent Platform
         working-directory: agent-platform
         run: npm test
-      - name: Test PostgreSQL Queue, Workflow and A2A Registry CAS
+      - name: Test PostgreSQL Queue, Workflow, A2A, Organization, Fleet and Webhook Integrations
         working-directory: agent-platform
         run: npm run test:postgres
       - name: Type-check Agent Platform
