@@ -19,6 +19,9 @@ contract TradeEscrowTest is Test {
     uint256 internal constant SELLER_KEY = 0xA11CE;
     uint256 internal constant ARBITRATOR_KEY = 0xCAFE;
     uint256 internal constant DELIVERY_ATTESTOR_KEY = 0xD311;
+    uint256 internal constant REVIEWER_ONE_KEY = 0xD411;
+    uint256 internal constant REVIEWER_TWO_KEY = 0xD412;
+    uint256 internal constant REVIEWER_THREE_KEY = 0xD413;
 
     MockToman internal token;
     TradeFactory internal factory;
@@ -26,6 +29,9 @@ contract TradeEscrowTest is Test {
     address internal seller;
     address internal arbitrator;
     address internal deliveryAttestor;
+    address internal reviewerOne;
+    address internal reviewerTwo;
+    address internal reviewerThree;
     address internal relayer;
 
     function setUp() public {
@@ -33,6 +39,9 @@ contract TradeEscrowTest is Test {
         seller = vm.addr(SELLER_KEY);
         arbitrator = vm.addr(ARBITRATOR_KEY);
         deliveryAttestor = vm.addr(DELIVERY_ATTESTOR_KEY);
+        reviewerOne = vm.addr(REVIEWER_ONE_KEY);
+        reviewerTwo = vm.addr(REVIEWER_TWO_KEY);
+        reviewerThree = vm.addr(REVIEWER_THREE_KEY);
         relayer = makeAddr("public-relayer");
 
         token = new MockToman();
@@ -52,8 +61,17 @@ contract TradeEscrowTest is Test {
             refundAfter: uint64(block.timestamp + 3 days),
             agreementHash: keccak256("offchain-agreement-v1"),
             milestoneAmounts: amounts,
+            deliveryReviewers: _reviewerSet(),
+            deliveryReviewQuorum: 2,
             signatureDeadline: uint64(block.timestamp + 2 days)
         });
+    }
+
+    function _reviewerSet() internal view returns (address[] memory reviewers) {
+        reviewers = new address[](3);
+        reviewers[0] = reviewerOne;
+        reviewers[1] = reviewerTwo;
+        reviewers[2] = reviewerThree;
     }
 
     function _signature(
@@ -86,11 +104,37 @@ contract TradeEscrowTest is Test {
         signature = _signature(DELIVERY_ATTESTOR_KEY, digest);
     }
 
+    function _reviewSignatures(
+        TradeEscrow escrow,
+        uint256 milestoneId,
+        bytes32 evidenceHash,
+        uint64 deliveredAt,
+        uint64 validUntil
+    ) internal returns (address[] memory reviewers, bytes[] memory signatures) {
+        reviewers = new address[](2);
+        signatures = new bytes[](2);
+        reviewers[0] = reviewerOne;
+        reviewers[1] = reviewerTwo;
+        bytes32 attestationDigest = escrow.deliveryAttestationDigest(
+            milestoneId, evidenceHash, deliveredAt, validUntil
+        );
+        signatures[0] = _signature(REVIEWER_ONE_KEY, escrow.deliveryReviewDigest(
+            milestoneId, evidenceHash, attestationDigest, reviewerOne, deliveredAt, validUntil
+        ));
+        signatures[1] = _signature(REVIEWER_TWO_KEY, escrow.deliveryReviewDigest(
+            milestoneId, evidenceHash, attestationDigest, reviewerTwo, deliveredAt, validUntil
+        ));
+    }
+
     function _requestRelease(TradeEscrow escrow, uint256 milestoneId, bytes32 evidenceHash) internal {
         (uint64 deliveredAt, uint64 validUntil, bytes memory signature) =
             _deliveryProof(escrow, milestoneId, evidenceHash);
+        (address[] memory reviewers, bytes[] memory reviewSignatures) =
+            _reviewSignatures(escrow, milestoneId, evidenceHash, deliveredAt, validUntil);
         vm.prank(seller);
-        escrow.requestMilestoneRelease(milestoneId, evidenceHash, deliveredAt, validUntil, signature);
+        escrow.requestMilestoneRelease(
+            milestoneId, evidenceHash, deliveredAt, validUntil, signature, reviewers, reviewSignatures
+        );
     }
 
     function _fund(TradeEscrow escrow) internal {
@@ -113,6 +157,9 @@ contract TradeEscrowTest is Test {
         assertEq(first.seller(), seller);
         assertEq(first.arbitrator(), arbitrator);
         assertEq(first.deliveryAttestor(), deliveryAttestor);
+        assertEq(first.deliveryReviewQuorum(), 2);
+        assertEq(first.deliveryReviewerCount(), 3);
+        assertEq(first.deliveryReviewer(0), reviewerOne);
         assertEq(first.totalAmount(), 100 ether);
         assertTrue(first.fundingDeadline() > block.timestamp);
         assertEq(first.refundAfter(), first.fundingDeadline() + 1 days);
@@ -126,6 +173,12 @@ contract TradeEscrowTest is Test {
         TradeFactory.TradeTerms memory terms = _terms();
         bytes32 digest = factory.tradeAgreementDigest(1, buyer, terms);
         bytes memory signature = _signature(SELLER_KEY, digest);
+
+        TradeFactory.TradeTerms memory changedReviewers = _terms();
+        changedReviewers.deliveryReviewers[0] = makeAddr("unagreed-reviewer");
+        vm.expectRevert(TradeFactory.InvalidSellerSignature.selector);
+        vm.prank(buyer);
+        factory.createTrade(changedReviewers, signature);
 
         vm.expectRevert(TradeFactory.InvalidSellerSignature.selector);
         vm.prank(makeAddr("different-buyer"));
@@ -216,13 +269,15 @@ contract TradeEscrowTest is Test {
         (uint64 deliveredAt, uint64 validUntil, bytes memory signature) =
             _deliveryProof(escrow, 1, evidenceHash);
 
+        (address[] memory reviewers, bytes[] memory reviewSignatures) =
+            _reviewSignatures(escrow, 1, evidenceHash, deliveredAt, validUntil);
         bytes memory tamperedMilestone = _signature(
             DELIVERY_ATTESTOR_KEY,
             escrow.deliveryAttestationDigest(2, evidenceHash, deliveredAt, validUntil)
         );
         vm.expectRevert(TradeEscrow.InvalidDeliveryAttestation.selector);
         vm.prank(seller);
-        escrow.requestMilestoneRelease(1, evidenceHash, deliveredAt, validUntil, tamperedMilestone);
+        escrow.requestMilestoneRelease(1, evidenceHash, deliveredAt, validUntil, tamperedMilestone, reviewers, reviewSignatures);
 
         bytes memory wrongAttestor = _signature(
             ARBITRATOR_KEY,
@@ -230,15 +285,96 @@ contract TradeEscrowTest is Test {
         );
         vm.expectRevert(TradeEscrow.InvalidDeliveryAttestation.selector);
         vm.prank(seller);
-        escrow.requestMilestoneRelease(1, evidenceHash, deliveredAt, validUntil, wrongAttestor);
+        escrow.requestMilestoneRelease(1, evidenceHash, deliveredAt, validUntil, wrongAttestor, reviewers, reviewSignatures);
 
         vm.prank(seller);
-        escrow.requestMilestoneRelease(1, evidenceHash, deliveredAt, validUntil, signature);
+        escrow.requestMilestoneRelease(1, evidenceHash, deliveredAt, validUntil, signature, reviewers, reviewSignatures);
+        assertEq(escrow.milestoneReviewerCount(1), 2);
+        assertEq(escrow.milestoneReviewerAt(1, 0), reviewerOne);
+        assertEq(escrow.milestoneReviewerAt(1, 1), reviewerTwo);
         TradeEscrow.Milestone memory item = escrow.milestone(1);
         assertEq(item.deliveryEvidenceHash, evidenceHash);
         assertEq(item.deliveredAt, deliveredAt);
         assertEq(item.deliveryAttestationDigest, escrow.deliveryAttestationDigest(1, evidenceHash, deliveredAt, validUntil));
         assertEq(uint256(item.status), uint256(TradeEscrow.MilestoneStatus.ReleasePending));
+    }
+
+
+    function testMilestoneReleaseRequiresConfiguredIndependentReviewerQuorum() public {
+        TradeEscrow escrow = _createTrade();
+        _fund(escrow);
+        bytes32 evidenceHash = keccak256("quorum-evidence");
+        (uint64 deliveredAt, uint64 validUntil, bytes memory attestorSignature) =
+            _deliveryProof(escrow, 1, evidenceHash);
+        (address[] memory reviewers, bytes[] memory reviewSignatures) =
+            _reviewSignatures(escrow, 1, evidenceHash, deliveredAt, validUntil);
+
+        address[] memory oneReviewer = new address[](1);
+        bytes[] memory oneSignature = new bytes[](1);
+        oneReviewer[0] = reviewerOne;
+        oneSignature[0] = reviewSignatures[0];
+        vm.expectRevert(TradeEscrow.InvalidDeliveryReview.selector);
+        vm.prank(seller);
+        escrow.requestMilestoneRelease(
+            1, evidenceHash, deliveredAt, validUntil, attestorSignature, oneReviewer, oneSignature
+        );
+
+        address[] memory duplicateReviewers = new address[](2);
+        bytes[] memory duplicateSignatures = new bytes[](2);
+        duplicateReviewers[0] = reviewerOne;
+        duplicateReviewers[1] = reviewerOne;
+        duplicateSignatures[0] = reviewSignatures[0];
+        duplicateSignatures[1] = reviewSignatures[0];
+        vm.expectRevert(TradeEscrow.InvalidDeliveryReview.selector);
+        vm.prank(seller);
+        escrow.requestMilestoneRelease(
+            1, evidenceHash, deliveredAt, validUntil, attestorSignature, duplicateReviewers, duplicateSignatures
+        );
+
+        reviewers[1] = makeAddr("not-in-agreement-reviewer");
+        vm.expectRevert(TradeEscrow.InvalidDeliveryReview.selector);
+        vm.prank(seller);
+        escrow.requestMilestoneRelease(
+            1, evidenceHash, deliveredAt, validUntil, attestorSignature, reviewers, reviewSignatures
+        );
+
+        (address[] memory validReviewers, bytes[] memory validSignatures) =
+            _reviewSignatures(escrow, 1, evidenceHash, deliveredAt, validUntil);
+        vm.prank(seller);
+        escrow.requestMilestoneRelease(
+            1, evidenceHash, deliveredAt, validUntil, attestorSignature, validReviewers, validSignatures
+        );
+        assertEq(escrow.milestoneReviewerCount(1), 2);
+    }
+
+    function testFactoryRejectsReviewerThatIsAlsoATradePartyOrAttestor() public {
+        TradeFactory.TradeTerms memory terms = _terms();
+        terms.deliveryReviewers[0] = buyer;
+        bytes32 digest = factory.tradeAgreementDigest(1, buyer, terms);
+        bytes memory signature = _signature(SELLER_KEY, digest);
+        vm.expectRevert(TradeFactory.InvalidTradeTerms.selector);
+        vm.prank(buyer);
+        factory.createTrade(terms, signature);
+    }
+
+    function testFactoryRejectsDuplicateDeliveryReviewers() public {
+        TradeFactory.TradeTerms memory terms = _terms();
+        terms.deliveryReviewers[1] = terms.deliveryReviewers[0];
+        bytes32 digest = factory.tradeAgreementDigest(1, buyer, terms);
+        bytes memory signature = _signature(SELLER_KEY, digest);
+        vm.expectRevert(TradeFactory.InvalidTradeTerms.selector);
+        vm.prank(buyer);
+        factory.createTrade(terms, signature);
+    }
+
+    function testFactoryRejectsInvalidDeliveryReviewQuorum() public {
+        TradeFactory.TradeTerms memory terms = _terms();
+        terms.deliveryReviewQuorum = 4;
+        bytes32 digest = factory.tradeAgreementDigest(1, buyer, terms);
+        bytes memory signature = _signature(SELLER_KEY, digest);
+        vm.expectRevert(TradeFactory.InvalidTradeTerms.selector);
+        vm.prank(buyer);
+        factory.createTrade(terms, signature);
     }
 
     function testHistoricalDeliveryCanBeAttestedWithinThirtyDays() public {
@@ -250,9 +386,11 @@ contract TradeEscrowTest is Test {
         bytes32 evidenceHash = keccak256("historical-carrier-proof");
         bytes32 digest = escrow.deliveryAttestationDigest(1, evidenceHash, deliveredAt, validUntil);
         bytes memory signature = _signature(DELIVERY_ATTESTOR_KEY, digest);
+        (address[] memory reviewers, bytes[] memory reviewSignatures) =
+            _reviewSignatures(escrow, 1, evidenceHash, deliveredAt, validUntil);
 
         vm.prank(seller);
-        escrow.requestMilestoneRelease(1, evidenceHash, deliveredAt, validUntil, signature);
+        escrow.requestMilestoneRelease(1, evidenceHash, deliveredAt, validUntil, signature, reviewers, reviewSignatures);
 
         TradeEscrow.Milestone memory item = escrow.milestone(1);
         assertEq(item.deliveredAt, deliveredAt);
@@ -271,11 +409,13 @@ contract TradeEscrowTest is Test {
             DELIVERY_ATTESTOR_KEY,
             escrow.deliveryAttestationDigest(1, evidenceHash, futureDeliveredAt, futureValidUntil)
         );
+        (address[] memory futureReviewers, bytes[] memory futureReviews) =
+            _reviewSignatures(escrow, 1, evidenceHash, futureDeliveredAt, futureValidUntil);
         vm.expectRevert(
             abi.encodeWithSelector(TradeEscrow.DeliveryAttestationFromFuture.selector, futureDeliveredAt)
         );
         vm.prank(seller);
-        escrow.requestMilestoneRelease(1, evidenceHash, futureDeliveredAt, futureValidUntil, futureSignature);
+        escrow.requestMilestoneRelease(1, evidenceHash, futureDeliveredAt, futureValidUntil, futureSignature, futureReviewers, futureReviews);
 
         vm.warp(40 days);
         uint64 staleDeliveredAt = uint64(block.timestamp - 31 days);
@@ -284,11 +424,13 @@ contract TradeEscrowTest is Test {
             DELIVERY_ATTESTOR_KEY,
             escrow.deliveryAttestationDigest(1, evidenceHash, staleDeliveredAt, staleValidUntil)
         );
+        (address[] memory staleReviewers, bytes[] memory staleReviews) =
+            _reviewSignatures(escrow, 1, evidenceHash, staleDeliveredAt, staleValidUntil);
         vm.expectRevert(
             abi.encodeWithSelector(TradeEscrow.DeliveryAttestationStale.selector, staleDeliveredAt)
         );
         vm.prank(seller);
-        escrow.requestMilestoneRelease(1, evidenceHash, staleDeliveredAt, staleValidUntil, staleSignature);
+        escrow.requestMilestoneRelease(1, evidenceHash, staleDeliveredAt, staleValidUntil, staleSignature, staleReviewers, staleReviews);
     }
 
     function testMilestoneCannotBeReleasedBeforeTwentyFourHours() public {
