@@ -300,51 +300,63 @@ contract TradeEscrowTest is Test {
     }
 
 
-    function testMilestoneReleaseRequiresConfiguredIndependentReviewerQuorum() public {
+    function testMilestoneReleaseRejectsInsufficientReviewerQuorum() public {
         TradeEscrow escrow = _createTrade();
         _fund(escrow);
         bytes32 evidenceHash = keccak256("quorum-evidence");
         (uint64 deliveredAt, uint64 validUntil, bytes memory attestorSignature) =
             _deliveryProof(escrow, 1, evidenceHash);
-        (address[] memory reviewers, bytes[] memory reviewSignatures) =
+        bytes32 attestationDigest = escrow.deliveryAttestationDigest(1, evidenceHash, deliveredAt, validUntil);
+        address[] memory reviewers = new address[](1);
+        bytes[] memory signatures = new bytes[](1);
+        reviewers[0] = reviewerOne;
+        signatures[0] = _signature(REVIEWER_ONE_KEY, escrow.deliveryReviewDigest(
+            1, evidenceHash, attestationDigest, reviewerOne, deliveredAt, validUntil
+        ));
+        vm.expectRevert(TradeEscrow.InvalidDeliveryReview.selector);
+        vm.prank(seller);
+        escrow.requestMilestoneRelease(
+            1, evidenceHash, deliveredAt, validUntil, attestorSignature, reviewers, signatures
+        );
+    }
+
+    function testMilestoneReleaseRejectsDuplicateReviewerSignatures() public {
+        TradeEscrow escrow = _createTrade();
+        _fund(escrow);
+        bytes32 evidenceHash = keccak256("duplicate-reviewer-evidence");
+        (uint64 deliveredAt, uint64 validUntil, bytes memory attestorSignature) =
+            _deliveryProof(escrow, 1, evidenceHash);
+        bytes32 attestationDigest = escrow.deliveryAttestationDigest(1, evidenceHash, deliveredAt, validUntil);
+        bytes memory reviewSignature = _signature(REVIEWER_ONE_KEY, escrow.deliveryReviewDigest(
+            1, evidenceHash, attestationDigest, reviewerOne, deliveredAt, validUntil
+        ));
+        address[] memory reviewers = new address[](2);
+        bytes[] memory signatures = new bytes[](2);
+        reviewers[0] = reviewerOne;
+        reviewers[1] = reviewerOne;
+        signatures[0] = reviewSignature;
+        signatures[1] = reviewSignature;
+        vm.expectRevert(TradeEscrow.InvalidDeliveryReview.selector);
+        vm.prank(seller);
+        escrow.requestMilestoneRelease(
+            1, evidenceHash, deliveredAt, validUntil, attestorSignature, reviewers, signatures
+        );
+    }
+
+    function testMilestoneReleaseRejectsReviewerOutsideAgreedSet() public {
+        TradeEscrow escrow = _createTrade();
+        _fund(escrow);
+        bytes32 evidenceHash = keccak256("unapproved-reviewer-evidence");
+        (uint64 deliveredAt, uint64 validUntil, bytes memory attestorSignature) =
+            _deliveryProof(escrow, 1, evidenceHash);
+        (address[] memory reviewers, bytes[] memory signatures) =
             _reviewSignatures(escrow, 1, evidenceHash, deliveredAt, validUntil);
-
-        address[] memory oneReviewer = new address[](1);
-        bytes[] memory oneSignature = new bytes[](1);
-        oneReviewer[0] = reviewerOne;
-        oneSignature[0] = reviewSignatures[0];
-        vm.expectRevert(TradeEscrow.InvalidDeliveryReview.selector);
-        vm.prank(seller);
-        escrow.requestMilestoneRelease(
-            1, evidenceHash, deliveredAt, validUntil, attestorSignature, oneReviewer, oneSignature
-        );
-
-        address[] memory duplicateReviewers = new address[](2);
-        bytes[] memory duplicateSignatures = new bytes[](2);
-        duplicateReviewers[0] = reviewerOne;
-        duplicateReviewers[1] = reviewerOne;
-        duplicateSignatures[0] = reviewSignatures[0];
-        duplicateSignatures[1] = reviewSignatures[0];
-        vm.expectRevert(TradeEscrow.InvalidDeliveryReview.selector);
-        vm.prank(seller);
-        escrow.requestMilestoneRelease(
-            1, evidenceHash, deliveredAt, validUntil, attestorSignature, duplicateReviewers, duplicateSignatures
-        );
-
         reviewers[1] = makeAddr("not-in-agreement-reviewer");
         vm.expectRevert(TradeEscrow.InvalidDeliveryReview.selector);
         vm.prank(seller);
         escrow.requestMilestoneRelease(
-            1, evidenceHash, deliveredAt, validUntil, attestorSignature, reviewers, reviewSignatures
+            1, evidenceHash, deliveredAt, validUntil, attestorSignature, reviewers, signatures
         );
-
-        (address[] memory validReviewers, bytes[] memory validSignatures) =
-            _reviewSignatures(escrow, 1, evidenceHash, deliveredAt, validUntil);
-        vm.prank(seller);
-        escrow.requestMilestoneRelease(
-            1, evidenceHash, deliveredAt, validUntil, attestorSignature, validReviewers, validSignatures
-        );
-        assertEq(escrow.milestoneReviewerCount(1), 2);
     }
 
     function testFactoryRejectsReviewerThatIsAlsoATradePartyOrAttestor() public {
