@@ -106,6 +106,7 @@ contract ReserveRegistry is AccessControl {
     error InvalidPrice(bytes32 pairId);
     error StalePrice(bytes32 pairId, uint64 observedAt);
     error StaleReserveReport(bytes32 assetId, uint64 updatedAt, uint32 maxAgeSeconds);
+    error FutureReserveReport(bytes32 assetId, uint64 observedAt);
     error AssetDisabled(bytes32 assetId);
     error AssetQuantityCapExceeded(bytes32 assetId, uint256 proposed, uint256 maximum);
     error InsufficientAssetQuantity(bytes32 assetId, uint256 requested, uint256 available);
@@ -254,6 +255,34 @@ contract ReserveRegistry is AccessControl {
         external
         onlyRole(ATTESTOR_ROLE)
     {
+        _reconcileAssetBalance(reportId, assetId, verifiedQuantity, evidenceHash, uint64(block.timestamp));
+    }
+
+    /// @notice Reconcile a complete balance using the exact observation time approved by the attestation quorum.
+    /// @dev A delayed signature must never refresh an old custody snapshot to the submission block timestamp.
+    function reconcileAssetBalanceAt(
+        bytes32 reportId,
+        bytes32 assetId,
+        uint256 verifiedQuantity,
+        bytes32 evidenceHash,
+        uint64 observedAt
+    ) external onlyRole(ATTESTOR_ROLE) {
+        if (observedAt > block.timestamp) revert FutureReserveReport(assetId, observedAt);
+        if (!isAssetConfigured[assetId]) revert InvalidAsset(assetId);
+        uint32 maxAge = assetConfig[assetId].maxReportAgeSeconds;
+        if (block.timestamp - observedAt > maxAge) {
+            revert StaleReserveReport(assetId, observedAt, maxAge);
+        }
+        _reconcileAssetBalance(reportId, assetId, verifiedQuantity, evidenceHash, observedAt);
+    }
+
+    function _reconcileAssetBalance(
+        bytes32 reportId,
+        bytes32 assetId,
+        uint256 verifiedQuantity,
+        bytes32 evidenceHash,
+        uint64 observedAt
+    ) internal {
         _validateReportIdentity(reportId, evidenceHash);
         if (!isAssetConfigured[assetId]) revert InvalidAsset(assetId);
         AssetConfig memory config = assetConfig[assetId];
@@ -271,11 +300,11 @@ contract ReserveRegistry is AccessControl {
         bool increase = verifiedQuantity >= previousQuantity;
         uint256 delta = increase ? verifiedQuantity - previousQuantity : previousQuantity - verifiedQuantity;
         balance.quantity = verifiedQuantity;
-        balance.updatedAt = uint64(block.timestamp);
+        balance.updatedAt = observedAt;
         balance.lastReportId = reportId;
         reports[reportId] = ReserveReport({
             attestor: msg.sender,
-            timestamp: uint64(block.timestamp),
+            timestamp: observedAt,
             assetId: assetId,
             increase: increase,
             amount: delta,
@@ -284,7 +313,7 @@ contract ReserveRegistry is AccessControl {
 
         _assertSolvent();
         emit ReserveBalanceReconciled(
-            reportId, assetId, previousQuantity, verifiedQuantity, uint64(block.timestamp), evidenceHash, msg.sender
+            reportId, assetId, previousQuantity, verifiedQuantity, observedAt, evidenceHash, msg.sender
         );
     }
 
