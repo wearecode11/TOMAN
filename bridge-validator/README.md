@@ -39,15 +39,16 @@ START_BLOCK must be the reviewed source deployment or route activation block. A 
 - The source event is reconstructed and reconciled with the exact successful receipt, block hash, event fields and message ID from both endpoints before a signature request.
 - Messages are checked against both route peers, the destination's consumed nonce and processed-message mappings, the per-transfer route cap and the current daily limit.
 - Messages blocked only by the destination daily cap are retained and retried after the next UTC day boundary while still valid. Expired, already-processed, nonce-consumed and over-cap messages are recorded as terminal policy outcomes without a signature.
+- Transient RPC, receipt, signer or destination-read failures for a well-formed event are journaled as verification_pending with bounded exponential backoff. They remain unsigned; retries repeat the entire receipt/event/finality/route/replay/capacity/signature verification sequence before any signing request can succeed.
 - Each signature is written atomically to the versioned journal before POST /v1/approvals is sent to the relayer. An unavailable relayer causes bounded exponential retry of the same persisted signature; the relayer treats an identical repeated approval idempotently.
-- The scan cursor advances only after the complete block range has been processed. An unexpected RPC, receipt, event, route or signature inconsistency stops that scan batch and preserves the last committed cursor.
+- The scan cursor advances only after every event in the block range has either reached a terminal policy state or has been durably journaled as signed/deferred/verification_pending. Malformed event data, a nonce collision, or a journal-write failure stops that scan batch and preserves the last committed cursor.
 
 ## State, API and Docker
 
 The state file is bound to source/destination/origin chain IDs, bridge addresses, validator address, bridge runtime code hashes and finality settings. Invalid or mismatched state fails closed. An exclusive local lock prevents two local processes using the same state file; it is not a distributed lease and must not be shared across hosts or network filesystems. After a crash, inspect the lock PID before removing a stale lock.
 
 - GET /health exposes minimal unauthenticated liveness.
-- GET /v1/status requires Authorization: Bearer VALIDATOR_API_TOKEN and returns queue counts and the committed cursor. It does not expose signatures or secrets.
+- GET /v1/status requires Authorization: Bearer VALIDATOR_API_TOKEN and returns queue counts (including verification_pending) and the committed cursor. It does not expose signatures or secrets.
 - The default bind is 127.0.0.1. Use TLS, authentication and rate limits before any remote exposure.
 
 Docker Compose uses a persistent state volume, non-root execution, a read-only root filesystem, dropped Linux capabilities and a host-loopback-only port:
