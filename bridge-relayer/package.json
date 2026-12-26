@@ -1,0 +1,9 @@
+{
+  "name": "@toman/bridge-relayer",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": { "node": ">=22.6.0" },
+  "scripts": { "start": "node src/relayer.mjs", "once": "node src/relayer.mjs --once" },
+  "dependencies": { "viem": "^2.21.54" }
+}

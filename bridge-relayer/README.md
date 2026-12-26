@@ -1,0 +1,49 @@
+# TOMAN Bridge Relayer
+
+Single-route event watcher and signature relay service. Run one instance for each source-to-destination direction. It does not create validator signatures and does not hold validator private keys.
+
+## What it does
+
+1. Reads `BridgeMessageSent` events from one source bridge.
+2. Waits for `MIN_SOURCE_CONFIRMATIONS` on the source RPC before queueing each message.
+3. Reconstructs the exact `BridgeMessage` tuple and checks its message ID against the destination contract.
+4. Checks the destination chain ID, canonical/wrapped direction, origin chain ID and configured route peer.
+5. Exposes a token-protected API for validator signatures. Each approval must recover to an enabled validator on the destination endpoint and match the destination EIP-712 digest.
+6. Relays only after the destination endpoint's signature threshold is met. The contract repeats signature, peer, expiry, cap and replay checks.
+
+The source confirmation threshold is an operator setting, not a light client or consensus proof. Validators must independently verify the source event, block finality, transaction receipt, route, amount and recipient before signing. Do not treat the relayer's pending queue as a source of truth for signing authorization.
+
+## Install
+
+```sh
+cd bridge-relayer
+npm install
+cp .env.example .env
+```
+
+Set source/destination RPCs and chain IDs, origin ID, the exact source/destination bridge addresses, a strong `RELAYER_API_TOKEN` of at least 32 characters, and the correct `START_BLOCK`. Verify the destination route is already enabled and its peer exactly equals the source bridge.
+
+## API
+
+All endpoints except `GET /health` require `Authorization: Bearer <RELAYER_API_TOKEN>`.
+
+- `GET /health`: health, chain IDs, scan cursor, and whether destination transaction signing is enabled.
+- `GET /v1/pending`: queued message IDs and signature counts.
+- `POST /v1/approvals`: JSON `{"messageId":"0x...","validator":"0x...","signature":"0x..."}`.
+- `POST /v1/relay`: JSON `{"messageId":"0x..."}`. Requires a configured dedicated relayer key and at least the destination threshold of valid signatures.
+
+The process stores a durable JSON cursor and approval queue under `RELAYER_STATE_PATH`. Back up this file securely; it contains public signatures and message data, not private keys. Run behind a TLS-terminating reverse proxy if exposed outside loopback. Keep the API token in a secret manager.
+
+## Run modes
+
+- Collect-only mode: omit `PRIVATE_KEY`; the process watches source events and accepts signatures but does not submit destination transactions.
+- Relay mode: configure a funded, dedicated destination-chain EOA key using a secret manager. The key can only submit the already-approved `completeLock` / `completeBurn` bridge calls through this service; it is not a validator key.
+- `npm run once` scans all currently finalized source blocks once, then exits (the API server also closes).
+
+## Important limitations
+
+- Confirmation depth is chain-specific. Configure it conservatively with the chain's published finality model. It does not provide fraud proofs, source-state proofs or a cryptographic light client.
+- Validators must not sign until their own independent finality and incident policies pass. The relayer never generates signatures.
+- The process is single-route and single-instance state-file based. It is not HA, has no leader election, no distributed queue and no redundant RPC quorum.
+- Source RPC rollback after a transaction has been relayed remains a bridge-system risk. Production must rely on independently operated validators and a reviewed finality mechanism, not this event watcher alone.
+- No production load, reorg, failover or security tests are included in this development pass; final validation is deferred.

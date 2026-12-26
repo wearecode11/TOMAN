@@ -1,0 +1,442 @@
+import http from "node:http";
+import { readFile, mkdir, writeFile, rename } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { timingSafeEqual } from "node:crypto";
+import {
+  createPublicClient,
+  createWalletClient,
+  defineChain,
+  getAddress,
+  http as viemHttp,
+  isAddress,
+  parseAbi,
+  recoverAddress,
+  type,
+} from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+
+const MESSAGE_TUPLE="(uint8 action,uint256 originChainId,uint256 sourceChainId,uint256 destinationChainId,address sourceBridge,address destinationBridge,address sender,address recipient,uint256 amount,uint256 nonce,uint64 validUntil)";
+const SOURCE_ABI=parseAbi([
+  "event BridgeMessageSent(bytes32 indexed messageId,uint8 indexed action,uint256 indexed destinationChainId,address destinationBridge,address sender,address recipient,uint256 amount,uint256 nonce,uint64 validUntil)"
+]);
+const DESTINATION_ABI=parseAbi([
+  "function canonicalMode() view returns (bool)",
+  "function originChainId() view returns (uint256)",
+  "function signatureThreshold() view returns (uint8)",
+  "function validators(address) view returns (bool)",
+  "function routes(uint256 chainId) view returns (address peer,uint128 maxTransfer,uint128 dailyLimit,bool enabled)",
+  "function bridgeMessageDigest("+MESSAGE_TUPLE+" message) view returns (bytes32)",
+  "function messageId("+MESSAGE_TUPLE+" message) pure returns (bytes32)",
+  "function processedMessages(bytes32 messageId) view returns (bool)",
+  "function completeLock("+MESSAGE_TUPLE+" message,bytes[] signatures)",
+  "function completeBurn("+MESSAGE_TUPLE+" message,bytes[] signatures)"
+]);
+
+function required(name){
+  const value=process.env[name]?.trim();
+  if(!value)throw new Error("Missing required environment variable "+name);
+  return value;
+}
+function positiveInt(value,name,fallback){
+  if(value===undefined||value===null||value==="")return fallback;
+  if(!/^\d+$/.test(value))throw new Error(name+" must be an integer");
+  const n=Number(value);
+  if(!Number.isSafeInteger(n)||n<0)throw new Error(name+" is outside the safe integer range");
+  return n;
+}
+function validAddress(value,name){
+  if(!isAddress(value))throw new Error(name+" is not a valid EVM address");
+  return getAddress(value);
+}
+function log(level,message,fields={}){
+  process.stdout.write(JSON.stringify({time:new Date().toISOString(),level,message,...fields})+"\n");
+}
+function messageToJson(message){
+  return {
+    action:Number(message.action),
+    originChainId:message.originChainId.toString(),
+    sourceChainId:message.sourceChainId.toString(),
+    destinationChainId:message.destinationChainId.toString(),
+    sourceBridge:message.sourceBridge,
+    destinationBridge:message.destinationBridge,
+    sender:message.sender,
+    recipient:message.recipient,
+    amount:message.amount.toString(),
+    nonce:message.nonce.toString(),
+    validUntil:message.validUntil.toString()
+  };
+}
+function messageFromJson(message){
+  return {
+    action:Number(message.action),
+    originChainId:BigInt(message.originChainId),
+    sourceChainId:BigInt(message.sourceChainId),
+    destinationChainId:BigInt(message.destinationChainId),
+    sourceBridge:getAddress(message.sourceBridge),
+    destinationBridge:getAddress(message.destinationBridge),
+    sender:getAddress(message.sender),
+    recipient:getAddress(message.recipient),
+    amount:BigInt(message.amount),
+    nonce:BigInt(message.nonce),
+    validUntil:BigInt(message.validUntil)
+  };
+}
+function bytes32(value,name){
+  if(typeof value!=="string"||!/^0x[0-9a-fA-F]{64}$/.test(value))throw new Error(name+" must be bytes32");
+  return value.toLowerCase();
+}
+
+const sourceRpc=required("SOURCE_RPC_URL");
+const destinationRpc=required("DESTINATION_RPC_URL");
+const sourceChainId=BigInt(positiveInt(required("SOURCE_CHAIN_ID"),"SOURCE_CHAIN_ID",0));
+const destinationChainId=BigInt(positiveInt(required("DESTINATION_CHAIN_ID"),"DESTINATION_CHAIN_ID",0));
+const originChainId=BigInt(positiveInt(required("ORIGIN_CHAIN_ID"),"ORIGIN_CHAIN_ID",0));
+if(sourceChainId===destinationChainId)throw new Error("Source and destination chain IDs must differ");
+if(sourceChainId===0n||destinationChainId===0n||originChainId===0n)throw new Error("Chain IDs must be positive");
+if(originChainId!==sourceChainId&&originChainId!==destinationChainId)throw new Error("Origin chain must be the source or destination chain for this single-hop process");
+const sourceBridge=validAddress(required("SOURCE_BRIDGE_ADDRESS"),"SOURCE_BRIDGE_ADDRESS");
+const destinationBridge=validAddress(required("DESTINATION_BRIDGE_ADDRESS"),"DESTINATION_BRIDGE_ADDRESS");
+const minConfirmations=positiveInt(process.env.MIN_SOURCE_CONFIRMATIONS,"MIN_SOURCE_CONFIRMATIONS",20);
+if(minConfirmations<1||minConfirmations>100000)throw new Error("MIN_SOURCE_CONFIRMATIONS must be from 1 to 100000");
+const pollInterval=positiveInt(process.env.POLL_INTERVAL_MS,"POLL_INTERVAL_MS",10000);
+if(pollInterval<3000)throw new Error("POLL_INTERVAL_MS must be at least 3000ms");
+const startBlock=BigInt(positiveInt(process.env.START_BLOCK,"START_BLOCK",0));
+const statePath=resolve(process.env.RELAYER_STATE_PATH?.trim()||"./.state/relayer.json");
+const bindAddress=process.env.RELAYER_BIND?.trim()||"127.0.0.1";
+const port=positiveInt(process.env.RELAYER_PORT,"RELAYER_PORT",8790);
+if(port<1||port>65535)throw new Error("RELAYER_PORT is invalid");
+const apiToken=required("RELAYER_API_TOKEN");
+if(apiToken.length<32)throw new Error("RELAYER_API_TOKEN must contain at least 32 characters");
+const configuredPrivateKey=process.env.PRIVATE_KEY?.trim()||"";
+
+const sourceChain=defineChain({
+  id:Number(sourceChainId),name:"TOMAN source chain",
+  nativeCurrency:{name:"Native gas token",symbol:"GAS",decimals:18},
+  rpcUrls:{default:{http:[sourceRpc]}}
+});
+const destinationChain=defineChain({
+  id:Number(destinationChainId),name:"TOMAN destination chain",
+  nativeCurrency:{name:"Native gas token",symbol:"GAS",decimals:18},
+  rpcUrls:{default:{http:[destinationRpc]}}
+});
+const sourceClient=createPublicClient({chain:sourceChain,transport:viemHttp(sourceRpc)});
+const destinationClient=createPublicClient({chain:destinationChain,transport:viemHttp(destinationRpc)});
+const walletAccount=configuredPrivateKey?privateKeyToAccount(configuredPrivateKey):undefined;
+const walletClient=walletAccount?createWalletClient({
+  account:walletAccount,chain:destinationChain,transport:viemHttp(destinationRpc)
+}):undefined;
+if(walletAccount)log("warn","Bridge relay transaction mode enabled",{relayer:walletAccount.address,destinationChainId:destinationChainId.toString()});
+else log("info","Collect-only mode: no relay private key is configured",{destinationChainId:destinationChainId.toString()});
+
+const endpoint=await destinationClient.readContract({
+  address:destinationBridge,abi:DESTINATION_ABI,functionName:"canonicalMode"
+});
+const contractOrigin=await destinationClient.readContract({
+  address:destinationBridge,abi:DESTINATION_ABI,functionName:"originChainId"
+});
+if(contractOrigin!==originChainId)throw new Error("Destination bridge originChainId does not match ORIGIN_CHAIN_ID");
+const expectedCanonicalDestination=destinationChainId===originChainId;
+if(endpoint!==expectedCanonicalDestination)throw new Error("Destination bridge canonicalMode does not match configured route direction");
+const route=await destinationClient.readContract({
+  address:destinationBridge,abi:DESTINATION_ABI,functionName:"routes",args:[sourceChainId]
+});
+if(!route[3])throw new Error("Destination bridge route is not enabled");
+if(getAddress(route[0])!==sourceBridge)throw new Error("Destination bridge route peer does not match SOURCE_BRIDGE_ADDRESS");
+const signatureThreshold=Number(await destinationClient.readContract({
+  address:destinationBridge,abi:DESTINATION_ABI,functionName:"signatureThreshold"
+}));
+if(signatureThreshold<3)throw new Error("Destination bridge signature threshold is below 3");
+
+let state={
+  lastScannedBlock:(startBlock-1n).toString(),
+  messages:{}
+};
+try{
+  const raw=await readFile(statePath,"utf8");
+  const parsed=JSON.parse(raw);
+  if(parsed&&typeof parsed==="object"&&parsed.messages&&typeof parsed.messages==="object"){
+    state=parsed;
+    if(!state.lastScannedBlock)state.lastScannedBlock=(startBlock-1n).toString();
+  }
+}catch(error){
+  if(error?.code!=="ENOENT")throw new Error("Unable to read relayer state: "+String(error));
+}
+let saving=Promise.resolve();
+async function saveState(){
+  saving=saving.then(async()=>{
+    await mkdir(dirname(statePath),{recursive:true});
+    const temporary=statePath+".tmp";
+    await writeFile(temporary,JSON.stringify(state,null,2),"utf8");
+    await rename(temporary,statePath);
+  });
+  return saving;
+}
+function authorized(request){
+  const header=request.headers.authorization||"";
+  const supplied=header.startsWith("Bearer ")?header.slice(7):"";
+  const a=Buffer.from(supplied);
+  const b=Buffer.from(apiToken);
+  return a.length===b.length&&timingSafeEqual(a,b);
+}
+function respond(response,status,body){
+  const text=JSON.stringify(body);
+  response.writeHead(status,{
+    "content-type":"application/json; charset=utf-8",
+    "content-length":Buffer.byteLength(text),
+    "cache-control":"no-store",
+    "x-content-type-options":"nosniff"
+  });
+  response.end(text);
+}
+async function readJson(request){
+  let body="";
+  for await(const chunk of request){
+    body+=chunk;
+    if(Buffer.byteLength(body)>65536)throw new Error("Request body exceeds 64 KiB");
+  }
+  if(!body)throw new Error("JSON body is required");
+  const value=JSON.parse(body);
+  if(!value||typeof value!=="object"||Array.isArray(value))throw new Error("JSON object expected");
+  return value;
+}
+function pendingSummary(){
+  return Object.entries(state.messages).map(([id,item])=>({
+    messageId:id,status:item.status,action:item.message.action,
+    approvals:item.approvals?.length??0,threshold:signatureThreshold,
+    validUntil:item.message.validUntil,sourceBlockNumber:item.sourceBlockNumber,
+    sourceTransactionHash:item.sourceTransactionHash,destinationTransactionHash:item.destinationTransactionHash
+  })).sort((a,b)=>BigInt(a.sourceBlockNumber??"0")<BigInt(b.sourceBlockNumber??"0")?-1:1);
+}
+
+async function sourceBlockStillCanonical(item){
+  const blockNumber=BigInt(item.sourceBlockNumber);
+  const [head,block]=await Promise.all([
+    sourceClient.getBlockNumber(),
+    sourceClient.getBlock({blockNumber})
+  ]);
+  if(block.hash?.toLowerCase()!==item.sourceBlockHash.toLowerCase())return {ok:false,reason:"source block hash changed"};
+  const confirmations=head>=blockNumber?head-blockNumber+1n:0n;
+  if(confirmations<BigInt(minConfirmations))return {ok:false,reason:"source confirmations dropped below the configured threshold"};
+  return {ok:true,confirmations:confirmations.toString()};
+}
+
+async function processFinalizedEvents(){
+  const head=await sourceClient.getBlockNumber();
+  if(head<BigInt(minConfirmations-1))return;
+  const safeHead=head-BigInt(minConfirmations)+1n;
+  let cursor=BigInt(state.lastScannedBlock);
+  while(cursor<safeHead){
+    const fromBlock=cursor+1n;
+    const toBlock=fromBlock+999n<safeHead?fromBlock+999n:safeHead;
+    const logs=await sourceClient.getContractEvents({
+      address:sourceBridge,abi:SOURCE_ABI,eventName:"BridgeMessageSent",
+      fromBlock,toBlock
+    });
+    for(const entry of logs){
+      try{
+        const args=entry.args;
+        const id=bytes32(args.messageId,"Bridge message ID");
+        const action=Number(args.action);
+        const eventDestination=BigInt(args.destinationChainId);
+        if(eventDestination!==destinationChainId)continue;
+        if(getAddress(args.destinationBridge)!==destinationBridge)continue;
+        if(action!==1&&action!==2)continue;
+        if((action===1&&originChainId!==sourceChainId)||(action===2&&originChainId!==destinationChainId)){
+          log("warn","Bridge event action does not match configured direction",{messageId:id,action});
+          continue;
+        }
+        const message={
+          action,
+          originChainId,
+          sourceChainId,
+          destinationChainId,
+          sourceBridge,
+          destinationBridge,
+          sender:getAddress(args.sender),
+          recipient:getAddress(args.recipient),
+          amount:BigInt(args.amount),
+          nonce:BigInt(args.nonce),
+          validUntil:BigInt(args.validUntil)
+        };
+        if(message.amount===0n||message.nonce===0n)throw new Error("Zero amount or nonce");
+        const now=BigInt(Math.floor(Date.now()/1000));
+        if(message.validUntil<now) {
+          log("warn","Source bridge message already expired",{messageId:id,validUntil:message.validUntil.toString()});
+          continue;
+        }
+        const localId=await destinationClient.readContract({
+          address:destinationBridge,abi:DESTINATION_ABI,functionName:"messageId",args:[message]
+        });
+        if(localId.toLowerCase()!==id)throw new Error("Source event message ID does not match the destination contract's canonical message ID");
+        const sourceBlockHash=entry.blockHash;
+        const sourceBlockNumber=entry.blockNumber;
+        if(!sourceBlockHash||sourceBlockNumber===null)throw new Error("Source event is missing its block identity");
+        const canonical=await sourceClient.getBlock({blockNumber:sourceBlockNumber});
+        if(canonical.hash?.toLowerCase()!==sourceBlockHash.toLowerCase())throw new Error("Source event block is not canonical at observation time");
+        if(!state.messages[id]){
+          state.messages[id]={
+            message:messageToJson(message),
+            status:"finalized",
+            approvals:[],
+            sourceBlockNumber:sourceBlockNumber.toString(),
+            sourceBlockHash,
+            sourceTransactionHash:entry.transactionHash,
+            observedAt:new Date().toISOString()
+          };
+          log("info","Finalized BridgeMessageSent event queued",{messageId:id,action,amount:message.amount.toString(),sourceBlockNumber:sourceBlockNumber.toString()});
+        }
+      }catch(error){
+        log("error","Unable to enqueue source bridge event",{transactionHash:entry.transactionHash,error:String(error)});
+      }
+    }
+    cursor=toBlock;
+    state.lastScannedBlock=cursor.toString();
+    await saveState();
+  }
+}
+
+async function acceptApproval(body){
+  const id=bytes32(body.messageId,"messageId");
+  const item=state.messages[id];
+  if(!item||item.status!=="finalized")throw new Error("Unknown or non-finalized message");
+  const sourceStatus=await sourceBlockStillCanonical(item);
+  if(!sourceStatus.ok)throw new Error("Source finality check failed: "+sourceStatus.reason);
+  const message=messageFromJson(item.message);
+  if(BigInt(Math.floor(Date.now()/1000))>message.validUntil)throw new Error("Bridge message has expired");
+  const validator=validAddress(body.validator,"validator");
+  if(typeof body.signature!=="string"||!/^0x[0-9a-fA-F]{130}$/.test(body.signature))throw new Error("signature must be a 65-byte ECDSA signature");
+  const enabled=await destinationClient.readContract({
+    address:destinationBridge,abi:DESTINATION_ABI,functionName:"validators",args:[validator]
+  });
+  if(!enabled)throw new Error("Signer is not an enabled destination validator");
+  const digest=await destinationClient.readContract({
+    address:destinationBridge,abi:DESTINATION_ABI,functionName:"bridgeMessageDigest",args:[message]
+  });
+  const recovered=getAddress(await recoverAddress({hash:digest,signature:body.signature}));
+  if(recovered!==validator)throw new Error("Signature does not recover the declared validator");
+  const approvals=item.approvals??[];
+  const existing=approvals.find(entry=>getAddress(entry.validator)===validator);
+  if(existing){
+    if(existing.signature.toLowerCase()===body.signature.toLowerCase())return {messageId:id,approvals:approvals.length,threshold:signatureThreshold,idempotent:true};
+    throw new Error("Validator has already submitted a different signature for this message");
+  }
+  approvals.push({validator,signature:body.signature,digest});
+  item.approvals=approvals;
+  await saveState();
+  log("info","Validator approval accepted",{messageId:id,validator,approvals:approvals.length,threshold:signatureThreshold});
+  return {messageId:id,approvals:approvals.length,threshold:signatureThreshold,idempotent:false};
+}
+
+async function relayMessage(body){
+  if(!walletClient)throw new Error("Relay transaction key is not configured; service is in collect-only mode");
+  const id=bytes32(body.messageId,"messageId");
+  const item=state.messages[id];
+  if(!item||item.status!=="finalized")throw new Error("Unknown or non-finalized message");
+  if(item.status==="relayed")return {messageId:id,status:"relayed",transactionHash:item.destinationTransactionHash};
+  const sourceStatus=await sourceBlockStillCanonical(item);
+  if(!sourceStatus.ok)throw new Error("Source finality check failed: "+sourceStatus.reason);
+  const message=messageFromJson(item.message);
+  if(BigInt(Math.floor(Date.now()/1000))>message.validUntil)throw new Error("Bridge message has expired");
+  const onchainId=await destinationClient.readContract({
+    address:destinationBridge,abi:DESTINATION_ABI,functionName:"messageId",args:[message]
+  });
+  if(onchainId.toLowerCase()!==id)throw new Error("Message ID mismatch");
+  if(await destinationClient.readContract({
+    address:destinationBridge,abi:DESTINATION_ABI,functionName:"processedMessages",args:[id]
+  })){
+    item.status="relayed";
+    item.destinationTransactionHash=null;
+    await saveState();
+    return {messageId:id,status:"already-processed-on-chain"};
+  }
+  const route=await destinationClient.readContract({
+    address:destinationBridge,abi:DESTINATION_ABI,functionName:"routes",args:[sourceChainId]
+  });
+  if(!route[3]||getAddress(route[0])!==sourceBridge)throw new Error("Destination route is no longer enabled for this source peer");
+  const digest=await destinationClient.readContract({
+    address:destinationBridge,abi:DESTINATION_ABI,functionName:"bridgeMessageDigest",args:[message]
+  });
+  const approvals=[...(item.approvals??[])].sort((a,b)=>a.validator.toLowerCase().localeCompare(b.validator.toLowerCase()));
+  if(approvals.length<signatureThreshold)throw new Error("Insufficient validator approvals");
+  const seen=new Set();
+  const signatures=[];
+  for(const entry of approvals){
+    const validator=validAddress(entry.validator,"validator");
+    const key=validator.toLowerCase();
+    if(seen.has(key))throw new Error("Duplicate validator signatures");
+    seen.add(key);
+    const enabled=await destinationClient.readContract({
+      address:destinationBridge,abi:DESTINATION_ABI,functionName:"validators",args:[validator]
+    });
+    if(!enabled)throw new Error("A validator is no longer enabled");
+    if(entry.digest.toLowerCase()!==digest.toLowerCase())throw new Error("Stored approval digest does not match this message");
+    const recovered=getAddress(await recoverAddress({hash:digest,signature:entry.signature}));
+    if(recovered!==validator)throw new Error("Stored approval signature mismatch");
+    signatures.push(entry.signature);
+  }
+  const action=message.action===1?"completeLock":"completeBurn";
+  const hash=await walletClient.writeContract({
+    address:destinationBridge,abi:DESTINATION_ABI,functionName:action,args:[message,signatures]
+  });
+  item.status="submitted";
+  item.destinationTransactionHash=hash;
+  await saveState();
+  const receipt=await destinationClient.waitForTransactionReceipt({hash});
+  if(receipt.status!=="success"){
+    item.status="finalized";
+    item.lastRelayError="Destination transaction reverted";
+    await saveState();
+    throw new Error("Destination relay transaction reverted: "+hash);
+  }
+  item.status="relayed";
+  item.destinationTransactionHash=hash;
+  item.relayedAt=new Date().toISOString();
+  await saveState();
+  log("info","Bridge message relayed",{messageId:id,destinationTransactionHash:hash,blockNumber:receipt.blockNumber.toString()});
+  return {messageId:id,status:"relayed",transactionHash:hash,blockNumber:receipt.blockNumber.toString()};
+}
+
+const server=http.createServer(async(request,response)=>{
+  try{
+    const url=new URL(request.url||"/","http://localhost");
+    if(request.method==="GET"&&url.pathname==="/health"){
+      respond(response,200,{ok:true,sourceChainId:sourceChainId.toString(),destinationChainId:destinationChainId.toString(),cursor:state.lastScannedBlock,relayEnabled:Boolean(walletClient)});
+      return;
+    }
+    if(!authorized(request)){respond(response,401,{error:"Unauthorized"});return;}
+    if(request.method==="GET"&&url.pathname==="/v1/pending"){
+      respond(response,200,{messages:pendingSummary(),threshold:signatureThreshold});
+      return;
+    }
+    if(request.method==="POST"&&url.pathname==="/v1/approvals"){
+      const body=await readJson(request);
+      respond(response,200,await acceptApproval(body));
+      return;
+    }
+    if(request.method==="POST"&&url.pathname==="/v1/relay"){
+      const body=await readJson(request);
+      respond(response,200,await relayMessage(body));
+      return;
+    }
+    respond(response,404,{error:"Not found"});
+  }catch(error){
+    const message=String(error?.message||error);
+    const status=message.includes("Unknown")?404:message.includes("Unauthorized")?401:400;
+    log("error","HTTP request failed",{method:request.method,url:request.url,error:message});
+    if(!response.headersSent)respond(response,status,{error:message});
+    else response.destroy();
+  }
+});
+server.listen(port,bindAddress,()=>log("info","Bridge relayer API listening",{bindAddress,port}));
+let stopping=false;
+process.on("SIGINT",()=>{stopping=true;log("info","SIGINT received");server.close();});
+process.on("SIGTERM",()=>{stopping=true;log("info","SIGTERM received");server.close();});
+const once=process.argv.includes("--once");
+do{
+  try{await processFinalizedEvents();}
+  catch(error){log("error","Source event scan failed",{error:String(error)});}
+  if(once||stopping)break;
+  await new Promise(resolve=>setTimeout(resolve,pollInterval));
+}while(!stopping);
+if(server.listening)server.close();
+log("info","Bridge relayer stopped");
