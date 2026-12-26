@@ -102,6 +102,14 @@ const sourceBridge=validAddress(required("SOURCE_BRIDGE_ADDRESS"),"SOURCE_BRIDGE
 const destinationBridge=validAddress(required("DESTINATION_BRIDGE_ADDRESS"),"DESTINATION_BRIDGE_ADDRESS");
 const minConfirmations=positiveInt(process.env.MIN_SOURCE_CONFIRMATIONS,"MIN_SOURCE_CONFIRMATIONS",20);
 if(minConfirmations<1||minConfirmations>100000)throw new Error("MIN_SOURCE_CONFIRMATIONS must be from 1 to 100000");
+const minDestinationConfirmations=positiveInt(
+  process.env.MIN_DESTINATION_CONFIRMATIONS,
+  "MIN_DESTINATION_CONFIRMATIONS",
+  20
+);
+if(minDestinationConfirmations<1||minDestinationConfirmations>100000) {
+  throw new Error("MIN_DESTINATION_CONFIRMATIONS must be from 1 to 100000");
+}
 const sourceFinalityMode=(process.env.SOURCE_FINALITY_MODE?.trim()||"confirmations").toLowerCase();
 if(sourceFinalityMode!=="confirmations"&&sourceFinalityMode!=="finalized_tag") {
   throw new Error("SOURCE_FINALITY_MODE must be confirmations or finalized_tag");
@@ -435,6 +443,28 @@ async function sourceBlockStillCanonical(item){
   return {ok:true,finalityMode:sourceFinalityMode,confirmations:confirmations.toString()};
 }
 
+async function destinationReceiptStillFinal(receipt){
+  if(!receipt.blockHash||receipt.blockNumber===null) {
+    return {ok:false,reason:"destination receipt is missing block identity"};
+  }
+  const [block,head]=await Promise.all([
+    destinationClient.getBlock({blockNumber:receipt.blockNumber}),
+    destinationClient.getBlockNumber()
+  ]);
+  if(block.hash?.toLowerCase()!==receipt.blockHash.toLowerCase()) {
+    return {ok:false,reason:"destination receipt block hash is no longer canonical"};
+  }
+  const confirmations=head>=receipt.blockNumber?head-receipt.blockNumber+1n:0n;
+  if(confirmations<BigInt(minDestinationConfirmations)) {
+    return {
+      ok:false,
+      reason:"destination receipt has not reached the configured confirmation depth",
+      confirmations:confirmations.toString()
+    };
+  }
+  return {ok:true,confirmations:confirmations.toString(),blockNumber:receipt.blockNumber.toString()};
+}
+
 async function processFinalizedEvents(){
   let safeHead;
   if(sourceFinalityMode==="finalized_tag") {
@@ -610,11 +640,22 @@ async function relayMessageUnlocked(body){
   if(item.status==="submitted"&&item.destinationTransactionHash){
     try{
       const priorReceipt=await destinationClient.getTransactionReceipt({hash:item.destinationTransactionHash});
+      const finality=await destinationReceiptStillFinal(priorReceipt);
+      if(!finality.ok) {
+        return {
+          messageId:id,
+          status:"submitted",
+          transactionHash:item.destinationTransactionHash,
+          detail:finality.reason,
+          confirmations:finality.confirmations
+        };
+      }
       if(priorReceipt.status==="success"){
         item.status="relayed";
         item.relayedAt=new Date().toISOString();
+        item.destinationConfirmations=finality.confirmations;
         await saveState();
-        return {messageId:id,status:"relayed",transactionHash:item.destinationTransactionHash,blockNumber:priorReceipt.blockNumber.toString()};
+        return {messageId:id,status:"relayed",transactionHash:item.destinationTransactionHash,blockNumber:priorReceipt.blockNumber.toString(),confirmations:finality.confirmations};
       }
       item.status="reverted";
       item.lastRelayError="Previously submitted destination transaction reverted; operator review required";
@@ -683,7 +724,24 @@ async function relayMessageUnlocked(body){
   item.status="submitted";
   item.destinationTransactionHash=hash;
   await saveState();
-  const receipt=await destinationClient.waitForTransactionReceipt({hash});
+  const receipt=await destinationClient.waitForTransactionReceipt({
+    hash,
+    confirmations:minDestinationConfirmations
+  });
+  const destinationFinality=await destinationReceiptStillFinal(receipt);
+  if(!destinationFinality.ok) {
+    item.status="submitted";
+    item.destinationTransactionHash=hash;
+    item.lastRelayError=destinationFinality.reason;
+    await saveState();
+    return {
+      messageId:id,
+      status:"submitted",
+      transactionHash:hash,
+      detail:destinationFinality.reason,
+      confirmations:destinationFinality.confirmations
+    };
+  }
   if(receipt.status!=="success"){
     item.status="reverted";
     item.destinationTransactionHash=hash;
@@ -695,16 +753,17 @@ async function relayMessageUnlocked(body){
   item.status="relayed";
   item.destinationTransactionHash=hash;
   item.relayedAt=new Date().toISOString();
+  item.destinationConfirmations=destinationFinality.confirmations;
   await saveState();
-  log("info","Bridge message relayed",{messageId:id,destinationTransactionHash:hash,blockNumber:receipt.blockNumber.toString()});
-  return {messageId:id,status:"relayed",transactionHash:hash,blockNumber:receipt.blockNumber.toString()};
+  log("info","Bridge message relayed",{messageId:id,destinationTransactionHash:hash,blockNumber:receipt.blockNumber.toString(),destinationConfirmations:destinationFinality.confirmations});
+  return {messageId:id,status:"relayed",transactionHash:hash,blockNumber:receipt.blockNumber.toString(),confirmations:destinationFinality.confirmations};
 }
 
 const server=http.createServer(async(request,response)=>{
   try{
     const url=new URL(request.url||"/","http://localhost");
     if(request.method==="GET"&&url.pathname==="/health"){
-      respond(response,200,{ok:true,sourceChainId:sourceChainId.toString(),destinationChainId:destinationChainId.toString(),sourceFinalityMode,cursor:state.lastScannedBlock,relayEnabled:Boolean(walletClient)});
+      respond(response,200,{ok:true,sourceChainId:sourceChainId.toString(),destinationChainId:destinationChainId.toString(),sourceFinalityMode,minDestinationConfirmations,cursor:state.lastScannedBlock,relayEnabled:Boolean(walletClient)});
       return;
     }
     if(!authorized(request)){respond(response,401,{error:"Unauthorized"});return;}
