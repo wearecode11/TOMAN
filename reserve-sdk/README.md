@@ -69,4 +69,6 @@ Production also requires independent custodian access, threshold signer key cere
 - npm install
 - npm run typecheck
 
+The test suite uses real ECDSA signatures from deterministic test-only private keys and checks quorum tolerance, signer identity, duplicate signers, nonce races, signer revocation, expiry and chain mismatch. These keys are test fixtures only.
+
 The package is a signing/client library, not a custody provider, reconciliation service, signer gateway or payment/bank integration.

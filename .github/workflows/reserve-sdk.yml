@@ -34,6 +34,10 @@ jobs:
         working-directory: reserve-sdk
         run: npm install
 
+      - name: Run reserve SDK tests
+        working-directory: reserve-sdk
+        run: npm test
+
       - name: Type-check reserve SDK
         working-directory: reserve-sdk
         run: npm run typecheck
