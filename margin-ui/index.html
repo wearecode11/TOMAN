@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex,nofollow">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https:; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+  <title>TOMAN Margin</title>
+  <style>
+    :root{color-scheme:dark;font-family:Inter,ui-sans-serif,system-ui;background:#0b1020;color:#e8edf8}
+    *{box-sizing:border-box}body{margin:0;padding:24px 14px 60px}main{max-width:1060px;margin:auto}
+    h1{font-size:28px;margin:0 0 8px}h2{font-size:18px;margin:0 0 12px}p{color:#aab5ca;line-height:1.55}
+    .card{border:1px solid #29334b;border-radius:14px;background:#121a2d;padding:18px;margin:14px 0}
+    .warning{border-color:#805d26;background:#271e12}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+    label{display:block;font-size:13px;color:#b9c5d9;margin:8px 0 5px}
+    input,select{width:100%;min-width:0;border:1px solid #35425e;background:#0b1222;color:#f4f7ff;border-radius:8px;padding:10px 11px;font:inherit}
+    button{border:0;border-radius:9px;padding:10px 14px;font:inherit;font-weight:650;cursor:pointer;background:#86a9f6;color:#07101f;margin:6px 6px 6px 0}
+    button.secondary{background:#283550;color:#e8edf8}button.danger{background:#68352f;color:#fff0eb}button:disabled{opacity:.45;cursor:not-allowed}
+    .row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.pill{border:1px solid #35425e;border-radius:99px;padding:5px 10px;font-size:12px;color:#bfd0ef}
+    .muted,.small{font-size:12px;color:#9eabc2}.dangerText{color:#ffb6a8}.good{color:#8ed6ae}
+    pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto;background:#080d18;border-radius:9px;padding:12px;color:#c8d5eb;font:12px/1.6 ui-monospace,monospace}
+    .wide{grid-column:1/-1}.metric{border:1px solid #35425e;border-radius:10px;padding:12px;background:#0b1222}
+    .metric b{display:block;font-size:20px;margin-top:5px}.mutedLabel{font-size:12px;color:#99aac5}
+    @media(max-width:720px){.grid{grid-template-columns:1fr}body{padding:16px 10px}.card{padding:14px}}
+  </style>
+</head>
+<body>
+<main>
+  <h1>TOMAN Margin</h1>
+  <p>Isolated TOMAN-collateralized synthetic markets. Wallet signing happens locally through MetaMask. The application never requests a seed phrase or private key.</p>
+
+  <section class="card warning">
+    <strong>Development / risk notice</strong>
+    <p class="dangerText">This is an experimental interface, not a production trading venue. Only use a verified deployment after independent contract review. Markets must be explicitly enabled by governance, use a fresh TOMAN-denominated oracle feed, have funded insurance and have an operational liquidation monitor. A market price represents synthetic exposure; this contract does not buy or deliver the referenced asset. Leverage can result in loss of the entire isolated collateral.</p>
+  </section>
+
+  <section class="card">
+    <h2>1. Wallet and verified contracts</h2>
+    <div class="grid">
+      <div><label>Margin engine address</label><input id="engineAddress" placeholder="0x..."></div>
+      <div><label>Canonical TOMAN token address</label><input id="tokenAddress" placeholder="0x..."></div>
+    </div>
+    <div class="row"><button id="connect">Connect MetaMask</button><button id="saveAddresses" class="secondary">Load contract addresses</button><span class="pill" id="network">Wallet not connected</span></div>
+    <p id="wallet" class="small"></p>
+  </section>
+
+  <section class="card">
+    <h2>2. Market and insurance</h2>
+    <div class="grid">
+      <div><label>Market ID (bytes32 from governance configuration)</label><input id="marketId" placeholder="0x + 64 hex characters"></div>
+      <div><label>Market status</label><input id="marketStatus" readonly value="Not loaded"></div>
+      <div class="metric"><span class="mutedLabel">Free insurance (TOMAN)</span><b id="freeInsurance">—</b></div>
+      <div class="metric"><span class="mutedLabel">Reserved insurance (TOMAN)</span><b id="reservedInsurance">—</b></div>
+      <div class="metric"><span class="mutedLabel">Open interest (TOMAN)</span><b id="openInterest">—</b></div>
+      <div class="metric"><span class="mutedLabel">Last market reference price</span><b id="markPrice">—</b></div>
+    </div>
+    <div class="row"><button id="loadMarket">Read market and insurance</button><button id="refreshMarket" class="secondary">Refresh reference / circuit breaker</button></div>
+    <p class="small">Refresh reference is permissionless. A move beyond the market's configured deviation limit trips the circuit breaker; do not use this control casually.</p>
+  </section>
+
+  <section class="card">
+    <h2>3. Open an isolated position</h2>
+    <div class="grid">
+      <div><label>Direction</label><select id="direction"><option value="long">Long</option><option value="short">Short</option></select></div>
+      <div><label>Notional exposure (TOMAN)</label><input id="notional" inputmode="decimal" placeholder="e.g. 1000"></div>
+      <div><label>Gross collateral (TOMAN, includes opening fee)</label><input id="collateral" inputmode="decimal" placeholder="e.g. 250"></div>
+      <div><label>Price limit (TOMAN per base unit, 18 decimals)</label><input id="limitPrice" inputmode="decimal" placeholder="Set a strict execution price bound"></div>
+    </div>
+    <div class="row"><button id="approveOpen">Approve exact collateral and open</button></div>
+    <p class="small">For a long, the current oracle price must be at or below your limit. For a short, it must be at or above your limit. The contract enforces this bound on-chain. The gross collateral must satisfy the market's initial margin plus opening fee, and insurance must cover the maximum-profit reserve.</p>
+  </section>
+
+  <section class="card">
+    <h2>4. Position health and exit</h2>
+    <div class="grid">
+      <div><label>Position ID</label><input id="positionId" inputmode="numeric" placeholder="Position ID from the receipt log"></div>
+      <div><label>Minimum acceptable close payout (TOMAN)</label><input id="minPayout" inputmode="decimal" value="0"></div>
+      <div class="metric"><span class="mutedLabel">Position equity (TOMAN)</span><b id="equity">—</b></div>
+      <div class="metric"><span class="mutedLabel">Maintenance margin (TOMAN)</span><b id="maintenance">—</b></div>
+      <div class="metric"><span class="mutedLabel">Current oracle mark</span><b id="positionMark">—</b></div>
+      <div class="metric"><span class="mutedLabel">Liquidation state</span><b id="liquidationState">—</b></div>
+    </div>
+    <div class="row"><button id="inspectPosition" class="secondary">Read position health</button><button id="closePosition">Close my position</button><button id="liquidatePosition" class="danger">Liquidate (permissionless)</button></div>
+    <p class="small">Closing is restricted to the position owner. Liquidation is permissionless but succeeds only below the configured maintenance threshold and while the oracle is healthy. Emergency pause blocks new exposure; closing and liquidation remain enabled.</p>
+  </section>
+
+  <section class="card">
+    <h2>5. Fund insurance</h2>
+    <div class="grid"><div><label>Insurance contribution (TOMAN)</label><input id="insuranceAmount" inputmode="decimal" placeholder="e.g. 5000"></div></div>
+    <button id="fundInsurance" class="secondary">Approve and contribute TOMAN</button>
+    <p class="small">Insurance contributions are public and irreversible in this implementation. There is no withdrawal path.</p>
+  </section>
+
+  <section class="card"><h2>Activity log</h2><pre id="log">Waiting for wallet connection.</pre></section>
+</main>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
