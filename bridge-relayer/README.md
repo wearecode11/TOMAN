@@ -35,7 +35,9 @@ All endpoints except `GET /health` require `Authorization: Bearer <RELAYER_API_T
 
 A reverted destination transaction is quarantined as `reverted`; it is not automatically retried. Review the revert reason and destination state before explicitly calling `/v1/requeue`.
 
-Requests that mutate one message (approval, relay and requeue) are serialized per message ID in-process, so concurrent API calls cannot race the same local queue record or submit competing relay transactions. This is process-local protection, not distributed locking; run exactly one active instance for a given state file.
+Before broadcasting a destination relay, the service prepares and signs the exact transaction locally, computes its deterministic transaction hash, and persists the hash in the state journal. Only then does it broadcast the serialized signed transaction. If the RPC response is ambiguous or the process stops immediately after broadcast, the exact hash remains pending and the service reconciles that transaction rather than constructing a replacement. A successful finalized receipt is not enough by itself: the relayer also requires exactly one matching `BridgeMessageExecuted` event emitted by the configured destination bridge and confirms `processedMessages` at the configured safe destination block before marking the message relayed.
+
+Requests that mutate one message (approval, relay and requeue) are serialized per message ID in-process. The service also acquires an exclusive STATE_PATH.lock file for its lifetime, preventing another local process using the same state volume from racing the queue. This is local filesystem coordination, not a distributed lease; do not share the state file across hosts or network filesystems. After an unclean termination, verify the recorded PID/process before removing a stale lock.
 
 A source event that cannot be validated or reconciled against the destination contract stops that scan batch before the cursor is advanced. This fail-closed behavior may pause scanning until the RPC/configuration issue is fixed, but it prevents transient destination RPC failures or unexpected event data from being silently skipped.
 
@@ -51,7 +53,7 @@ The process stores a versioned durable JSON cursor and approval queue under `REL
 
 - Confirmation depth is chain-specific. Configure it conservatively with the chain's published finality model. It does not provide fraud proofs, source-state proofs or a cryptographic light client.
 - Validators must not sign until their own independent finality and incident policies pass. The relayer never generates signatures.
-- The process is single-route and single-instance state-file based. Checked read-RPC failover improves availability but is not a quorum or independent consensus check. It is not HA, has no leader election or distributed queue.
+- The process is single-route and single-instance state-file based. The exclusive lock protects one local state volume only; it is not HA, has no leader election or distributed queue. Checked read-RPC failover improves availability but is not a quorum or independent consensus check.
 - Source RPC rollback after a transaction has been relayed remains a bridge-system risk. Production must rely on independently operated validators and a reviewed finality mechanism, not this event watcher alone.
 - No production load, reorg, failover or security tests are included in this development pass; final validation is deferred.
 
