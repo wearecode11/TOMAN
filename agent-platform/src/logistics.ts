@@ -28,6 +28,7 @@ export interface ShipmentTrackingSnapshot {
   shipmentId: string;
   status: ShipmentStatus;
   events: ShipmentTrackingEvent[];
+  organizationId?: string;
 }
 
 export type AppendTrackingResult =
@@ -140,7 +141,7 @@ export function appendShipmentTrackingEvent(
   return {
     outcome: "appended",
     snapshot: {
-      shipmentId: current.shipmentId,
+      ...structuredClone(current),
       status: nextStatus,
       events: [...structuredClone(current.events), event]
     }
