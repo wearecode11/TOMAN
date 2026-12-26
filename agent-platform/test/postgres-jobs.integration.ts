@@ -10,6 +10,7 @@ import { WorkflowService, type WorkflowRecord } from "../src/workflows.ts";
 import type { AgentAuditEvent, Principal } from "../src/types.ts";
 import { pendingApprovalDigest } from "../src/approvals.ts";
 import { OrganizationAccessService } from "../src/organizations.ts";
+import { FleetService } from "../src/fleet.ts";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const encryptionKey = "ab".repeat(32);
@@ -1221,4 +1222,112 @@ test("PostgreSQL shipment event writes revalidate organization membership and sh
   );
   const final = await store.get<typeof snapshot>(tenantId, ownerId, "shipment-tracking", shipmentId);
   assert.equal(final?.status, "booked", "a denied role-revoked write must leave the shipment unchanged");
+});
+
+
+test("PostgreSQL fleet assignment acceptance atomically updates shipment, driver index and audit", {
+  skip: !databaseUrl
+}, async (t) => {
+  if (!databaseUrl) return;
+  const tenantId = "pg-fleet-" + randomUUID();
+  const ownerId = "pg-fleet-owner";
+  const driverId = "pg-fleet-driver";
+  const owner: Principal = {
+    tenantId, subject: ownerId,
+    scopes: ["organizations:create", "organizations:members:write", "fleet:write", "logistics:write"],
+    roles: []
+  };
+  const driver: Principal = {
+    tenantId, subject: driverId,
+    scopes: ["fleet:driver:write", "logistics:driver:write", "logistics:write"],
+    roles: []
+  };
+  const admin = new Pool({ connectionString: databaseUrl, max: 2 });
+  const store = new PostgresAgentStore({
+    connectionString: databaseUrl, encryptionKeyHex: "47".repeat(32)
+  });
+  t.after(async () => {
+    await store.close();
+    await admin.query("DELETE FROM toman_agent_audit WHERE tenant_id=$1", [tenantId]);
+    await admin.query("DELETE FROM toman_agent_records WHERE tenant_id=$1", [tenantId]);
+    await admin.end();
+  });
+  await store.initialize();
+  const organizations = new OrganizationAccessService(store);
+  const fleet = new FleetService(store);
+  const organization = await organizations.create(owner, "PostgreSQL Fleet Dispatch");
+  await organizations.addMember(owner, organization.id, driverId, ["driver"]);
+  const future = (hours: number) => new Date(Date.now() + hours * 60 * 60 * 1000).toISOString();
+  await fleet.registerDriver(driver, organization.id, {
+    subjectId: driverId, licenceExpiresAt: future(24 * 60),
+    licenceEvidenceDigest: "91".repeat(32)
+  });
+  await fleet.reviewDriver(owner, organization.id, driverId, "verified", "92".repeat(32));
+  const vehicle = await fleet.registerVehicle(owner, organization.id, {
+    registrationReference: "pg-fleet-vehicle-reference",
+    vehicleType: "truck", maxPayloadKg: 7000, capabilities: ["refrigerated"],
+    registrationExpiresAt: future(24 * 60), insuranceExpiresAt: future(24 * 60),
+    registrationEvidenceDigest: "93".repeat(32), insuranceEvidenceDigest: "94".repeat(32)
+  });
+  await fleet.reviewVehicle(owner, organization.id, vehicle.vehicleId, "verified", "95".repeat(32));
+
+  const shipmentId = "pg-fleet-shipment-" + randomUUID();
+  const now = new Date().toISOString();
+  const snapshot = { shipmentId, status: "quoted" as const, events: [], organizationId: organization.id };
+  assert.equal(await store.createShipmentTracking(tenantId, ownerId, snapshot, {
+    id: randomUUID(), tenantId, actorId: ownerId, agentId: "pg-fleet-test",
+    eventType: "shipment.created", targetId: shipmentId, outcome: "success", createdAt: now
+  }), true);
+  await store.appendShipmentTrackingEvent(tenantId, ownerId, shipmentId, {
+    id: randomUUID(), shipmentId, source: "operator", sourceId: ownerId,
+    sourceEventId: "pg-fleet-booked", eventType: "shipment.booked", status: "booked",
+    occurredAt: now, receivedAt: now, payloadDigest: "96".repeat(32), verified: true
+  }, {
+    id: randomUUID(), tenantId, actorId: ownerId, agentId: "pg-fleet-test",
+    eventType: "shipment.booked", targetId: shipmentId, outcome: "success", createdAt: now
+  });
+
+  const offer = await fleet.createAssignment(owner, organization.id, {
+    shipmentId, driverSubjectId: driverId, vehicleId: vehicle.vehicleId,
+    pickupAt: future(2), deliveryDueAt: future(8), cargoWeightKg: 1800,
+    requiredCapabilities: ["refrigerated"], freightAmountMinor: 8800000, currencyCode: "IRR"
+  });
+  assert.equal(offer.status, "offered");
+  const accepted = await fleet.respondToAssignment(driver, organization.id, shipmentId, true);
+  assert.equal(accepted.status, "active");
+  const assigned = await store.get<typeof snapshot>(tenantId, ownerId, "shipment-tracking", shipmentId);
+  assert.equal(assigned?.status, "assigned");
+
+  const indexId = createHash("sha256").update([tenantId, driverId, shipmentId].join("\u0000"), "utf8").digest("hex");
+  const index = await store.get<{
+    organizationId: string; shipmentId: string; driverSubjectId: string; assignmentId: string;
+  }>(tenantId, "__toman_fleet_registry__", "fleet-driver-assignment", indexId);
+  assert.equal(index?.assignmentId, offer.id);
+  assert.equal(index?.driverSubjectId, driverId);
+
+  const pickupAt = new Date().toISOString();
+  await store.appendShipmentTrackingEvent(tenantId, ownerId, shipmentId, {
+    id: randomUUID(), shipmentId, source: "driver", sourceId: driverId,
+    sourceEventId: "pg-fleet-driver-pickup", eventType: "shipment.pickup_confirmed",
+    status: "pickup_confirmed", occurredAt: pickupAt, receivedAt: pickupAt,
+    payloadDigest: "97".repeat(32), verified: false
+  }, {
+    id: randomUUID(), tenantId, actorId: driverId, agentId: "pg-fleet-driver",
+    eventType: "shipment.driver_tracking_event", targetId: shipmentId,
+    outcome: "success", createdAt: pickupAt
+  });
+
+  await organizations.updateMember(owner, organization.id, driverId, ["observer"]);
+  await assert.rejects(() => store.appendShipmentTrackingEvent(tenantId, ownerId, shipmentId, {
+    id: randomUUID(), shipmentId, source: "driver", sourceId: driverId,
+    sourceEventId: "pg-fleet-driver-after-revoke", eventType: "shipment.in_transit",
+    status: "in_transit", occurredAt: new Date().toISOString(), receivedAt: new Date().toISOString(),
+    payloadDigest: "98".repeat(32), verified: false
+  }, {
+    id: randomUUID(), tenantId, actorId: driverId, agentId: "pg-fleet-driver",
+    eventType: "shipment.driver_tracking_event", targetId: shipmentId,
+    outcome: "success", createdAt: new Date().toISOString()
+  }), /SHIPMENT_ACCESS_DENIED/);
+  const unchanged = await store.get<typeof snapshot>(tenantId, ownerId, "shipment-tracking", shipmentId);
+  assert.equal(unchanged?.status, "pickup_confirmed");
 });
