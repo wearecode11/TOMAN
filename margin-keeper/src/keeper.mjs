@@ -21,6 +21,7 @@ const ABI = parseAbi([
   "function getPositionHealth(uint256 positionId) view returns (uint256 equityWad,uint256 maintenanceMarginWad,bool liquidatable,uint256 markPriceWad)",
   "function liquidatePosition(uint256 positionId) returns (uint256 ownerPayoutWad)",
   "function refreshMarketPrice(bytes32 marketId) returns (bool accepted)",
+  "function getMarket(bytes32 marketId) view returns (((bytes32 pricePairId,uint16 maxLeverageBps,uint16 maintenanceMarginBps,uint16 tradingFeeBps,uint16 fundingRateBpsPerHour,uint16 liquidatorRewardBps,uint16 maxProfitBps,uint16 maxOracleDeviationBps,uint256 maxOpenInterestWad,bool enabled) config,uint256 openInterestWad,uint256 fundingIndexWad,uint256 lastMarkPriceWad,uint64 fundingUpdatedAt,bool circuitBroken) market)",
   "event PositionLiquidated(uint256 indexed positionId,address indexed trader,address indexed liquidator,uint256 markPriceWad,uint256 liquidatorRewardWad,uint256 ownerPayoutWad)",
   "event MarketPriceRefreshed(bytes32 indexed marketId,uint256 priceWad,uint64 observedAt)",
   "event MarketCircuitBreakerTriggered(bytes32 indexed marketId,uint256 previousPriceWad,uint256 proposedPriceWad,uint256 deviationBps)"
@@ -404,6 +405,24 @@ async function scanAndRefresh() {
         }
       }
       try {
+        const marketSnapshot=await publicClient.readContract({
+          address:engine,abi:ABI,functionName:"getMarket",args:[marketId]
+        });
+        const marketRecord=marketSnapshot&&typeof marketSnapshot==="object"&&"market" in marketSnapshot
+          ? marketSnapshot.market
+          : marketSnapshot;
+        const isCircuitBroken=marketRecord&&typeof marketRecord==="object"&&"circuitBroken" in marketRecord
+          ? marketRecord.circuitBroken
+          : Array.isArray(marketRecord)?marketRecord[5]:undefined;
+        if(typeof isCircuitBroken!=="boolean") {
+          throw new Error("getMarket returned an unexpected result shape; refusing to refresh price");
+        }
+        if(isCircuitBroken) {
+          log("warn","Market reference refresh skipped because its circuit breaker is active; governance review/reset is required",{
+            marketId
+          });
+          continue;
+        }
         const hash=await marketRefreshWalletClient.writeContract({
           address:engine,abi:ABI,functionName:"refreshMarketPrice",args:[marketId]
         });
