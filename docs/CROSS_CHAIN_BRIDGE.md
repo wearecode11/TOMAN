@@ -34,7 +34,7 @@ Message signatures are destination-specific. Validators must not sign until thei
 
 - The canonical token remains the only canonical TOMAN asset. Wrapped TOMAN is a separate ERC-20 representation and must never be treated as reserve backing, canonical governance voting weight, or independently issued TOMAN.
 - The bridge never calls `IssuanceController` and cannot mint canonical TOMAN. Canonical supply is locked before a wrapped representation can be minted.
-- Wrapped mint authority is a one-time bridge binding. The bridge has no generic withdrawal, arbitrary-call or emergency asset-sweep function.
+- Wrapped mint authority is a one-time bridge binding. The wrapped token deliberately exposes no public `burn` or `burnFrom`; only the configured bridge can burn its escrowed balance after `burnToOrigin` emits the return message. The bridge has no generic withdrawal, arbitrary-call or emergency asset-sweep function.
 - Messages bind action, origin/source/destination chain IDs, both bridge addresses, sender, recipient, amount, nonce and expiry. Destination endpoint replay protection is keyed by both the full message and the source/destination peer nonce.
 - Validator signatures are ECDSA EOA signatures and are required in strictly ascending signer-address order. ERC-1271 validator contracts are not supported in this version.
 - Daily limits are enforced independently on each endpoint. They are defense-in-depth limits, not a globally synchronized cross-chain quota.

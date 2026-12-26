@@ -11,7 +11,7 @@ import {EIP712} from "@openzeppelin/contracts/utils/cryptography/EIP712.sol";
 
 interface ITomanWrappedBridgeToken {
     function mint(address to, uint256 amount) external;
-    function burn(uint256 amount) external;
+    function burnBridgeEscrow(uint256 amount) external;
 }
 
 /// @title TomanBridge
@@ -280,7 +280,7 @@ contract TomanBridge is AccessControl, Pausable, ReentrancyGuard, EIP712 {
         _checkTransferLimit(originChainId, route, amount);
         _consumeDailyLimit(originChainId, amount);
         _pullExact(msg.sender, amount);
-        ITomanWrappedBridgeToken(address(asset)).burn(amount);
+        ITomanWrappedBridgeToken(address(asset)).burnBridgeEscrow(amount);
 
         BridgeMessage memory message = _newOutboundMessage(
             BURN_AND_RELEASE,
