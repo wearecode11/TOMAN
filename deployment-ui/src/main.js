@@ -12,7 +12,7 @@ const CHAIN_ID = 505n;
 const CHAIN_HEX = "0x1f9";
 const RPC_URL = "https://rpc.dotone.online";
 const EXPLORER_URL = "https://dotscan.one";
-const STORAGE_KEY = "toman-dotone-deployment-v5";
+const STORAGE_KEY = "toman-dotone-deployment-v6";
 const MARKET_ADDRESS_FIELDS = {
   factory: "dotOneV3Factory",
   positionManager: "dotOneV3PositionManager",
@@ -28,6 +28,10 @@ const ZERO = ZeroAddress;
 const $ = (id) => document.getElementById(id);
 const roleFields = {
   reserveAttestor: "reserveAttestor",
+  reserveAttestor2: "reserveAttestor2",
+  reserveAttestor3: "reserveAttestor3",
+  reserveAttestor4: "reserveAttestor4",
+  reserveAttestor5: "reserveAttestor5",
   issuerOperator: "issuerOperator",
   redemptionOperator: "redemptionOperator",
   redemptionSigner2: "redemptionSigner2",
@@ -63,9 +67,9 @@ function loadState() {
     return {};
   }
 
-  // v4 adds the V3 market registry and governed LP vault. Never ignore an older
-  // deployment record: doing so could create a second TOMAN system on the same chain.
-  for (const legacyKey of ["toman-dotone-deployment-v4", "toman-dotone-deployment-v3", "toman-dotone-deployment-v2"]) {
+  // v6 adds quorum-backed, timestamp-bound reserve attestations. Never ignore an older
+  // deployment record: an earlier single-attestor ReserveRegistry cannot be upgraded in place.
+  for (const legacyKey of ["toman-dotone-deployment-v5", "toman-dotone-deployment-v4", "toman-dotone-deployment-v3", "toman-dotone-deployment-v2"]) {
     const legacy = localStorage.getItem(legacyKey);
     if (!legacy) continue;
     try {
@@ -118,7 +122,7 @@ function readRoles() {
     roles[key] = normalizeAddress($(id).value.trim(), id.toUpperCase());
   }
   const lower = Object.values(roles).map((a) => a.toLowerCase());
-  if (new Set(lower).size !== lower.length) throw new Error("All thirteen operational, redemption and emergency-signer addresses must be different.");
+  if (new Set(lower).size !== lower.length) throw new Error("All seventeen operational and threshold-signer addresses must be different.");
   for (const address of Object.values(roles)) {
     if (address.toLowerCase() === deployer.toLowerCase()) {
       throw new Error("The deployer wallet cannot also hold an operational role.");
@@ -296,7 +300,7 @@ async function preflight() {
   const balance = await provider.getBalance(deployer);
   $("balance").value = formatEther(balance) + " DOTO";
   const names = [
-    "TomanToken", "TomanEmergencyCouncil", "ReserveRegistry", "IssuanceController", "RedemptionController",
+    "TomanToken", "TomanEmergencyCouncil", "ReserveRegistry", "ReserveAttestationController", "IssuanceController", "RedemptionController",
     "TomanTimelock", "IdentityRegistry", "HolderAssembly", "CoalitionManager", "DualChamberGovernor",
     "OracleRegistry", "TomanPriceOracle", "TomanMarketRegistry", "TomanGovernedLiquidityVault", "TradeFactory",
     "TomanMarginEngine"
@@ -311,6 +315,11 @@ async function preflight() {
     v3Validation.feeInfo.map((item) => item.fee + "/" + item.tickSpacing).join(", ") + ".");
 
   const thresholdSigners = [
+    state.roles.reserveAttestor,
+    state.roles.reserveAttestor2,
+    state.roles.reserveAttestor3,
+    state.roles.reserveAttestor4,
+    state.roles.reserveAttestor5,
     state.roles.redemptionOperator,
     state.roles.redemptionSigner2,
     state.roles.redemptionSigner3,
@@ -329,7 +338,7 @@ async function preflight() {
     }
   }
 
-  log("Preflight passed: chain ID, deployer account, thirteen unique role/signing wallets, three live DotOne V3 contracts, sixteen artifacts and ten EOA threshold signers are present.");
+  log("Preflight passed: chain ID, deployer account, seventeen unique role/signing wallets, three live DotOne V3 contracts, seventeen artifacts and fifteen EOA threshold signers are present.");
   log("DOTO balance: " + formatEther(balance) + ". Exact cost depends on live gas and bytecode; this tool does not promise that a fixed balance is sufficient.");
   return { roles: state.roles, balance };
 }
@@ -483,7 +492,32 @@ async function deployCore() {
     state.roles.emergencySigner5
   ];
   const emergencyCouncil = await deployOne("TomanEmergencyCouncil", [deployer, token, emergencySigners]);
-  const reserves = await deployOne("ReserveRegistry", [deployer, token, state.roles.reserveAttestor]);
+  const reserves = await deployOne("ReserveRegistry", [deployer, token, deployer]);
+  const reserveSigners = [
+    state.roles.reserveAttestor,
+    state.roles.reserveAttestor2,
+    state.roles.reserveAttestor3,
+    state.roles.reserveAttestor4,
+    state.roles.reserveAttestor5
+  ];
+  const reserveAttestationController = await deployOne(
+    "ReserveAttestationController",
+    [deployer, reserves, reserveSigners, 3]
+  );
+  const reserveRegistry = await contractAt("ReserveRegistry", reserves);
+  const reserveAttestorRole = await reserveRegistry.ATTESTOR_ROLE();
+  await sendContractTx(
+    reserveRegistry,
+    "grantRole",
+    [reserveAttestorRole, reserveAttestationController],
+    "Grant ReserveRegistry attestation role to 3-of-5 controller"
+  );
+  await sendContractTx(
+    reserveRegistry,
+    "renounceRole",
+    [reserveAttestorRole, deployer],
+    "Remove temporary single-attestor bootstrap role"
+  );
   await deployOne("IssuanceController", [deployer, token, reserves, state.roles.issuerOperator]);
   const settlementSigners = [
     state.roles.redemptionOperator,
@@ -517,7 +551,7 @@ async function deployCore() {
     state.marketContracts.positionManager
   ]);
 
-  log("All sixteen TOMAN, oracle, governance, market, commerce and margin contracts are deployed. TradeFactory creates isolated TOMAN-only escrow clones. Margin markets remain disabled until Timelock configures fresh TOMAN-denominated oracle pairs, insurance is funded and a keeper is operational.");
+  log("All seventeen TOMAN, reserve-attestation, oracle, governance, market, commerce and margin contracts are deployed. TradeFactory creates isolated TOMAN-only escrow clones. Margin markets remain disabled until Timelock configures fresh TOMAN-denominated oracle pairs, insurance is funded and a keeper is operational.");
 
 }
 
@@ -547,7 +581,7 @@ async function configureSystem() {
   await ensureWallet();
   const a = state.addresses || {};
   const required = [
-    "TomanToken", "TomanEmergencyCouncil", "ReserveRegistry", "IssuanceController", "RedemptionController",
+    "TomanToken", "TomanEmergencyCouncil", "ReserveRegistry", "ReserveAttestationController", "IssuanceController", "RedemptionController",
     "TomanTimelock", "IdentityRegistry", "HolderAssembly", "CoalitionManager", "DualChamberGovernor",
     "OracleRegistry", "TomanPriceOracle", "TomanMarketRegistry", "TomanGovernedLiquidityVault", "TradeFactory"
   ];
@@ -560,6 +594,7 @@ async function configureSystem() {
   const token = await contractAt("TomanToken", a.TomanToken);
   const emergencyCouncil = await contractAt("TomanEmergencyCouncil", a.TomanEmergencyCouncil);
   const reserves = await contractAt("ReserveRegistry", a.ReserveRegistry);
+  const reserveAttestationController = await contractAt("ReserveAttestationController", a.ReserveAttestationController);
   const issuance = await contractAt("IssuanceController", a.IssuanceController);
   const redemption = await contractAt("RedemptionController", a.RedemptionController);
   const timelock = await contractAt("TomanTimelock", a.TomanTimelock);
@@ -584,6 +619,9 @@ async function configureSystem() {
 
   const redemptionRole = await reserves.REDEMPTION_CONTROLLER_ROLE();
   await ensureRole(reserves, redemptionRole, a.RedemptionController, "RedemptionController role on ReserveRegistry");
+  const attestorRole = await reserves.ATTESTOR_ROLE();
+  await ensureRole(reserves, attestorRole, a.ReserveAttestationController, "ReserveAttestationController 3-of-5 role on ReserveRegistry");
+  await renounceIfHeld(reserves, attestorRole, deployer, "temporary ReserveRegistry single-attestor role");
   await ensureRole(token, await token.FROZEN_REFUND_ROLE(), a.RedemptionController, "RedemptionController frozen-recipient refund role");
 
   const holderNow = await identities.holderAssembly();
@@ -613,6 +651,7 @@ async function configureSystem() {
     ["TomanToken", token],
     ["TomanEmergencyCouncil", emergencyCouncil],
     ["ReserveRegistry", reserves],
+    ["ReserveAttestationController", reserveAttestationController],
     ["IssuanceController", issuance],
     ["RedemptionController", redemption],
     ["OracleRegistry", oracleRegistry],
@@ -638,7 +677,7 @@ async function verifySystem() {
   const a = state.addresses || {};
   const r = state.roles || readRoles();
   const required = [
-    "TomanToken", "TomanEmergencyCouncil", "ReserveRegistry", "IssuanceController", "RedemptionController",
+    "TomanToken", "TomanEmergencyCouncil", "ReserveRegistry", "ReserveAttestationController", "IssuanceController", "RedemptionController",
     "TomanTimelock", "OracleRegistry", "TomanPriceOracle", "IdentityRegistry", "HolderAssembly",
     "CoalitionManager", "DualChamberGovernor", "TomanMarketRegistry", "TomanGovernedLiquidityVault", "TradeFactory",
     "TomanMarginEngine"
@@ -652,6 +691,7 @@ async function verifySystem() {
   const token = await contractAt("TomanToken", a.TomanToken, provider);
   const emergencyCouncil = await contractAt("TomanEmergencyCouncil", a.TomanEmergencyCouncil, provider);
   const reserves = await contractAt("ReserveRegistry", a.ReserveRegistry, provider);
+  const reserveAttestationController = await contractAt("ReserveAttestationController", a.ReserveAttestationController, provider);
   const issuance = await contractAt("IssuanceController", a.IssuanceController, provider);
   const redemption = await contractAt("RedemptionController", a.RedemptionController, provider);
   const timelock = await contractAt("TomanTimelock", a.TomanTimelock, provider);
@@ -791,7 +831,30 @@ async function verifySystem() {
   if (await token.hasRole(pauserRole, deployer) || await token.hasRole(unpauserRole, deployer)) {
     throw new Error("Deployer still holds a direct pause/unpause role.");
   }
-  if (!(await reserves.hasRole(await reserves.ATTESTOR_ROLE(), r.reserveAttestor))) throw new Error("RESERVE_ATTESTOR role address mismatch.");
+  const attestorRole = await reserves.ATTESTOR_ROLE();
+  eq(await reserveAttestationController.reserves(), a.ReserveRegistry, "ReserveAttestationController ReserveRegistry");
+  eq(await reserveAttestationController.signatureThreshold(), 3n, "Reserve attestation signature threshold");
+  eq(await reserveAttestationController.signerCount(), 5n, "Reserve attestation signer count");
+  if (!(await reserves.hasRole(attestorRole, a.ReserveAttestationController))) throw new Error("ReserveAttestationController ATTESTOR_ROLE is missing.");
+  if (await reserves.hasRole(attestorRole, deployer)) throw new Error("Deployer still has the direct reserve attestor role.");
+  if (await reserves.hasRole(attestorRole, r.reserveAttestor) ||
+      await reserves.hasRole(attestorRole, r.reserveAttestor2) ||
+      await reserves.hasRole(attestorRole, r.reserveAttestor3) ||
+      await reserves.hasRole(attestorRole, r.reserveAttestor4) ||
+      await reserves.hasRole(attestorRole, r.reserveAttestor5)) {
+    throw new Error("A reserve signer still has direct ATTESTOR_ROLE; all reserve reports must pass through the quorum controller.");
+  }
+  for (const reserveSigner of [r.reserveAttestor, r.reserveAttestor2, r.reserveAttestor3, r.reserveAttestor4, r.reserveAttestor5]) {
+    if (!(await reserveAttestationController.reserveSigners(reserveSigner))) {
+      throw new Error("Reserve attestation signer is not configured: " + reserveSigner);
+    }
+  }
+  if (!(await reserveAttestationController.hasRole(admin, a.TomanTimelock))) {
+    throw new Error("ReserveAttestationController admin is not held by Timelock.");
+  }
+  if (await reserveAttestationController.hasRole(admin, deployer)) {
+    throw new Error("Deployer still has ReserveAttestationController admin.");
+  }
   if (!(await issuance.hasRole(await issuance.ISSUER_ROLE(), r.issuerOperator))) throw new Error("ISSUER_OPERATOR role address mismatch.");
   const settlementSigners = [
     r.redemptionOperator,
