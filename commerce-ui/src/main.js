@@ -7,18 +7,21 @@ const CHAIN_ID = 505n;
 const FACTORY_ABI = [
   "function nextTradeId() view returns (uint256)",
   "function tradeEscrow(uint256) view returns (address)",
-  "function tradeAgreementDigest(uint256,address,(address seller,address arbitrator,address deliveryAttestor,uint128 totalAmount,uint64 fundingDeadline,uint64 refundAfter,bytes32 agreementHash,uint128[] milestoneAmounts,uint64 signatureDeadline)) view returns (bytes32)",
-  "function createTrade((address seller,address arbitrator,address deliveryAttestor,uint128 totalAmount,uint64 fundingDeadline,uint64 refundAfter,bytes32 agreementHash,uint128[] milestoneAmounts,uint64 signatureDeadline),bytes) returns (uint256,address)"
+  "function tradeAgreementDigest(uint256,address,(address seller,address arbitrator,address deliveryAttestor,uint128 totalAmount,uint64 fundingDeadline,uint64 refundAfter,bytes32 agreementHash,uint128[] milestoneAmounts,address[] deliveryReviewers,uint8 deliveryReviewQuorum,uint64 signatureDeadline)) view returns (bytes32)",
+  "function createTrade((address seller,address arbitrator,address deliveryAttestor,uint128 totalAmount,uint64 fundingDeadline,uint64 refundAfter,bytes32 agreementHash,uint128[] milestoneAmounts,address[] deliveryReviewers,uint8 deliveryReviewQuorum,uint64 signatureDeadline),bytes) returns (uint256,address)"
 ];
 const ESCROW_ABI = [
   "function buyer() view returns (address)", "function seller() view returns (address)",
   "function arbitrator() view returns (address)", "function deliveryAttestor() view returns (address)",
+  "function deliveryReviewQuorum() view returns (uint8)", "function deliveryReviewerCount() view returns (uint256)",
+  "function deliveryReviewer(uint256) view returns (address)",
+  "function deliveryReviewDigest(uint256,bytes32,bytes32,address,uint64,uint64) view returns (bytes32)",
   "function tomanToken() view returns (address)", "function totalAmount() view returns (uint128)",
   "function totalFunded() view returns (uint128)", "function remainingBalance() view returns (uint128)",
   "function fundingDeadline() view returns (uint64)", "function refundAfter() view returns (uint64)",
   "function state() view returns (uint8)", "function milestoneCount() view returns (uint256)",
   "function milestone(uint256) view returns (tuple(uint128 amount,uint64 releaseAt,bytes32 deliveryEvidenceHash,bytes32 deliveryAttestationDigest,uint64 deliveredAt,bytes32 buyerConfirmationHash,uint8 status,bool buyerConfirmed))",
-  "function fund()", "function requestMilestoneRelease(uint256,bytes32,uint64,uint64,bytes)",
+  "function fund()", "function requestMilestoneRelease(uint256,bytes32,uint64,uint64,bytes,address[],bytes[])",
   "function confirmMilestoneDelivery(uint256,bytes32)", "function finalizeMilestoneRelease(uint256)",
   "function raiseDispute(bytes32)", "function resolveDispute(uint128,uint128,bytes32)",
   "function finalizeDisputeResolution()", "function requestRefund(bytes32)",
@@ -32,6 +35,7 @@ const TRADE_TYPES = {
     { name:"deliveryAttestor",type:"address" },{ name:"totalAmount",type:"uint128" },
     { name:"fundingDeadline",type:"uint64" },{ name:"refundAfter",type:"uint64" },
     { name:"agreementHash",type:"bytes32" },{ name:"milestoneAmountsHash",type:"bytes32" },
+    { name:"deliveryReviewersHash",type:"bytes32" },{ name:"deliveryReviewQuorum",type:"uint8" },
     { name:"signatureDeadline",type:"uint64" }
   ]
 };
@@ -39,6 +43,13 @@ const DELIVERY_TYPES = {
   DeliveryAttestation: [
     {name:"tradeId",type:"uint256"},{name:"milestoneId",type:"uint256"},
     {name:"evidenceHash",type:"bytes32"},{name:"deliveredAt",type:"uint64"},{name:"validUntil",type:"uint64"}
+  ]
+};
+const DELIVERY_REVIEW_TYPES = {
+  DeliveryReview: [
+    {name:"tradeId",type:"uint256"},{name:"milestoneId",type:"uint256"},
+    {name:"evidenceHash",type:"bytes32"},{name:"attestationDigest",type:"bytes32"},
+    {name:"reviewer",type:"address"},{name:"deliveredAt",type:"uint64"},{name:"validUntil",type:"uint64"}
   ]
 };
 const CASE_REGISTRATION_TYPES = {
@@ -74,7 +85,7 @@ const EVIDENCE_TYPES = {
     {name:"contentTypeHash",type:"bytes32"},{name:"deadline",type:"uint64"},{name:"nonce",type:"uint256"}
   ]
 };
-let provider, signer, account, loadedTrade, loadedEscrow, loadedDocket;
+let provider, signer, account, loadedTrade, loadedEscrow, loadedDocket, loadedReviewers = [], loadedReviewQuorum = 0;
 const $ = (id) => document.getElementById(id);
 function log(message) { $("log").textContent += "\n" + message; $("log").scrollTop = $("log").scrollHeight; }
 function fail(error) { const message = error?.shortMessage || error?.reason || error?.message || String(error); log("ERROR: " + message); }
@@ -133,12 +144,25 @@ async function buildTerms() {
   const arbitrator = getAddress($("arbitrator").value.trim());
   const deliveryAttestor = getAddress($("attestor").value.trim());
   const buyer = getAddress($("buyer").value.trim());
+  const deliveryReviewers = $("deliveryReviewers").value.split(/[\s,;]+/).map((value) => value.trim()).filter(Boolean).map(getAddress);
+  const deliveryReviewQuorum = Number($("deliveryReviewQuorum").value);
+  if (deliveryReviewers.length < 1 || deliveryReviewers.length > 5 ||
+      new Set(deliveryReviewers.map((value) => value.toLowerCase())).size !== deliveryReviewers.length) {
+    throw new Error("Define 1 to 5 unique independent delivery reviewers.");
+  }
+  if (!Number.isInteger(deliveryReviewQuorum) || deliveryReviewQuorum < 1 || deliveryReviewQuorum > deliveryReviewers.length) {
+    throw new Error("Reviewer quorum must be between 1 and the number of configured reviewers.");
+  }
   const totalAmount = parseAmount($("amount").value);
   const milestoneAmounts = $("milestones").value.split(",").map((x) => parseAmount(x));
   if (!milestoneAmounts.length || milestoneAmounts.length > 32) throw new Error("Define 1 to 32 milestones.");
   if (milestoneAmounts.reduce((a,b) => a+b, 0n) !== totalAmount) throw new Error("Milestone total must equal the trade total.");
-  if (new Set([buyer,seller,arbitrator,deliveryAttestor].map(x => x.toLowerCase())).size !== 4) {
+  const independentParties = new Set([buyer,seller,arbitrator,deliveryAttestor].map(x => x.toLowerCase()));
+  if (independentParties.size !== 4) {
     throw new Error("Buyer, seller, arbitrator and delivery attestor must be four distinct addresses.");
+  }
+  if (deliveryReviewers.some((reviewer) => independentParties.has(reviewer.toLowerCase()))) {
+    throw new Error("Delivery reviewers must be separate from buyer, seller, arbitrator and attestor.");
   }
   const now = Math.floor(Date.now()/1000);
   const fundingDays = Number($("fundingDays").value);
@@ -153,8 +177,8 @@ async function buildTerms() {
   const ref = $("agreementRef").value.trim();
   if (!ref) throw new Error("Agreement reference is required.");
   const agreementHash = hashBytes(toUtf8Bytes(ref));
-  return { seller, arbitrator, deliveryAttestor, totalAmount, fundingDeadline, refundAfter,
-    agreementHash, milestoneAmounts, signatureDeadline, buyer };
+  return { seller, arbitrator, deliveryAttestor, deliveryReviewers, deliveryReviewQuorum,
+    totalAmount, fundingDeadline, refundAfter, agreementHash, milestoneAmounts, signatureDeadline, buyer };
 }
 async function signTerms() {
   await requireWallet();
@@ -165,14 +189,18 @@ async function signTerms() {
   const network = await provider.getNetwork();
   const coder = AbiCoder.defaultAbiCoder();
   const milestoneAmountsHash = keccak256(coder.encode(["uint128[]"], [terms.milestoneAmounts]));
+  const deliveryReviewersHash = keccak256(coder.encode(["address[]"], [terms.deliveryReviewers]));
   const domain = { name:"TOMAN Trade Factory", version:"1", chainId:Number(network.chainId), verifyingContract:getFactoryAddress() };
   const message = { tradeId, buyer:terms.buyer, seller:terms.seller, arbitrator:terms.arbitrator,
     deliveryAttestor:terms.deliveryAttestor, totalAmount:terms.totalAmount, fundingDeadline:terms.fundingDeadline,
-    refundAfter:terms.refundAfter, agreementHash:terms.agreementHash, milestoneAmountsHash, signatureDeadline:terms.signatureDeadline };
+    refundAfter:terms.refundAfter, agreementHash:terms.agreementHash, milestoneAmountsHash,
+    deliveryReviewersHash, deliveryReviewQuorum:terms.deliveryReviewQuorum, signatureDeadline:terms.signatureDeadline };
   const digest = await factory.tradeAgreementDigest(tradeId, terms.buyer, {
     seller:terms.seller, arbitrator:terms.arbitrator, deliveryAttestor:terms.deliveryAttestor,
     totalAmount:terms.totalAmount, fundingDeadline:terms.fundingDeadline, refundAfter:terms.refundAfter,
-    agreementHash:terms.agreementHash, milestoneAmounts:terms.milestoneAmounts, signatureDeadline:terms.signatureDeadline
+    agreementHash:terms.agreementHash, milestoneAmounts:terms.milestoneAmounts,
+    deliveryReviewers:terms.deliveryReviewers, deliveryReviewQuorum:terms.deliveryReviewQuorum,
+    signatureDeadline:terms.signatureDeadline
   });
   const signature = await signer.signTypedData(domain, TRADE_TYPES, message);
   $("sellerSignature").value = signature;
@@ -188,7 +216,9 @@ async function createTrade() {
   const value = {
     seller:terms.seller, arbitrator:terms.arbitrator, deliveryAttestor:terms.deliveryAttestor,
     totalAmount:terms.totalAmount, fundingDeadline:terms.fundingDeadline, refundAfter:terms.refundAfter,
-    agreementHash:terms.agreementHash, milestoneAmounts:terms.milestoneAmounts, signatureDeadline:terms.signatureDeadline
+    agreementHash:terms.agreementHash, milestoneAmounts:terms.milestoneAmounts,
+    deliveryReviewers:terms.deliveryReviewers, deliveryReviewQuorum:terms.deliveryReviewQuorum,
+    signatureDeadline:terms.signatureDeadline
   };
   const tx = await factory.createTrade(value, signature);
   log("Trade creation transaction " + tx.hash);
@@ -209,14 +239,19 @@ async function loadTrade() {
   loadedEscrow = getAddress(escrowAddress);
   $("tradeId").value = id;
   const c = escrowContract();
-  const [buyer,seller,arbitrator,attestor,token,amount,funded,remaining,fundingDeadline,refundAfter,state,count] = await Promise.all([
+  const [buyer,seller,arbitrator,attestor,token,amount,funded,remaining,fundingDeadline,refundAfter,state,count,reviewQuorum,reviewerCount] = await Promise.all([
     c.buyer(),c.seller(),c.arbitrator(),c.deliveryAttestor(),c.tomanToken(),c.totalAmount(),
-    c.totalFunded(),c.remainingBalance(),c.fundingDeadline(),c.refundAfter(),c.state(),c.milestoneCount()
+    c.totalFunded(),c.remainingBalance(),c.fundingDeadline(),c.refundAfter(),c.state(),c.milestoneCount(),
+    c.deliveryReviewQuorum(),c.deliveryReviewerCount()
   ]);
+  loadedReviewQuorum = Number(reviewQuorum);
+  loadedReviewers = await Promise.all(Array.from({length:Number(reviewerCount)},(_,index)=>c.deliveryReviewer(index)));
   let text = "Trade ID: " + id + "\nEscrow: " + loadedEscrow + "\nState: " +
     ["Uninitialized","Created","Funded","InProgress","Disputed","Settled","Refunded","Resolved","Cancelled"][Number(state)] +
     "\nBuyer: " + buyer + "\nSeller: " + seller + "\nArbitrator: " + arbitrator +
-    "\nDelivery attestor: " + attestor + "\nTOMAN token: " + token +
+    "\nDelivery attestor: " + attestor +
+    "\nDelivery reviewers: " + loadedReviewers.join(", ") + "\nReviewer quorum: " + loadedReviewQuorum +
+    "\nTOMAN token: " + token +
     "\nTotal: " + formatUnits(amount,18) + "\nFunded: " + formatUnits(funded,18) +
     "\nRemaining: " + formatUnits(remaining,18) + "\nFunding deadline: " + new Date(Number(fundingDeadline)*1000).toISOString() +
     "\nRefund after: " + new Date(Number(refundAfter)*1000).toISOString();
@@ -350,24 +385,87 @@ async function signDelivery() {
   log("Delivery attestation signed for trade " + loadedTrade + ", milestone " + milestoneId.toString() + ".");
 }
 
-async function verifyDelivery() {
-  if (!loadedTrade) throw new Error("Load a trade first.");
+function parseReviewerSignatures() {
+  let parsed;
+  try { parsed = JSON.parse($("reviewerSignatures").value || "[]"); }
+  catch { throw new Error("Reviewer signatures must be valid JSON."); }
+  if (!Array.isArray(parsed)) throw new Error("Reviewer signatures must be a JSON array.");
+  return parsed.map((item) => {
+    if (!item || typeof item.reviewer !== "string" || typeof item.signature !== "string" ||
+        !isAddress(item.reviewer) || !/^0x[0-9a-fA-F]{130}$/.test(item.signature)) {
+      throw new Error("Each reviewer entry must contain a wallet address and a 65-byte EIP-712 signature.");
+    }
+    return { reviewer:getAddress(item.reviewer), signature:item.signature };
+  });
+}
+async function signDeliveryReview() {
+  await requireWallet();
+  if (!loadedTrade || !loadedEscrow) throw new Error("Load a trade first.");
+  if (!$("reviewAcknowledgement").checked) {
+    throw new Error("Confirm that you downloaded and independently inspected the encrypted evidence before signing.");
+  }
+  const evidenceId = $("evidenceId").value.trim();
+  if (!evidenceId) throw new Error("Encrypted evidence ID is required.");
+  const c = escrowContract();
+  if (!loadedReviewers.some((reviewer) => reviewer.toLowerCase() === account.toLowerCase())) {
+    throw new Error("Connected wallet is not one of the delivery reviewers fixed in the signed agreement.");
+  }
+  if ([await c.buyer(),await c.seller(),await c.arbitrator(),await c.deliveryAttestor()]
+      .some((value) => value.toLowerCase() === account.toLowerCase())) {
+    throw new Error("Reviewer wallet must be separate from buyer, seller, arbitrator and delivery attestor.");
+  }
+  const evidenceHash = $("evidenceHash").value.trim();
+  if (!/^0x[0-9a-fA-F]{64}$/.test(evidenceHash)) throw new Error("A valid evidence hash is required.");
   const milestoneId = BigInt($("evidenceMilestone").value);
+  const deliveredAt = BigInt($("deliveredAt").value.trim());
+  const validUntil = BigInt($("validUntil").value.trim());
+  const now = BigInt(Math.floor(Date.now()/1000));
+  if (deliveredAt > now || now-deliveredAt > 30n*24n*60n*60n ||
+      validUntil < now || validUntil > now+7n*24n*60n*60n) {
+    throw new Error("Delivery time or signature expiry is outside the permitted window.");
+  }
+  const currentReviews = parseReviewerSignatures();
+  if (currentReviews.some((item) => item.reviewer.toLowerCase() === account.toLowerCase())) {
+    throw new Error("This reviewer has already signed.");
+  }
+  if (currentReviews.length >= loadedReviewers.length) throw new Error("All configured reviewer slots are filled.");
+  const attestationDigest = await c.deliveryAttestationDigest(milestoneId,evidenceHash,deliveredAt,validUntil);
+  const network = await provider.getNetwork();
+  const domain = { name:"TOMAN Trade Escrow",version:"1",chainId:Number(network.chainId),verifyingContract:loadedEscrow };
+  const signed = await signer.signTypedData(domain,DELIVERY_REVIEW_TYPES,{
+    tradeId:BigInt(loadedTrade),milestoneId,evidenceHash,attestationDigest,
+    reviewer:account,deliveredAt,validUntil
+  });
+  currentReviews.push({reviewer:account,signature:signed});
+  $("reviewerSignatures").value = JSON.stringify(currentReviews,null,2);
+  log("Independent delivery review signed by " + account + ". Collected " +
+    currentReviews.length + "/" + loadedReviewQuorum + " required approvals.");
+}
+async function verifyDelivery() {
+  if (!loadedTrade || !loadedEscrow) throw new Error("Load a trade first.");
+  const milestoneId = BigInt($("evidenceMilestone").value);
+  const evidenceId = $("evidenceId").value.trim();
   const evidenceHash = $("evidenceHash").value.trim();
   const deliveredAt = BigInt($("deliveredAt").value.trim());
   const validUntil = BigInt($("validUntil").value.trim());
   const attestorSignature = $("attestorSignature").value.trim();
+  const reviewerSignatures = parseReviewerSignatures();
+  if (reviewerSignatures.length < loadedReviewQuorum) {
+    throw new Error("Independent reviewer quorum not met: " + reviewerSignatures.length + "/" + loadedReviewQuorum);
+  }
   const response = await fetch(getApiUrl()+"/v1/delivery/verify", {
     method:"POST", headers:{"content-type":"application/json"},
     body:JSON.stringify({
-      tradeId:loadedTrade,milestoneId:milestoneId.toString(),evidenceHash,
-      deliveredAt:deliveredAt.toString(),validUntil:validUntil.toString(),signature:attestorSignature
+      tradeId:loadedTrade,milestoneId:milestoneId.toString(),evidenceId,evidenceHash,
+      deliveredAt:deliveredAt.toString(),validUntil:validUntil.toString(),signature:attestorSignature,
+      reviewerSignatures
     })
   });
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error || "Delivery attestation not verified.");
+  if (!response.ok) throw new Error(result.error || "Independent delivery and reviewer signatures not verified.");
   $("tradeSummary").textContent = JSON.stringify(result,null,2);
-  log("Independent delivery attestor signature verified. The API does not independently prove physical delivery.");
+  log("Verified encrypted evidence binding, attestor signature and " + result.reviewers.length +
+    " independent reviewer signatures. This does not independently sense physical delivery.");
 }
 async function requestRelease() {
   await requireWallet();
@@ -377,10 +475,18 @@ async function requestRelease() {
   const evidenceHash = $("evidenceHash").value.trim();
   const deliveredAt = BigInt($("deliveredAt").value.trim());
   const validUntil = BigInt($("validUntil").value.trim());
+  const evidenceId = $("evidenceId").value.trim();
   const sig = $("attestorSignature").value.trim();
+  const reviewerSignatures = parseReviewerSignatures();
   if (!/^0x[0-9a-fA-F]{130}$/.test(sig)) throw new Error("Paste the delivery attestor EIP-712 signature.");
-  const tx = await c.requestMilestoneRelease(id,evidenceHash,deliveredAt,validUntil,sig);
-  log("Milestone release requested " + tx.hash);
+  if (reviewerSignatures.length < loadedReviewQuorum) throw new Error("Independent reviewer quorum not met.");
+  await verifyDelivery();
+  const tx = await c.requestMilestoneRelease(
+    id,evidenceHash,deliveredAt,validUntil,sig,
+    reviewerSignatures.map((item) => item.reviewer),
+    reviewerSignatures.map((item) => item.signature)
+  );
+  log("Milestone release requested " + tx.hash + " with evidence " + evidenceId + ".");
   await tx.wait();
   await loadTrade();
 }
