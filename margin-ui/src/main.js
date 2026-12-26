@@ -5,7 +5,11 @@ import {
   getAddress,
   isAddress,
   parseUnits,
-  ZeroAddress
+  ZeroAddress,
+  TypedDataEncoder,
+  verifyTypedData,
+  keccak256,
+  toUtf8Bytes
 } from "ethers";
 
 const CHAIN_ID = 505n;
@@ -473,7 +477,8 @@ async function submitEmergencyAction() {
 
 function saveAddresses() {
   const e=engineAddress(),t=tokenAddress();
-  localStorage.setItem("toman-margin-addresses",JSON.stringify({engine:e,token:t}));
+  const council=$("councilAddress").value.trim();
+  localStorage.setItem("toman-margin-addresses",JSON.stringify({engine:e,token:t,council}));
   log("Contract addresses saved locally in this browser.");
 }
 $("connect").addEventListener("click",()=>run(connect));
@@ -495,6 +500,7 @@ try {
   if(saved?.engine&&saved?.token) {
     $("engineAddress").value=saved.engine;
     $("tokenAddress").value=saved.token;
+    if(saved.council) $("councilAddress").value=saved.council;
   }
 } catch {}
 if(window.ethereum?.on) {
