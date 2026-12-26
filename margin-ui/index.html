@@ -91,6 +91,21 @@
     <p class="small">Insurance contributions are public and irreversible in this implementation. There is no withdrawal path.</p>
   </section>
 
+  <section class="card warning">
+    <h2>6. Emergency Council — 3-of-5 settlement override</h2>
+    <p class="dangerText">Use only after the market circuit breaker has tripped and the normal oracle price is unavailable for position settlement. Each signer must independently determine the appropriate settlement price. This action does not restore trading or enable new positions; it only provides a time-limited price for health checks, closes and liquidations.</p>
+    <div class="grid">
+      <div><label>Emergency Council contract address</label><input id="councilAddress" placeholder="0x..."></div>
+      <div><label>Emergency settlement price (TOMAN per base unit)</label><input id="emergencyPrice" inputmode="decimal" placeholder="Governance-approved price"></div>
+      <div><label>Settlement-price validity (seconds; maximum 86400)</label><input id="settlementDuration" inputmode="numeric" value="3600"></div>
+      <div><label>Incident reason (hashed into the signed action)</label><input id="emergencyReason" placeholder="Concise incident description"></div>
+    </div>
+    <div class="row"><button id="prepareEmergency" class="secondary">Prepare signed action</button><button id="signEmergency" class="secondary">Sign with connected Council wallet</button><button id="submitEmergency" class="danger">Submit 3-of-5 action</button></div>
+    <div class="metric"><span class="mutedLabel">Current action / approvals</span><b id="emergencyActionState">No action prepared</b></div>
+    <pre id="emergencyAction">A prepared action is required before signatures can be collected.</pre>
+    <p class="small">The action binds the market ID, exact price, a maximum 24-hour settlement expiry, a separate 15-minute signature deadline, the incident reason hash and the Council nonce. Collected signatures are stored in session storage only and are cleared after successful submission.</p>
+  </section>
+
   <section class="card"><h2>Activity log</h2><pre id="log">Waiting for wallet connection.</pre></section>
 </main>
 <script type="module" src="/src/main.js"></script>

@@ -36,6 +36,24 @@ const TOKEN_ABI = [
   "function balanceOf(address owner) view returns (uint256)",
   "function decimals() view returns (uint8)"
 ];
+const COUNCIL_ABI = [
+  "function marginEngine() view returns (address)",
+  "function nonce() view returns (uint256)",
+  "function emergencySigners(address signer) view returns (bool)",
+  "function marginSettlementPriceDigest(bytes32 marketId,uint256 priceWad,uint64 settlementValidUntil,uint64 authorizationValidUntil,bytes32 reasonHash) view returns (bytes32)",
+  "function setMarginEmergencySettlementPrice(bytes32 marketId,uint256 priceWad,uint64 settlementValidUntil,uint64 authorizationValidUntil,bytes32 reasonHash,bytes[] signatures)",
+  "event EmergencyMarginSettlementPriceSet(bytes32 indexed marketId,uint256 priceWad,uint64 settlementValidUntil,bytes32 indexed reasonHash,uint256 nonce,address submitter,uint8 approvals)"
+];
+const EMERGENCY_TYPES = {
+  EmergencyMarginSettlementPrice: [
+    { name:"nonce", type:"uint256" },
+    { name:"marketId", type:"bytes32" },
+    { name:"priceWad", type:"uint256" },
+    { name:"settlementValidUntil", type:"uint64" },
+    { name:"authorizationValidUntil", type:"uint64" },
+    { name:"reasonHash", type:"bytes32" }
+  ]
+};
 let provider;
 let signer;
 let account;
@@ -260,6 +278,199 @@ async function fundInsurance() {
   log("Insurance contribution confirmed.");
   await loadMarket();
 }
+function councilAddress() { return address($("councilAddress").value.trim(),"Emergency Council"); }
+function emergencyCouncil() {
+  if(!provider||!signer) throw new Error("Connect a wallet before using Council actions.");
+  return new Contract(councilAddress(),COUNCIL_ABI,signer);
+}
+const emergencyDomain = (council) => ({
+  name:"TOMAN Emergency Council",
+  version:"1",
+  chainId:Number(CHAIN_ID),
+  verifyingContract:council
+});
+function emergencyStorageKey(digest) { return "toman-margin-emergency-approvals:"+digest.toLowerCase(); }
+function readPreparedEmergencyAction() {
+  const raw=sessionStorage.getItem("toman-margin-emergency-action");
+  if(!raw) throw new Error("Prepare an emergency action first.");
+  const value=JSON.parse(raw);
+  return {
+    ...value,
+    nonce:BigInt(value.nonce),
+    priceWad:BigInt(value.priceWad),
+    settlementValidUntil:BigInt(value.settlementValidUntil),
+    authorizationValidUntil:BigInt(value.authorizationValidUntil)
+  };
+}
+function readEmergencyApprovals(digest) {
+  try { return JSON.parse(sessionStorage.getItem(emergencyStorageKey(digest))||"[]"); }
+  catch { return []; }
+}
+function writeEmergencyApprovals(digest,approvals) {
+  sessionStorage.setItem(emergencyStorageKey(digest),JSON.stringify(approvals));
+  $("emergencyActionState").textContent=approvals.length+" of 3 required signatures collected";
+}
+function emergencyValue(payload) {
+  return {
+    nonce:payload.nonce,
+    marketId:payload.marketId,
+    priceWad:payload.priceWad,
+    settlementValidUntil:payload.settlementValidUntil,
+    authorizationValidUntil:payload.authorizationValidUntil,
+    reasonHash:payload.reasonHash
+  };
+}
+function emergencyMessageForDisplay(payload) {
+  return JSON.stringify({
+    council:payload.council,
+    marketId:payload.marketId,
+    priceWad:payload.priceWad.toString(),
+    settlementValidUntil:payload.settlementValidUntil.toString(),
+    authorizationValidUntil:payload.authorizationValidUntil.toString(),
+    reasonHash:payload.reasonHash,
+    nonce:payload.nonce.toString(),
+    digest:payload.digest
+  },null,2);
+}
+async function prepareEmergencyAction() {
+  await requireWallet();
+  const councilAddr=councilAddress();
+  const engineAddr=engineAddress();
+  const id=marketId();
+  const priceWad=amount($("emergencyPrice").value,"Emergency settlement price");
+  const duration=Number($("settlementDuration").value);
+  if(!Number.isSafeInteger(duration)||duration<=0||duration>86400) {
+    throw new Error("Settlement validity must be between 1 and 86400 seconds.");
+  }
+  const reason=$("emergencyReason").value.trim();
+  if(reason.length<8) throw new Error("Provide an incident reason of at least 8 characters.");
+  const market=await engineRead().getMarket(id);
+  const decoded=market?.config?market:(market?.market??market?.[0]);
+  if(!decoded?.circuitBroken) throw new Error("The market circuit breaker is not active. Emergency settlement override is only available after a breaker.");
+  const council=emergencyCouncil();
+  const boundEngine=getAddress(await council.marginEngine());
+  if(boundEngine!==engineAddr) throw new Error("Emergency Council is not bound to the configured margin engine.");
+  const now=BigInt(Math.floor(Date.now()/1000));
+  const nonce=await council.nonce();
+  const payload={
+    council:councilAddr,
+    marketId:id,
+    priceWad,
+    settlementValidUntil:now+BigInt(duration),
+    authorizationValidUntil:now+900n,
+    reasonHash:keccak256(toUtf8Bytes(reason)),
+    nonce
+  };
+  const domain=emergencyDomain(councilAddr);
+  const localDigest=TypedDataEncoder.hash(domain,EMERGENCY_TYPES,{
+    nonce:payload.nonce,
+    marketId:payload.marketId,
+    priceWad:payload.priceWad,
+    settlementValidUntil:payload.settlementValidUntil,
+    authorizationValidUntil:payload.authorizationValidUntil,
+    reasonHash:payload.reasonHash
+  });
+  const onchainDigest=await council.marginSettlementPriceDigest(
+    payload.marketId,payload.priceWad,payload.settlementValidUntil,
+    payload.authorizationValidUntil,payload.reasonHash
+  );
+  if(localDigest.toLowerCase()!==onchainDigest.toLowerCase()) {
+    throw new Error("Local EIP-712 digest does not match the deployed Emergency Council.");
+  }
+  payload.digest=localDigest;
+  sessionStorage.setItem("toman-margin-emergency-action",JSON.stringify({
+    ...payload,
+    nonce:payload.nonce.toString(),
+    priceWad:payload.priceWad.toString(),
+    settlementValidUntil:payload.settlementValidUntil.toString(),
+    authorizationValidUntil:payload.authorizationValidUntil.toString()
+  }));
+  sessionStorage.removeItem(emergencyStorageKey(localDigest));
+  $("emergencyAction").textContent=emergencyMessageForDisplay(payload);
+  $("emergencyActionState").textContent="Action prepared; signatures: 0 of 3";
+  log("Emergency settlement action prepared for market "+id+". Each signer must review the exact price, expiry and reason independently.");
+}
+async function signEmergencyAction() {
+  await requireWallet();
+  const payload=readPreparedEmergencyAction();
+  const now=BigInt(Math.floor(Date.now()/1000));
+  if(now>payload.authorizationValidUntil) throw new Error("Council signature deadline has expired; prepare a new action.");
+  if(now>payload.settlementValidUntil) throw new Error("Settlement-price expiry has passed; prepare a new action.");
+  const council=emergencyCouncil();
+  const nonce=await council.nonce();
+  if(nonce!==payload.nonce) throw new Error("Council nonce changed. Prepare a new action with the current nonce.");
+  const enabled=await council.emergencySigners(account);
+  if(!enabled) throw new Error("The connected wallet is not one of the five Emergency Council signers.");
+  const market=await engineRead().getMarket(payload.marketId);
+  const decoded=market?.config?market:(market?.market??market?.[0]);
+  if(!decoded?.circuitBroken) throw new Error("Market circuit breaker is no longer active.");
+  const domain=emergencyDomain(payload.council);
+  const value=emergencyValue(payload);
+  const localDigest=TypedDataEncoder.hash(domain,EMERGENCY_TYPES,value);
+  const onchainDigest=await council.marginSettlementPriceDigest(
+    payload.marketId,payload.priceWad,payload.settlementValidUntil,
+    payload.authorizationValidUntil,payload.reasonHash
+  );
+  if(localDigest.toLowerCase()!==payload.digest.toLowerCase()||onchainDigest.toLowerCase()!==payload.digest.toLowerCase()) {
+    throw new Error("Prepared action digest does not match the on-chain Council action.");
+  }
+  const signature=await signer.signTypedData(domain,EMERGENCY_TYPES,value);
+  const recovered=getAddress(verifyTypedData(domain,EMERGENCY_TYPES,value,signature));
+  if(recovered!==account) throw new Error("The returned signature does not match the connected Council signer.");
+  const approvals=readEmergencyApprovals(payload.digest);
+  if(approvals.some(item=>getAddress(item.signer)===account)) throw new Error("This signer has already signed the prepared action.");
+  approvals.push({signer:account,signature});
+  writeEmergencyApprovals(payload.digest,approvals);
+  $("emergencyAction").textContent=emergencyMessageForDisplay(payload)+"\n\nSigners:\n"+approvals.map(x=>x.signer).join("\n");
+  log("Emergency Council signature collected from "+account+". Signatures must come from three distinct configured Council signers.");
+}
+async function submitEmergencyAction() {
+  await requireWallet();
+  const payload=readPreparedEmergencyAction();
+  const now=BigInt(Math.floor(Date.now()/1000));
+  if(now>payload.authorizationValidUntil) throw new Error("Council signature deadline has expired.");
+  if(now>payload.settlementValidUntil) throw new Error("Settlement-price expiry has passed.");
+  const council=emergencyCouncil();
+  if((await council.nonce())!==payload.nonce) throw new Error("Council nonce changed; this action cannot be submitted.");
+  const approvals=readEmergencyApprovals(payload.digest);
+  if(approvals.length<3) throw new Error("At least three distinct Council signatures are required.");
+  const value=emergencyValue(payload);
+  const domain=emergencyDomain(payload.council);
+  const digest=TypedDataEncoder.hash(domain,EMERGENCY_TYPES,value);
+  if(digest.toLowerCase()!==payload.digest.toLowerCase()) throw new Error("Prepared digest mismatch.");
+  const sorted=[...approvals].sort((a,b)=>a.signer.toLowerCase().localeCompare(b.signer.toLowerCase()));
+  const seen=new Set();
+  const signatures=[];
+  for(const item of sorted) {
+    const signerAddress=getAddress(item.signer);
+    if(seen.has(signerAddress.toLowerCase())) throw new Error("Duplicate signer in approval set.");
+    seen.add(signerAddress.toLowerCase());
+    const enabled=await council.emergencySigners(signerAddress);
+    if(!enabled) throw new Error("An approval signer is no longer in the Council signer set.");
+    const recovered=getAddress(verifyTypedData(domain,EMERGENCY_TYPES,value,item.signature));
+    if(recovered!==signerAddress) throw new Error("An approval signature does not match its declared signer.");
+    signatures.push(item.signature);
+  }
+  const onchainDigest=await council.marginSettlementPriceDigest(
+    payload.marketId,payload.priceWad,payload.settlementValidUntil,
+    payload.authorizationValidUntil,payload.reasonHash
+  );
+  if(onchainDigest.toLowerCase()!==payload.digest.toLowerCase()) throw new Error("On-chain action digest changed.");
+  const tx=await council.setMarginEmergencySettlementPrice(
+    payload.marketId,payload.priceWad,payload.settlementValidUntil,
+    payload.authorizationValidUntil,payload.reasonHash,signatures
+  );
+  log("3-of-5 emergency settlement action submitted: "+tx.hash);
+  const receipt=await tx.wait();
+  if(receipt.status!==1) throw new Error("Emergency Council action reverted.");
+  sessionStorage.removeItem("toman-margin-emergency-action");
+  sessionStorage.removeItem(emergencyStorageKey(payload.digest));
+  $("emergencyActionState").textContent="Emergency settlement price confirmed on-chain.";
+  $("emergencyAction").textContent="Action confirmed in block "+receipt.blockNumber+". Reload market state.";
+  log("Emergency settlement price confirmed in block "+receipt.blockNumber+".");
+  await loadMarket();
+}
+
 function saveAddresses() {
   const e=engineAddress(),t=tokenAddress();
   localStorage.setItem("toman-margin-addresses",JSON.stringify({engine:e,token:t}));
@@ -274,6 +485,9 @@ $("inspectPosition").addEventListener("click",()=>run(inspectPosition));
 $("closePosition").addEventListener("click",()=>run(closePosition));
 $("liquidatePosition").addEventListener("click",()=>run(liquidatePosition));
 $("fundInsurance").addEventListener("click",()=>run(fundInsurance));
+$("prepareEmergency").addEventListener("click",()=>run(prepareEmergencyAction));
+$("signEmergency").addEventListener("click",()=>run(signEmergencyAction));
+$("submitEmergency").addEventListener("click",()=>run(submitEmergencyAction));
 $("engineAddress").value=ENGINE_DEFAULT;
 $("tokenAddress").value=TOKEN_DEFAULT;
 try {
