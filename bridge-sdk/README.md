@@ -32,7 +32,7 @@ const bridge = new TomanBridgeSdk({
 
 - Origin-side users approve canonical TOMAN and call `lockTo(destinationChainId, recipient, amount)`.
 - Destination validators verify the finalized `BridgeMessageSent` source event off-chain and construct the exact `BridgeMessage`.
-- Each validator independently verifies the source event/receipt and finality policy using `verifySourceMessage(message, sourceClient, eventReference, policy)`, then calls `signVerifiedSourceMessage(...)` to run the same checks immediately before signing with its configured EOA. The helper reconciles the exact event, transaction receipt, source/destination route peers, both endpoint message IDs, chain direction and either a minimum confirmation count or the RPC `finalized` tag. The SDK compares the local EIP-712 digest with `bridgeMessageDigest(message)` on the destination endpoint.
+- Each validator independently verifies the source event/receipt and finality policy using `verifySourceMessage(message, sourceClient, eventReference, policy)`, then calls `signVerifiedSourceMessage(...)` with its configured WalletClient, or `signVerifiedSourceMessageWithSigner(...)` with an injected KMS/HSM signer adapter. The SDK may be initialized without a WalletClient for read-only validation and external signing; a WalletClient is still required for direct transaction submission. The helper reconciles the exact event, transaction receipt, source/destination route peers, both endpoint message IDs, chain direction and either a minimum confirmation count or the RPC `finalized` tag. The external signer callback receives the destination-domain EIP-712 payload, and the SDK verifies that its recoverable signature matches the declared, currently enabled validator address. The SDK compares the local EIP-712 digest with `bridgeMessageDigest(message)` on the destination endpoint.
 - A relayer or any account collects the distinct validator approvals and calls `completeLock(message, approvals)` on the wrapped-token endpoint.
 - Returning users approve wrapped TOMAN and call `burnToOrigin(recipient, amount)`; validators attest to the finalized burn message, then any account calls `completeBurn(message, approvals)` on the canonical endpoint.
 
@@ -44,7 +44,7 @@ The SDK sorts signatures by the numeric EVM address value (matching Solidity's a
 - Use `getSentMessages(fromBlock, toBlock?)` to retrieve source events for an external indexer.
 - Use `isProcessed(messageId)` to check a destination message replay status.
 - Amounts are raw TOMAN base units (18 decimals); use bigint only.
-- Validator keys must remain in separate secure signer infrastructure, preferably KMS/HSM or threshold signing. This SDK signs through the connected WalletClient only for development/integration.
+- Validator keys must remain in separate secure signer infrastructure, preferably KMS/HSM or threshold signing. The injected `BridgeExternalSigner` interface is a provider-neutral integration point, not a built-in KMS connector; its adapter must perform the provider-specific signing and return a 65-byte recoverable signature. This SDK signs through the connected WalletClient only for development/integration.
 - This SDK is not type-checked or tested in this development pass; validation is deferred to the final testing stage.
 
 

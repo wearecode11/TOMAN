@@ -54,6 +54,22 @@ export interface BridgeSourceEventReference {
   blockNumber: bigint;
   blockHash: Hex;
 }
+export interface BridgeTypedDataPayload {
+  domain: {
+    name: "TOMAN Bridge";
+    version: "1";
+    chainId: number;
+    verifyingContract: Address;
+  };
+  types: typeof bridgeMessageTypes;
+  primaryType: "BridgeMessage";
+  message: BridgeMessage;
+}
+
+export interface BridgeExternalSigner {
+  address: Address;
+  signTypedData(payload: BridgeTypedDataPayload): Promise<Hex>;
+}
 
 export type BridgeSourceFinalityPolicy =
   | { mode: "confirmations"; minConfirmations: number }
@@ -71,7 +87,7 @@ export interface BridgeSourceVerification {
 
 export interface TomanBridgeSdkConfig {
   publicClient: PublicClient;
-  walletClient: WalletClient;
+  walletClient?: WalletClient;
   chainId: number;
   bridge: Address;
 }
@@ -112,13 +128,13 @@ export class TomanBridgeSdk {
   }
 
   private account(): Account {
-    const account=this.config.walletClient.account;
-    if (!account) throw new Error("WalletClient must be configured with a connected account");
+    const account=this.config.walletClient?.account;
+    if (!account) throw new Error("A connected WalletClient account is required for this operation");
     return account;
   }
 
   private async assertChain(): Promise<void> {
-    if (this.config.walletClient.chain && this.config.walletClient.chain.id !== this.config.chainId) {
+    if (this.config.walletClient?.chain && this.config.walletClient.chain.id !== this.config.chainId) {
       throw new Error("WalletClient is connected to the wrong chain");
     }
     if (this.config.publicClient.chain && this.config.publicClient.chain.id !== this.config.chainId) {
@@ -318,41 +334,77 @@ export class TomanBridgeSdk {
     return {approval,verification};
   }
 
+  /// @notice Verify the source event, then request EIP-712 signing from an injected KMS/HSM adapter.
+  /// @dev The adapter must return a recoverable ECDSA signature over the supplied typed data.
+  async signVerifiedSourceMessageWithSigner(
+    message: BridgeMessage,
+    sourceClient: PublicClient,
+    eventReference: BridgeSourceEventReference,
+    finalityPolicy: BridgeSourceFinalityPolicy,
+    signer: BridgeExternalSigner
+  ): Promise<{ approval: SignedBridgeMessage; verification: BridgeSourceVerification }> {
+    const verification=await this.verifySourceMessage(message,sourceClient,eventReference,finalityPolicy);
+    const approval=await this.signMessageWithSigner(message,signer);
+    return {approval,verification};
+  }
+
   async signMessage(message: BridgeMessage): Promise<SignedBridgeMessage> {
+    const account=this.account();
+    const walletClient=this.config.walletClient;
+    if(!walletClient) throw new Error("WalletClient is not configured");
+    return this.signMessageWithSigner(message,{
+      address:account.address,
+      signTypedData:payload=>walletClient.signTypedData({
+        account,
+        domain:payload.domain,
+        types:payload.types,
+        primaryType:payload.primaryType,
+        message:payload.message
+      })
+    });
+  }
+
+  /// @notice Sign a destination-domain message using an injected external signer.
+  /// @dev Suitable for a KMS/HSM adapter; the private key stays outside this SDK process.
+  async signMessageWithSigner(
+    message: BridgeMessage,
+    signer: BridgeExternalSigner
+  ): Promise<SignedBridgeMessage> {
     await this.assertChain();
     this.validateMessageShape(message);
     if(message.validUntil<=BigInt(Math.floor(Date.now()/1000))) {
       throw new Error("Bridge message is already expired");
     }
-    const account=this.account();
-    const validator=address(account.address,"Validator");
+    const validator=address(signer.address,"Validator");
     const enabled=await this.config.publicClient.readContract({
       address:this.bridge,abi:bridgeAbi,functionName:"validators",args:[validator]
     });
-    if (!enabled) throw new Error("Connected wallet is not an enabled validator on this endpoint");
+    if(!enabled) throw new Error("External signer is not an enabled validator on this endpoint");
 
-    const domain={
-      name:"TOMAN Bridge",
-      version:"1",
-      chainId:this.config.chainId,
-      verifyingContract:this.bridge
-    };
-    const localDigest=hashTypedData({
-      domain,
+    const payload:BridgeTypedDataPayload={
+      domain:{
+        name:"TOMAN Bridge",
+        version:"1",
+        chainId:this.config.chainId,
+        verifyingContract:this.bridge
+      },
       types:bridgeMessageTypes,
       primaryType:"BridgeMessage",
       message
-    });
+    };
+    const localDigest=hashTypedData(payload);
     const onchainDigest=await this.config.publicClient.readContract({
       address:this.bridge,abi:bridgeAbi,functionName:"bridgeMessageDigest",args:[message]
     });
-    if (localDigest.toLowerCase() !== onchainDigest.toLowerCase()) {
+    if(localDigest.toLowerCase()!==onchainDigest.toLowerCase()) {
       throw new Error("Local EIP-712 digest does not match the destination bridge endpoint");
     }
-
-    const signature=await this.config.walletClient.signTypedData({
-      account,domain,types:bridgeMessageTypes,primaryType:"BridgeMessage",message
-    });
+    const signature=await signer.signTypedData(payload);
+    if(typeof signature!=="string"||!/^0x[0-9a-fA-F]{130}$/.test(signature)) {
+      throw new Error("External signer must return a 65-byte recoverable ECDSA signature");
+    }
+    const recovered=address(await recoverAddress({hash:localDigest,signature}),"Recovered external signer");
+    if(recovered!==validator) throw new Error("External signer returned a signature for a different address");
     return {validator,signature,digest:localDigest};
   }
 
@@ -529,7 +581,9 @@ export class TomanBridgeSdk {
 
   private async write(functionName:string,args:readonly unknown[]):Promise<Hex>{
     await this.assertChain();
-    return this.config.walletClient.writeContract({
+    const walletClient=this.config.walletClient;
+    if(!walletClient) throw new Error("WalletClient is required to submit bridge transactions");
+    return walletClient.writeContract({
       account:this.account(),
       address:this.bridge,
       abi:bridgeAbi,
