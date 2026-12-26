@@ -494,6 +494,41 @@ contract TomanMarginEngine is AccessControl, Pausable, ReentrancyGuard {
         liquidatable = equityWad < maintenanceMarginWad;
     }
 
+    /// @notice Return a market's funding index projected to the current block timestamp.
+    /// @dev This is a read-only projection; no market storage is modified.
+    function getCurrentFundingIndex(bytes32 marketId) external view returns (uint256) {
+        Market storage market = _market(marketId);
+        return _currentFundingIndex(market);
+    }
+
+    /// @notice Return the current accrued financing charge and collateral effect for an active position.
+    /// @dev grossFundingDueWad may exceed isolated collateral; fundingPayableWad is capped at that collateral.
+    function getPositionFunding(uint256 positionId)
+        external
+        view
+        returns (
+            uint256 currentFundingIndexWad,
+            uint256 grossFundingDueWad,
+            uint256 fundingPayableWad,
+            uint256 remainingCollateralWad
+        )
+    {
+        Position storage position = _activePosition(positionId);
+        Market storage market = _market(position.marketId);
+        currentFundingIndexWad = _currentFundingIndex(market);
+        if (currentFundingIndexWad > position.fundingIndexAtOpenWad) {
+            grossFundingDueWad = Math.mulDiv(
+                position.notionalWad,
+                currentFundingIndexWad - position.fundingIndexAtOpenWad,
+                WAD
+            );
+        }
+        fundingPayableWad = grossFundingDueWad < position.collateralWad
+            ? grossFundingDueWad
+            : position.collateralWad;
+        remainingCollateralWad = position.collateralWad - fundingPayableWad;
+    }
+
     function _settlePosition(
         Market storage market,
         Position storage position,

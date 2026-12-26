@@ -20,6 +20,8 @@ const marginAbi = parseAbi([
   "function getMarket(bytes32 marketId) view returns (((bytes32 pricePairId,uint16 maxLeverageBps,uint16 maintenanceMarginBps,uint16 tradingFeeBps,uint16 fundingRateBpsPerHour,uint16 liquidatorRewardBps,uint16 maxProfitBps,uint16 maxOracleDeviationBps,uint256 maxOpenInterestWad,bool enabled) config,uint256 openInterestWad,uint256 fundingIndexWad,uint256 lastMarkPriceWad,uint64 fundingUpdatedAt,bool circuitBroken) market)",
   "function positions(uint256 positionId) view returns (address owner,bytes32 marketId,bool isLong,bool active,uint64 openedAt,uint256 collateralWad,uint256 notionalWad,uint256 baseSizeWad,uint256 entryPriceWad,uint256 fundingIndexAtOpenWad,uint256 reservedProfitWad)",
   "function getPositionHealth(uint256 positionId) view returns (uint256 equityWad,uint256 maintenanceMarginWad,bool liquidatable,uint256 markPriceWad)",
+  "function getCurrentFundingIndex(bytes32 marketId) view returns (uint256)",
+  "function getPositionFunding(uint256 positionId) view returns (uint256 currentFundingIndexWad,uint256 grossFundingDueWad,uint256 fundingPayableWad,uint256 remainingCollateralWad)",
   "function openPosition(bytes32 marketId,bool isLong,uint256 notionalWad,uint256 collateralWad,uint256 limitPriceWad) returns (uint256 positionId)",
   "function closePosition(uint256 positionId,uint256 minPayoutWad) returns (uint256 payoutWad)",
   "function liquidatePosition(uint256 positionId) returns (uint256 ownerPayoutWad)",
@@ -80,6 +82,12 @@ export interface MarginPositionHealth {
   maintenanceMarginWad: bigint;
   liquidatable: boolean;
   markPriceWad: bigint;
+}
+export interface MarginPositionFunding {
+  currentFundingIndexWad: bigint;
+  grossFundingDueWad: bigint;
+  fundingPayableWad: bigint;
+  remainingCollateralWad: bigint;
 }
 
 export interface MarginInsuranceSnapshot {
@@ -249,6 +257,34 @@ export class TomanMarginSdk {
       maintenanceMarginWad: result[1],
       liquidatable: result[2],
       markPriceWad: result[3]
+    };
+  }
+
+  async readCurrentFundingIndex(marketId: Hex): Promise<bigint> {
+    await this.assertChain();
+    validateBytes32(marketId, "Market ID");
+    return this.config.publicClient.readContract({
+      address: this.engine,
+      abi: marginAbi,
+      functionName: "getCurrentFundingIndex",
+      args: [marketId]
+    });
+  }
+
+  async readPositionFunding(positionId: bigint): Promise<MarginPositionFunding> {
+    await this.assertChain();
+    if (positionId <= 0n) throw new Error("Position ID must be positive");
+    const result = await this.config.publicClient.readContract({
+      address: this.engine,
+      abi: marginAbi,
+      functionName: "getPositionFunding",
+      args: [positionId]
+    });
+    return {
+      currentFundingIndexWad: result[0],
+      grossFundingDueWad: result[1],
+      fundingPayableWad: result[2],
+      remainingCollateralWad: result[3]
     };
   }
 
