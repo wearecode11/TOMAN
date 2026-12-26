@@ -21,7 +21,7 @@ npm install
 cp .env.example .env
 ```
 
-Set source/destination RPCs and chain IDs, origin ID, the exact source/destination bridge addresses, a strong `RELAYER_API_TOKEN` of at least 32 characters, the correct `START_BLOCK`, and chain-appropriate source and destination finality modes (`SOURCE_FINALITY_MODE`, `DESTINATION_FINALITY_MODE`) and confirmation depths (`MIN_SOURCE_CONFIRMATIONS`, `MIN_DESTINATION_CONFIRMATIONS` when using confirmation mode). Optional `SOURCE_FALLBACK_RPC_URLS` and `DESTINATION_FALLBACK_RPC_URLS` accept comma-separated HTTPS read endpoints. Each candidate is checked for its configured chain ID and matching bridge runtime-bytecode hash before inclusion; failing secondaries are excluded while a failing primary aborts startup. Destination transactions are still broadcast through `DESTINATION_RPC_URL` as the explicitly selected primary write endpoint. Keep `SOURCE_FINALITY_MODE=confirmations` unless the source RPC supports and correctly implements the standard `finalized` block tag; in that case, `finalized_tag` makes the relayer wait for that RPC-reported finalized height. Verify both routes are enabled: the source endpoint's destination-chain route must point to `DESTINATION_BRIDGE_ADDRESS`, and the destination endpoint's source-chain route must point to `SOURCE_BRIDGE_ADDRESS`.
+Set source/destination RPCs and chain IDs, origin ID, the exact source/destination bridge addresses, a strong `RELAYER_API_TOKEN` of at least 32 characters, the correct `START_BLOCK`, and chain-appropriate source and destination finality modes (`SOURCE_FINALITY_MODE`, `DESTINATION_FINALITY_MODE`) and confirmation depths (`MIN_SOURCE_CONFIRMATIONS`, `MIN_DESTINATION_CONFIRMATIONS` when using confirmation mode). Optional `SOURCE_FALLBACK_RPC_URLS` and `DESTINATION_FALLBACK_RPC_URLS` accept comma-separated HTTPS read endpoints. When multiple route instances use the same destination EOA, set `RELAYER_WALLET_LOCK_DIR` to the same shared local directory for all of them; the directory must be mounted/shared by those processes. Each candidate is checked for its configured chain ID and matching bridge runtime-bytecode hash before inclusion; failing secondaries are excluded while a failing primary aborts startup. Destination transactions are still broadcast through `DESTINATION_RPC_URL` as the explicitly selected primary write endpoint. Keep `SOURCE_FINALITY_MODE=confirmations` unless the source RPC supports and correctly implements the standard `finalized` block tag; in that case, `finalized_tag` makes the relayer wait for that RPC-reported finalized height. Verify both routes are enabled: the source endpoint's destination-chain route must point to `DESTINATION_BRIDGE_ADDRESS`, and the destination endpoint's source-chain route must point to `SOURCE_BRIDGE_ADDRESS`.
 
 ## API
 
@@ -47,7 +47,7 @@ The process stores a versioned durable JSON cursor and approval queue under `REL
 
 - Collect-only mode: omit `PRIVATE_KEY`; the process watches source events and accepts signatures but does not submit destination transactions.
 - Relay mode: configure a funded, dedicated destination-chain EOA key using a secret manager. The key can only submit the already-approved `completeLock` / `completeBurn` bridge calls through this service; it is not a validator key.
-- `npm run once` scans all currently finalized source blocks once, then exits (the API server also closes).
+- `npm run once` performs one source scan cycle and exits without opening the HTTP API.
 
 ## Important limitations
 
