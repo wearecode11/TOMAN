@@ -732,31 +732,6 @@ export class FleetService {
     return structuredClone(fleetState(current));
   }
 
-  async getFleetView(actor: Principal, organizationId: string): Promise<OrganizationFleetState> {
-    const current = await this.load(actor, organizationId);
-    const member = activeMember(current, actor.subject);
-    const fleet = fleetState(current);
-    if (member.roles.some((role) =>
-      ["org_admin", "logistics_operator", "inspector"].includes(role)
-    )) return structuredClone(fleet);
-    if (!member.roles.includes("driver")) {
-      return { drivers: {}, vehicles: {}, assignments: {} };
-    }
-    const assignments = Object.fromEntries(
-      Object.entries(fleet.assignments).filter(([, assignment]) =>
-        assignment.driverSubjectId === actor.subject
-      )
-    );
-    const vehicleIds = new Set(Object.values(assignments).map((assignment) => assignment.vehicleId));
-    return {
-      drivers: Object.hasOwn(fleet.drivers, actor.subject)
-        ? { [actor.subject]: structuredClone(fleet.drivers[actor.subject]!) } : {},
-      vehicles: Object.fromEntries(Object.entries(fleet.vehicles)
-        .filter(([vehicleId]) => vehicleIds.has(vehicleId))),
-      assignments: structuredClone(assignments)
-    };
-  }
-
   async getAssignment(
     actor: Principal,
     organizationId: string,
