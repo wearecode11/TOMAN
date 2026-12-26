@@ -5,6 +5,7 @@ import {Script} from "forge-std/Script.sol";
 import {TomanToken} from "../src/TomanToken.sol";
 import {TomanEmergencyCouncil} from "../src/TomanEmergencyCouncil.sol";
 import {ReserveRegistry} from "../src/ReserveRegistry.sol";
+import {ReserveAttestationController} from "../src/ReserveAttestationController.sol";
 import {IssuanceController} from "../src/IssuanceController.sol";
 import {RedemptionController} from "../src/RedemptionController.sol";
 import {IdentityRegistry} from "../src/IdentityRegistry.sol";
@@ -25,6 +26,7 @@ contract DeployToman is Script {
         address token,
         address emergencyCouncil,
         address reserveRegistry,
+        address reserveAttestationController,
         address issuanceController,
         address redemptionController,
         address identityRegistry,
@@ -47,6 +49,10 @@ contract DeployToman is Script {
         require(block.chainid == expectedChainId, "UNEXPECTED_CHAIN_ID");
 
         address reserveAttestor = vm.envAddress("RESERVE_ATTESTOR");
+        address reserveAttestor2 = vm.envAddress("RESERVE_ATTESTOR_2");
+        address reserveAttestor3 = vm.envAddress("RESERVE_ATTESTOR_3");
+        address reserveAttestor4 = vm.envAddress("RESERVE_ATTESTOR_4");
+        address reserveAttestor5 = vm.envAddress("RESERVE_ATTESTOR_5");
         address issuer = vm.envAddress("ISSUER_OPERATOR");
         // REDEMPTION_OPERATOR is retained as the first settlement signer for compatibility.
         address redemptionSigner1 = vm.envAddress("REDEMPTION_OPERATOR");
@@ -69,20 +75,24 @@ contract DeployToman is Script {
         require(dotOneV3PositionManager.code.length != 0, "DOTONE_V3_POSITION_MANAGER_HAS_NO_CODE");
         require(dotOneV3SwapRouter.code.length != 0, "DOTONE_V3_SWAP_ROUTER_HAS_NO_CODE");
 
-        address[] memory controlledAddresses = new address[](13);
+        address[] memory controlledAddresses = new address[](17);
         controlledAddresses[0] = reserveAttestor;
-        controlledAddresses[1] = issuer;
-        controlledAddresses[2] = redemptionSigner1;
-        controlledAddresses[3] = redemptionSigner2;
-        controlledAddresses[4] = redemptionSigner3;
-        controlledAddresses[5] = redemptionSigner4;
-        controlledAddresses[6] = redemptionSigner5;
-        controlledAddresses[7] = identityAttestor;
-        controlledAddresses[8] = emergencySigner1;
-        controlledAddresses[9] = emergencySigner2;
-        controlledAddresses[10] = emergencySigner3;
-        controlledAddresses[11] = emergencySigner4;
-        controlledAddresses[12] = emergencySigner5;
+        controlledAddresses[1] = reserveAttestor2;
+        controlledAddresses[2] = reserveAttestor3;
+        controlledAddresses[3] = reserveAttestor4;
+        controlledAddresses[4] = reserveAttestor5;
+        controlledAddresses[5] = issuer;
+        controlledAddresses[6] = redemptionSigner1;
+        controlledAddresses[7] = redemptionSigner2;
+        controlledAddresses[8] = redemptionSigner3;
+        controlledAddresses[9] = redemptionSigner4;
+        controlledAddresses[10] = redemptionSigner5;
+        controlledAddresses[11] = identityAttestor;
+        controlledAddresses[12] = emergencySigner1;
+        controlledAddresses[13] = emergencySigner2;
+        controlledAddresses[14] = emergencySigner3;
+        controlledAddresses[15] = emergencySigner4;
+        controlledAddresses[16] = emergencySigner5;
 
         for (uint256 i; i < controlledAddresses.length; ++i) {
             require(controlledAddresses[i] != address(0), "ROLE_ADDRESS_ZERO");
@@ -114,7 +124,12 @@ contract DeployToman is Script {
         settlementSigners[3] = redemptionSigner4;
         settlementSigners[4] = redemptionSigner5;
 
-        address[10] memory thresholdSigners = [
+        address[15] memory thresholdSigners = [
+            reserveAttestor,
+            reserveAttestor2,
+            reserveAttestor3,
+            reserveAttestor4,
+            reserveAttestor5,
             redemptionSigner1,
             redemptionSigner2,
             redemptionSigner3,
@@ -144,7 +159,17 @@ contract DeployToman is Script {
         TomanToken token = new TomanToken(deployer, deployer, deployer);
         TomanEmergencyCouncil emergencyCouncil =
             new TomanEmergencyCouncil(deployer, address(token), emergencySigners);
-        ReserveRegistry reserves = new ReserveRegistry(deployer, address(token), reserveAttestor);
+        ReserveRegistry reserves = new ReserveRegistry(deployer, address(token), deployer);
+        address[] memory reserveSigners = new address[](5);
+        reserveSigners[0] = reserveAttestor;
+        reserveSigners[1] = reserveAttestor2;
+        reserveSigners[2] = reserveAttestor3;
+        reserveSigners[3] = reserveAttestor4;
+        reserveSigners[4] = reserveAttestor5;
+        ReserveAttestationController reserveAttestationController =
+            new ReserveAttestationController(deployer, address(reserves), reserveSigners, 3);
+        reserves.grantRole(reserves.ATTESTOR_ROLE(), address(reserveAttestationController));
+        reserves.renounceRole(reserves.ATTESTOR_ROLE(), deployer);
         IssuanceController issuance =
             new IssuanceController(deployer, address(token), address(reserves), issuer);
         RedemptionController redemption =
@@ -215,6 +240,13 @@ contract DeployToman is Script {
         reserves.grantRole(reserves.DEFAULT_ADMIN_ROLE(), address(timelock));
         reserves.renounceRole(reserves.DEFAULT_ADMIN_ROLE(), deployer);
 
+        reserveAttestationController.grantRole(
+            reserveAttestationController.DEFAULT_ADMIN_ROLE(), address(timelock)
+        );
+        reserveAttestationController.renounceRole(
+            reserveAttestationController.DEFAULT_ADMIN_ROLE(), deployer
+        );
+
         issuance.grantRole(issuance.DEFAULT_ADMIN_ROLE(), address(timelock));
         issuance.renounceRole(issuance.DEFAULT_ADMIN_ROLE(), deployer);
 
@@ -239,6 +271,7 @@ contract DeployToman is Script {
             address(token),
             address(emergencyCouncil),
             address(reserves),
+            address(reserveAttestationController),
             address(issuance),
             address(redemption),
             address(identities),
