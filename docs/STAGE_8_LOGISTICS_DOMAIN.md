@@ -48,6 +48,7 @@ The Agent Platform now includes a tenant-scoped organization membership/role mod
 - Profiles start in `pending`; only an organization admin or inspector can set `verified`, `rejected` or `suspended`. TOMAN validates expiry/capacity/capability rules, but a digest is not a document verification service. Credential evidence still needs an independently authenticated upload/review channel before real operations.
 - Assignment offers bind a booked shipment, driver, vehicle, schedule, declared weight, capabilities and freight amount into a terms digest. Offers expire within 24 hours or before pickup. A driver accepts or declines; acceptance atomically advances shipment state to `assigned`, updates the organization assignment, writes an encrypted driver/shipment lookup record and emits Audit events.
 - Driver and vehicle resources cannot be assigned to more than one offered/active trip in an organization. Decline, expiration and terminal closure release the reservation.
+- Drivers can retrieve only their own dispatch offers through `GET /v1/organizations/:id/fleet/my-assignments`. Each new dispatch attempt sweeps expired offers across the organization and commits cancellation before reusing a released driver or vehicle.
 - An accepted driver may submit only `source=driver` events for that assigned active trip. Driver events are marked `verified=false` and are not independent proof of delivery.
 
 ### Trip record and carrier waybill
@@ -60,6 +61,7 @@ TOMAN generates a separate operational trip record labelled `NOT_AN_OFFICIAL_TRA
 - HMAC-SHA256 is calculated over `timestamp.eventId.rawBody`; the timestamp must be inside the configured 30–900 second window. The adapter checks signature length and uses constant-time comparison. Event IDs are deduplicated per provider/tenant; a repeat with a different payload digest is rejected as a replay conflict.
 - Signed payloads are stored in the existing AES-256-GCM encrypted AgentStore quarantine and Audit is inserted atomically. Invalid signatures/stale timestamps are not persisted. Signed malformed JSON is quarantined with the reason `INVALID_JSON`.
 - Review: `GET /v1/organizations/:id/carrier-webhooks/quarantine` and `POST /v1/organizations/:id/carrier-webhooks/quarantine/:webhookId/review`. Only active organization admins/inspectors can review. Approval changes the record to `accepted_for_mapping`; it intentionally does not append an authoritative tracking event.
+- Ingress is limited to 60 requests per remote IP per minute before body parsing, with a 256 KiB raw-body cap. This process-local limit is a development baseline; production still requires shared rate limiting/WAF and provider-specific abuse controls.
 - `TOMAN_CARRIER_WEBHOOK_CONFIG_JSON` is empty by default and stores provider signing secrets only in deployment secrets. No provider is configured, no external request is sent, and no Postex/DotOne/SnappBox/Iran Post/Tipax connector is claimed.
 
 ## 5. Production gates still open
