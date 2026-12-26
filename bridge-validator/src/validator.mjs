@@ -465,7 +465,7 @@ async function scan(){
   }
 }
 function status(){
-  const counts={signed:0,submitted:0,deferred:0,processed:0,expired:0,rejected:0};
+  const counts={signed:0,submitted:0,deferred:0,verification_pending:0,processed:0,expired:0,rejected:0};
   for(const item of Object.values(state.messages))counts[item.status]++;
   return {validator,sourceChainId:sourceId,destinationChainId:destinationId,finalityMode,minConfirmations:finalityMode==="confirmations"?minConfirmations:null,
     cursor:state.lastScannedBlock,messageCount:Object.keys(state.messages).length,counts};
