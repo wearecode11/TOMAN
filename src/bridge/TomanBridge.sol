@@ -186,8 +186,7 @@ contract TomanBridge is AccessControl, Pausable, ReentrancyGuard, EIP712 {
         if (
             remoteChainId == 0 ||
             remoteChainId == block.chainid ||
-            remoteBridge == address(0) ||
-            remoteBridge.code.length == 0
+            remoteBridge == address(0)
         ) revert InvalidRoute(remoteChainId);
         if (maxTransfer == 0 || dailyLimit < maxTransfer) revert InvalidRouteLimits();
         routes[remoteChainId] = Route({
