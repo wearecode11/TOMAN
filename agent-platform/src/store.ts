@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { Pool } from "pg";
+import { Pool, type PoolClient } from "pg";
 import type { AgentAuditEvent, PendingApproval } from "./types.ts";
 import { pendingApprovalDigest } from "./approvals.ts";
 import { appendShipmentTrackingEvent as applyShipmentTrackingEvent, type AppendTrackingResult, type ShipmentTrackingEvent, type ShipmentTrackingSnapshot } from "./logistics.ts";
@@ -226,9 +226,6 @@ function validateRevisionedRecord(
   if (candidate.revision !== expectedRevision + 1) throw new Error("INVALID_NEXT_RECORD_REVISION");
 }
 
-function requiresAuditedWrite(kind: string): boolean {
-  return ["tenant-a2a-registration", "organization", "shipment-access"].includes(kind);
-}
 function assertGenericWriteAllowed(kind: string): void {
   if (kind === "tenant-a2a-registration") {
     throw new Error("A2A_REGISTRATION_REQUIRES_ATOMIC_AUDIT_INSERT");
@@ -295,6 +292,52 @@ function assertShipmentWriteAuthorization(
   }
 }
 
+function assertShipmentShareMutation(
+  tenantId: string,
+  actorId: string,
+  grant: StoredShipmentAccessGrant,
+  shipment: ShipmentTrackingSnapshot | undefined,
+  organization: StoredOrganizationAccess | undefined
+): void {
+  if (!shipment || shipment.shipmentId !== grant.shipmentId ||
+      shipment.organizationId !== grant.organizationId ||
+      grant.tenantId !== tenantId || grant.ownerId !== "__toman_shipment_acl__" ||
+      grant.id !== shipmentAccessRecordId(grant.shipmentId, grant.subjectId) ||
+      (grant.permission !== "read" && grant.permission !== "write") ||
+      (grant.status !== "active" && grant.status !== "revoked")) {
+    throw new Error("SHIPMENT_ORGANIZATION_MISMATCH");
+  }
+  if (!organization || organization.tenantId !== tenantId ||
+      organization.ownerId !== "__toman_org_registry__" ||
+      organization.id !== grant.organizationId || organization.status !== "active") {
+    throw new Error("ORGANIZATION_NOT_FOUND");
+  }
+  const actor = Object.hasOwn(organization.members ?? {}, actorId)
+    ? organization.members[actorId]
+    : undefined;
+  if (!actor || actor.status !== "active") throw new Error("ORGANIZATION_MEMBERSHIP_REQUIRED");
+  if (!Array.isArray(actor.roles) || !actor.roles.includes("org_admin")) {
+    throw new Error("ORGANIZATION_ADMIN_REQUIRED");
+  }
+  if (grant.status === "active") {
+    const recipient = Object.hasOwn(organization.members ?? {}, grant.subjectId)
+      ? organization.members[grant.subjectId]
+      : undefined;
+    if (!recipient || recipient.status !== "active") {
+      throw new Error("ORGANIZATION_MEMBERSHIP_REQUIRED");
+    }
+  }
+}
+
+function assertStableShipmentGrant(current: StoredShipmentAccessGrant, next: StoredShipmentAccessGrant): void {
+  if (current.id !== next.id || current.tenantId !== next.tenantId ||
+      current.ownerId !== next.ownerId || current.organizationId !== next.organizationId ||
+      current.shipmentId !== next.shipmentId || current.shipmentOwnerId !== next.shipmentOwnerId ||
+      current.subjectId !== next.subjectId) {
+    throw new Error("SHIPMENT_ACCESS_CONFLICT");
+  }
+}
+
 function recordKey(tenantId: string, ownerId: string, kind: string, id: string): string {
   return [tenantId, ownerId, kind, id].join("\u0000");
 }
@@ -326,6 +369,16 @@ export class MemoryAgentStore implements AgentStore {
     tenantId: string, ownerId: string, kind: string, id: string, value: T, event: AgentAuditEvent
   ): Promise<boolean> {
     validateAuditedRecordInsert(tenantId, ownerId, kind, id, value, event);
+    if (kind === "shipment-access") {
+      const grant = value as StoredShipmentAccessGrant;
+      const shipment = this.records.get(recordKey(
+        tenantId, grant.shipmentOwnerId, "shipment-tracking", grant.shipmentId
+      )) as ShipmentTrackingSnapshot | undefined;
+      const organization = this.records.get(recordKey(
+        tenantId, "__toman_org_registry__", "organization", grant.organizationId
+      )) as StoredOrganizationAccess | undefined;
+      assertShipmentShareMutation(tenantId, event.actorId, grant, shipment, organization);
+    }
     const key = recordKey(tenantId, ownerId, kind, id);
     if (this.records.has(key)) return false;
     // The memory adapter has no await between the uniqueness check and both writes.
@@ -349,6 +402,18 @@ export class MemoryAgentStore implements AgentStore {
     const key = recordKey(tenantId, ownerId, kind, id);
     const current = this.records.get(key) as { revision?: unknown } | undefined;
     if (!current || current.revision !== expectedRevision) return false;
+    if (kind === "shipment-access") {
+      const previous = current as StoredShipmentAccessGrant;
+      const next = value as StoredShipmentAccessGrant;
+      assertStableShipmentGrant(previous, next);
+      const shipment = this.records.get(recordKey(
+        tenantId, next.shipmentOwnerId, "shipment-tracking", next.shipmentId
+      )) as ShipmentTrackingSnapshot | undefined;
+      const organization = this.records.get(recordKey(
+        tenantId, "__toman_org_registry__", "organization", next.organizationId
+      )) as StoredOrganizationAccess | undefined;
+      assertShipmentShareMutation(tenantId, event.actorId, next, shipment, organization);
+    }
     if (candidate.revision !== expectedRevision + 1) throw new Error("INVALID_NEXT_RECORD_REVISION");
     for (const linked of options.linkedRecords ?? []) {
       const row = linked.value as {
@@ -635,6 +700,12 @@ export class MemoryAgentStore implements AgentStore {
     if (!tenantId || !ownerId || snapshot.shipmentId.length < 8 || snapshot.status !== "quoted" ||
         snapshot.events.length !== 0 || audit.tenantId !== tenantId || audit.actorId !== ownerId ||
         audit.targetId !== snapshot.shipmentId || !audit.id) throw new Error("INVALID_SHIPMENT_TRACKING_CREATE");
+    if (snapshot.organizationId) {
+      const organization = this.records.get(recordKey(
+        tenantId, "__toman_org_registry__", "organization", snapshot.organizationId
+      )) as StoredOrganizationAccess | undefined;
+      assertShipmentWriteAuthorization(tenantId, ownerId, ownerId, snapshot, organization);
+    }
     const key = recordKey(tenantId, ownerId, "shipment-tracking", snapshot.shipmentId);
     if (this.records.has(key)) return false;
     if (this.audit.some((item) => item.id === audit.id)) throw new Error("AUDIT_EVENT_ID_CONFLICT");
@@ -725,6 +796,38 @@ export class PostgresAgentStore implements AgentStore {
       )
     `);
     await this.pool.query("CREATE INDEX IF NOT EXISTS toman_agent_audit_tenant_created_idx ON toman_agent_audit (tenant_id, created_at DESC)");
+  }
+
+  private async assertShipmentShareMutationLocked(
+    client: PoolClient,
+    tenantId: string,
+    actorId: string,
+    grant: StoredShipmentAccessGrant
+  ): Promise<void> {
+    const shipmentResult = await client.query(
+      `SELECT payload_ciphertext,payload_iv,payload_tag FROM toman_agent_records
+       WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='shipment-tracking' AND record_id=$3
+       FOR UPDATE`,
+      [tenantId, grant.shipmentOwnerId, grant.shipmentId]
+    );
+    const shipmentRow = shipmentResult.rows[0] as {
+      payload_ciphertext: Buffer; payload_iv: Buffer; payload_tag: Buffer;
+    } | undefined;
+    const shipment = shipmentRow ? this.open<ShipmentTrackingSnapshot>(shipmentRow) : undefined;
+    const organizationResult = await client.query(
+      `SELECT payload_ciphertext,payload_iv,payload_tag FROM toman_agent_records
+       WHERE tenant_id=$1 AND owner_id='__toman_org_registry__'
+         AND record_kind='organization' AND record_id=$2
+       FOR UPDATE`,
+      [tenantId, grant.organizationId]
+    );
+    const organizationRow = organizationResult.rows[0] as {
+      payload_ciphertext: Buffer; payload_iv: Buffer; payload_tag: Buffer;
+    } | undefined;
+    const organization = organizationRow
+      ? this.open<StoredOrganizationAccess>(organizationRow)
+      : undefined;
+    assertShipmentShareMutation(tenantId, actorId, grant, shipment, organization);
   }
 
   private seal(value: unknown): { ciphertext: Buffer; iv: Buffer; tag: Buffer } {
@@ -819,6 +922,10 @@ export class PostgresAgentStore implements AgentStore {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      if (kind === "shipment-access") {
+        const grant = value as StoredShipmentAccessGrant;
+        await this.assertShipmentShareMutationLocked(client, tenantId, event.actorId, grant);
+      }
       const inserted = await client.query(
         `INSERT INTO toman_agent_records
           (tenant_id, owner_id, record_kind, record_id, payload_ciphertext, payload_iv, payload_tag, record_revision)
@@ -864,6 +971,24 @@ export class PostgresAgentStore implements AgentStore {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      if (kind === "shipment-access") {
+        const nextGrant = value as StoredShipmentAccessGrant;
+        await this.assertShipmentShareMutationLocked(client, tenantId, event.actorId, nextGrant);
+        const previousResult = await client.query(
+          `SELECT payload_ciphertext,payload_iv,payload_tag FROM toman_agent_records
+           WHERE tenant_id=$1 AND owner_id=$2 AND record_kind='shipment-access' AND record_id=$3
+           FOR UPDATE`,
+          [tenantId, ownerId, id]
+        );
+        const previousRow = previousResult.rows[0] as {
+          payload_ciphertext: Buffer; payload_iv: Buffer; payload_tag: Buffer;
+        } | undefined;
+        if (!previousRow) {
+          await client.query("ROLLBACK");
+          return false;
+        }
+        assertStableShipmentGrant(this.open<StoredShipmentAccessGrant>(previousRow), nextGrant);
+      }
       const updated = await client.query(
         `UPDATE toman_agent_records
          SET payload_ciphertext=$5, payload_iv=$6, payload_tag=$7, record_revision=$8, updated_at=now()
@@ -1470,6 +1595,22 @@ export class PostgresAgentStore implements AgentStore {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      if (snapshot.organizationId) {
+        const organizationResult = await client.query(
+          `SELECT payload_ciphertext,payload_iv,payload_tag FROM toman_agent_records
+           WHERE tenant_id=$1 AND owner_id='__toman_org_registry__'
+             AND record_kind='organization' AND record_id=$2
+           FOR UPDATE`,
+          [tenantId, snapshot.organizationId]
+        );
+        const organizationRow = organizationResult.rows[0] as {
+          payload_ciphertext: Buffer; payload_iv: Buffer; payload_tag: Buffer;
+        } | undefined;
+        const organization = organizationRow
+          ? this.open<StoredOrganizationAccess>(organizationRow)
+          : undefined;
+        assertShipmentWriteAuthorization(tenantId, ownerId, ownerId, snapshot, organization);
+      }
       const inserted = await client.query(
         `INSERT INTO toman_agent_records
          (tenant_id,owner_id,record_kind,record_id,payload_ciphertext,payload_iv,payload_tag)
