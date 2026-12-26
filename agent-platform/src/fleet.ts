@@ -406,21 +406,27 @@ export class FleetService {
     let current = await this.load(actor, organizationId);
     requireRole(activeMember(current, actor.subject), ["org_admin", "logistics_operator"]);
     let fleet = fleetState(current);
-    const previousOffer = fleet.assignments[input.shipmentId];
-    if (previousOffer?.status === "offered" &&
-        Date.parse(previousOffer.offerExpiresAt) <= Date.now()) {
-      const expiredAt = new Date().toISOString();
-      const expired: FleetAssignmentRecord = {
-        ...previousOffer, status: "cancelled", revision: previousOffer.revision + 1,
-        updatedAt: expiredAt, trip: { ...previousOffer.trip, status: "cancelled", updatedAt: expiredAt }
-      };
+    const expiryNow = Date.now();
+    const expiredAt = new Date(expiryNow).toISOString();
+    const expiredOffers = Object.values(fleet.assignments).filter((assignment) =>
+      assignment.status === "offered" && Date.parse(assignment.offerExpiresAt) <= expiryNow
+    );
+    if (expiredOffers.length > 0) {
+      const assignments = { ...fleet.assignments };
+      for (const offer of expiredOffers) {
+        assignments[offer.shipmentId] = {
+          ...offer, status: "cancelled", revision: offer.revision + 1,
+          updatedAt: expiredAt,
+          trip: { ...offer.trip, status: "cancelled", updatedAt: expiredAt }
+        };
+      }
       const expiredOrganization: OrganizationRecord = {
         ...current, revision: current.revision + 1, updatedAt: expiredAt,
-        fleet: { ...fleet, assignments: { ...fleet.assignments, [input.shipmentId]: expired } }
+        fleet: { ...fleet, assignments }
       };
-      await this.commit(actor, current, expiredOrganization, "fleet.assignment.offer_expired", {
-        shipmentId: input.shipmentId, assignmentId: previousOffer.id,
-        offerExpiresAt: previousOffer.offerExpiresAt
+      await this.commit(actor, current, expiredOrganization, "fleet.assignment.offers_expired", {
+        assignmentIds: expiredOffers.map((offer) => offer.id),
+        shipmentIds: expiredOffers.map((offer) => offer.shipmentId)
       }, expiredAt);
       current = expiredOrganization;
       fleet = fleetState(current);
@@ -730,6 +736,18 @@ export class FleetService {
       throw new Error("FLEET_READ_FORBIDDEN");
     }
     return structuredClone(fleetState(current));
+  }
+
+  async getMyAssignments(
+    actor: Principal,
+    organizationId: string
+  ): Promise<FleetAssignmentRecord[]> {
+    const current = await this.load(actor, organizationId);
+    const member = activeMember(current, actor.subject);
+    if (!member.roles.includes("driver")) throw new Error("FLEET_DRIVER_ROLE_REQUIRED");
+    return Object.values(fleetState(current).assignments)
+      .filter((assignment) => assignment.driverSubjectId === actor.subject)
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
   }
 
   async getAssignment(
