@@ -122,6 +122,21 @@ export async function createAgentPlatform(
     }
     next();
   });
+  const rate = new FixedWindowRateLimiter({
+    windowMs: 60_000, maxRequests: 180, maxKeys: 20_000
+  });
+  // Apply before any body parser so unauthenticated payloads cannot consume
+  // unbounded JSON parsing work before the general request budget is checked.
+  app.use((req, res, next) => {
+    const result = rate.consume(req.socket.remoteAddress ?? "unknown");
+    if (!result.allowed) {
+      res.setHeader("retry-after", String(Math.max(1, Math.ceil((result.resetAt - Date.now()) / 1_000))));
+      res.status(429).json({ error: "RATE_LIMITED" });
+      return;
+    }
+    next();
+  });
+
   const carrierIngressRate = new FixedWindowRateLimiter({
     windowMs: 60_000, maxRequests: 60, maxKeys: 10_000
   });
@@ -173,18 +188,6 @@ export async function createAgentPlatform(
 
   app.use(express.json({ limit: "1mb", type: ["application/json", "application/a2a+json"] }));
 
-  const rate = new FixedWindowRateLimiter({
-    windowMs: 60_000, maxRequests: 180, maxKeys: 20_000
-  });
-  app.use((req, res, next) => {
-    const result = rate.consume(req.socket.remoteAddress ?? "unknown");
-    if (!result.allowed) {
-      res.setHeader("retry-after", String(Math.max(1, Math.ceil((result.resetAt - Date.now()) / 1_000))));
-      res.status(429).json({ error: "RATE_LIMITED" });
-      return;
-    }
-    next();
-  });
 
   app.get("/healthz", (_req, res) => {
     res.status(200).json({
