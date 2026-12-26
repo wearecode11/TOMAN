@@ -5,6 +5,10 @@ import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
 import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 import {EIP712} from "@openzeppelin/contracts/utils/cryptography/EIP712.sol";
 
+interface ITomanEmergencyMarginEngine {
+    function pauseEngine() external;
+}
+
 interface ITomanEmergencyToken {
     function pause() external;
     function unpause() external;
@@ -37,8 +41,11 @@ contract TomanEmergencyCouncil is AccessControl, EIP712 {
         keccak256("EmergencyUnfreeze(uint256 nonce,address account,bytes32 reasonHash,uint64 validUntil)");
     bytes32 public constant APPEAL_TYPEHASH =
         keccak256("FreezeAppealResolution(uint256 nonce,address account,uint64 appealId,bool release,bytes32 decisionHash,uint64 validUntil)");
+    bytes32 public constant MARGIN_PAUSE_TYPEHASH =
+        keccak256("EmergencyMarginPause(uint256 nonce,bytes32 reasonHash,uint64 validUntil)");
 
     ITomanEmergencyToken public immutable token;
+    ITomanEmergencyMarginEngine public marginEngine;
     address[5] private _signers;
     mapping(address signer => bool enabled) public emergencySigners;
     uint256 public nonce;
@@ -54,8 +61,13 @@ contract TomanEmergencyCouncil is AccessControl, EIP712 {
     error TooManySignatures(uint256 supplied);
     error SignersNotStrictlyAscending();
     error UnauthorizedEmergencySigner(address signer);
+    error MarginEngineAlreadyConfigured();
+    error MarginEngineNotConfigured();
+    error InvalidMarginEngine(address engine);
 
     event EmergencySignerReplaced(address indexed previousSigner, address indexed newSigner);
+    event MarginEngineConfigured(address indexed marginEngine);
+    event EmergencyMarginPaused(bytes32 indexed reasonHash, uint256 indexed nonce, address indexed submitter, uint8 approvals);
     event EmergencyPaused(bytes32 indexed reasonHash, uint256 indexed nonce, address indexed submitter, uint8 approvals);
     event EmergencyUnpaused(bytes32 indexed reasonHash, uint256 indexed nonce, address indexed submitter, uint8 approvals);
     event EmergencyAccountFrozen(
@@ -177,6 +189,29 @@ contract TomanEmergencyCouncil is AccessControl, EIP712 {
                 )
             )
         );
+    }
+
+
+    /// @notice Bind the isolated-margin engine once. The council can only pause it; only Timelock can unpause.
+    function setMarginEngine(address engine) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        if (address(marginEngine) != address(0)) revert MarginEngineAlreadyConfigured();
+        if (engine == address(0) || engine.code.length == 0) revert InvalidMarginEngine(engine);
+        marginEngine = ITomanEmergencyMarginEngine(engine);
+        emit MarginEngineConfigured(engine);
+    }
+
+    function marginPauseDigest(bytes32 reasonHash, uint64 validUntil) public view returns (bytes32) {
+        return _hashTypedDataV4(keccak256(abi.encode(MARGIN_PAUSE_TYPEHASH, nonce, reasonHash, validUntil)));
+    }
+
+    function pauseMarginEngine(bytes32 reasonHash, uint64 validUntil, bytes[] calldata signatures) external {
+        _checkAction(reasonHash, validUntil);
+        if (address(marginEngine) == address(0)) revert MarginEngineNotConfigured();
+        uint256 actionNonce = nonce;
+        _verifyThreshold(marginPauseDigest(reasonHash, validUntil), signatures);
+        nonce = actionNonce + 1;
+        marginEngine.pauseEngine();
+        emit EmergencyMarginPaused(reasonHash, actionNonce, msg.sender, uint8(signatures.length));
     }
 
     function pauseToken(bytes32 reasonHash, uint64 validUntil, bytes[] calldata signatures) external {
