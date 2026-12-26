@@ -62,6 +62,15 @@ Stage 8 begins with secure platform foundations and one end-to-end human-approve
 
 The current service is not deployed and no model, identity provider, production database, external MCP/A2A agent, legal-source corpus or live government/bank/tax/carrier/arbitration provider is configured. Approval alone never sends an external request. The streaming chat path, ordered provider registry/opt-in failover, persistent workflow-plan lifecycle, PostgreSQL encrypted JobQueue and approval-bound Execution Gateway are implemented and CI-validated. Jobs use unique idempotency keys, multi-worker atomic claims, expiring leases/heartbeats, per-step bounded typed retries and dead-letter status. Workflow compensation is an explicit new approval tied to a successful original Job and result digest; it never automatically reverses the original action. Owner-scoped in-app workflow notifications are stored encrypted and inserted atomically with WorkflowRecord/audit changes. The Worker pool is disabled by default, and this repository registers no live external executor; therefore no bank, government, tax, carrier, arbitration or blockchain operation can be executed. At-least-once job delivery requires idempotent destination adapters. Remaining work includes delegated task callbacks/external push delivery, rich artifact editing/versioning, DOCX/spreadsheet/image attachments, OCR, malware scanning, official legal-source ingestion/monitoring, data-classification provider routing/policy, and verified live domain connectors. No external provider credentials are configured in the repository. No independent audit or legal opinion has been completed.
 
+
+### Organization-aware logistics authorization (implemented foundation)
+
+- Added a tenant-bound organization registry with a bootstrap `org_admin`, revisioned membership records, and the roles `org_admin`, `logistics_operator`, `driver`, `observer`, and `inspector`.
+- Membership/role changes use encrypted record compare-and-swap and insert their Audit event in the same commit. Concurrent updates are serialized by the organization revision; the last active administrator cannot be demoted or revoked.
+- Shipment records may be bound to an organization. Access by other members is explicit per-shipment `read`/`write` sharing, with immediate revocation and tenant/membership revalidation on every request. Existing personal shipment ownership remains supported.
+- Driver, observer and inspector roles are read-only in this foundation. Driver write access is intentionally withheld until the next driver/vehicle assignment and authenticated driver-session workflow can bind writes to an assigned trip.
+- Implementation and API contract: [ORGANIZATION_ACCESS_MODEL.md](ORGANIZATION_ACCESS_MODEL.md). No identity provider is provisioned and no external carrier is connected.
+
 ## Current implementation snapshot
 
 **Phase 1:** canonical denomination and fixed-point calculation primitives are implemented. The latest full GitHub Actions validation for the Phase 1 baseline passed 65/65 Foundry tests and the MetaMask deployment UI build.
