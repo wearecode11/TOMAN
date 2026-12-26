@@ -125,21 +125,8 @@ const pollInterval=positiveInt(process.env.POLL_INTERVAL_MS,"POLL_INTERVAL_MS",1
 if(pollInterval<3000)throw new Error("POLL_INTERVAL_MS must be at least 3000ms");
 const startBlock=BigInt(positiveInt(process.env.START_BLOCK,"START_BLOCK",0));
 const statePath=resolve(process.env.RELAYER_STATE_PATH?.trim()||"./.state/relayer.json");
-await mkdir(dirname(statePath),{recursive:true});
 const relayerLockPath=statePath+".lock";
 let relayerLockHandle;
-try{
-  relayerLockHandle=await open(relayerLockPath,"wx",0o600);
-  await relayerLockHandle.writeFile(JSON.stringify({pid:process.pid,startedAt:new Date().toISOString()}));
-  await relayerLockHandle.sync();
-}catch(error){
-  if(relayerLockHandle){
-    await relayerLockHandle.close().catch(()=>undefined);
-    await unlink(relayerLockPath).catch(()=>undefined);
-  }
-  if(error?.code==="EEXIST")throw new Error("Another bridge relayer owns this state file; verify the lock PID before removing a stale lock: "+relayerLockPath);
-  throw error;
-}
 const bindAddress=process.env.RELAYER_BIND?.trim()||"127.0.0.1";
 const port=positiveInt(process.env.RELAYER_PORT,"RELAYER_PORT",8790);
 if(port<1||port>65535)throw new Error("RELAYER_PORT is invalid");
@@ -273,6 +260,20 @@ const signatureThreshold=Number(await destinationClient.readContract({
   address:destinationBridge,abi:DESTINATION_ABI,functionName:"signatureThreshold"
 }));
 if(signatureThreshold<3)throw new Error("Destination bridge signature threshold is below 3");
+
+await mkdir(dirname(statePath),{recursive:true});
+try{
+  relayerLockHandle=await open(relayerLockPath,"wx",0o600);
+  await relayerLockHandle.writeFile(JSON.stringify({pid:process.pid,startedAt:new Date().toISOString()}));
+  await relayerLockHandle.sync();
+}catch(error){
+  if(relayerLockHandle){
+    await relayerLockHandle.close().catch(()=>undefined);
+    await unlink(relayerLockPath).catch(()=>undefined);
+  }
+  if(error?.code==="EEXIST")throw new Error("Another bridge relayer owns this state file; verify the lock PID before removing a stale lock: "+relayerLockPath);
+  throw error;
+}
 
 function isRecord(value){
   return value!==null&&typeof value==="object"&&!Array.isArray(value);
@@ -1073,12 +1074,24 @@ server.headersTimeout=10000;
 server.requestTimeout=15000;
 server.keepAliveTimeout=5000;
 server.maxHeadersCount=32;
-server.listen(port,bindAddress,()=>log("info","Bridge relayer API listening",{bindAddress,port}));
 let stopping=false;
 process.on("SIGINT",()=>{stopping=true;log("info","SIGINT received");if(server.listening)server.close();});
 process.on("SIGTERM",()=>{stopping=true;log("info","SIGTERM received");if(server.listening)server.close();});
 const once=process.argv.includes("--once");
 try{
+  if(!once){
+    await new Promise((resolve,reject)=>{
+      const onError=error=>{server.off("listening",onListening);reject(error);};
+      const onListening=()=>{
+        server.off("error",onError);
+        log("info","Bridge relayer API listening",{bindAddress,port});
+        resolve();
+      };
+      server.once("error",onError);
+      server.once("listening",onListening);
+      server.listen(port,bindAddress);
+    });
+  }
   do{
     try{await processFinalizedEvents();}
     catch(error){log("error","Source event scan failed",{error:String(error)});}
