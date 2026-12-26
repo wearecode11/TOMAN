@@ -8,6 +8,22 @@ export interface AgentStoreCommitOptions {
   linkedRecords?: Array<{ kind: "approval" | "notification"; id: string; value: unknown }>;
 }
 
+export interface FleetAssignmentAcceptanceCommitInput {
+  tenantId: string;
+  organizationId: string;
+  actorId: string;
+  expectedOrganizationRevision: number;
+  nextOrganization: unknown;
+  shipmentOwnerId: string;
+  shipmentId: string;
+  event: ShipmentTrackingEvent;
+  audits: AgentAuditEvent[];
+  assignmentIndex: {
+    id: string; tenantId: string; ownerId: string; organizationId: string;
+    shipmentId: string; shipmentOwnerId: string; driverSubjectId: string; assignmentId: string;
+  };
+}
+
 export interface ApprovalDecisionCommitInput {
   tenantId: string;
   ownerId: string;
@@ -142,6 +158,7 @@ export interface AgentStore {
     tenantId: string, ownerId: string, shipmentId: string,
     event: ShipmentTrackingEvent, audit: AgentAuditEvent
   ): Promise<AppendTrackingResult>;
+  commitFleetAssignmentAcceptance(input: FleetAssignmentAcceptanceCommitInput): Promise<boolean>;
   appendAudit(event: AgentAuditEvent): Promise<void>;
   close(): Promise<void>;
 }
@@ -241,7 +258,20 @@ interface StoredOrganizationAccess {
   tenantId: string;
   ownerId: string;
   status: string;
+  revision?: number;
   members: Record<string, { roles: string[]; status: string }>;
+  fleet?: {
+    drivers: Record<string, { status: string; licenceExpiresAt: string }>;
+    vehicles: Record<string, {
+      status: string; maxPayloadKg: number; capabilities: string[];
+      registrationExpiresAt: string; insuranceExpiresAt: string;
+    }>;
+    assignments: Record<string, {
+      id: string; shipmentId: string; shipmentOwnerId: string; driverSubjectId: string;
+      vehicleId: string; createdBy: string; status: string; deliveryDueAt: string;
+      cargoWeightKg: number; requiredCapabilities: string[]; termsDigest: string;
+    }>;
+  };
 }
 interface StoredShipmentAccessGrant {
   id: string;
@@ -277,12 +307,16 @@ function assertShipmentWriteAuthorization(
   const member = Object.hasOwn(organization.members ?? {}, actorId)
     ? organization.members[actorId]
     : undefined;
-  if (!member || member.status !== "active" ||
-      !Array.isArray(member.roles) ||
-      (!member.roles.includes("org_admin") && !member.roles.includes("logistics_operator"))) {
+  if (!member || member.status !== "active" || !Array.isArray(member.roles)) {
     throw new Error("SHIPMENT_ACCESS_DENIED");
   }
-  if (ownerId !== actorId) {
+  const assignment = organization.fleet?.assignments?.[shipment.shipmentId];
+  const assignedDriver = member.roles.includes("driver") &&
+    assignment?.status === "active" && assignment.driverSubjectId === actorId &&
+    assignment.shipmentOwnerId === ownerId && assignment.shipmentId === shipment.shipmentId;
+  const writer = member.roles.includes("org_admin") || member.roles.includes("logistics_operator");
+  if (!writer && !assignedDriver) throw new Error("SHIPMENT_ACCESS_DENIED");
+  if (ownerId !== actorId && !assignedDriver) {
     if (!grant || grant.tenantId !== tenantId || grant.ownerId !== "__toman_shipment_acl__" ||
         grant.organizationId !== organization.id || grant.shipmentId !== shipment.shipmentId ||
         grant.shipmentOwnerId !== ownerId || grant.subjectId !== actorId ||
@@ -326,6 +360,69 @@ function assertShipmentShareMutation(
     if (!recipient || recipient.status !== "active") {
       throw new Error("ORGANIZATION_MEMBERSHIP_REQUIRED");
     }
+  }
+}
+
+function validateFleetAssignmentAcceptance(
+  current: StoredOrganizationAccess, next: StoredOrganizationAccess,
+  tenantId: string, actorId: string, shipment: ShipmentTrackingSnapshot,
+  event: ShipmentTrackingEvent, input: FleetAssignmentAcceptanceCommitInput
+): void {
+  if (current.id !== input.organizationId || current.tenantId !== tenantId ||
+      current.ownerId !== "__toman_org_registry__" || current.status !== "active" ||
+      current.revision !== input.expectedOrganizationRevision) {
+    throw new Error("FLEET_ASSIGNMENT_REVISION_CONFLICT");
+  }
+  const actor = Object.hasOwn(current.members ?? {}, actorId) ? current.members[actorId] : undefined;
+  const assignment = next.fleet?.assignments?.[input.shipmentId];
+  const previous = current.fleet?.assignments?.[input.shipmentId];
+  const driver = current.fleet?.drivers?.[actorId];
+  const vehicle = assignment ? current.fleet?.vehicles?.[assignment.vehicleId] : undefined;
+  if (!actor || actor.status !== "active" || !actor.roles?.includes("driver") ||
+      !driver || driver.status !== "verified" || !vehicle || vehicle.status !== "verified" ||
+      !assignment || assignment.status !== "active" || assignment.shipmentId !== input.shipmentId ||
+      assignment.shipmentOwnerId !== input.shipmentOwnerId || assignment.driverSubjectId !== actorId ||
+      previous?.status !== "offered" || previous.id !== assignment.id ||
+      next.revision !== input.expectedOrganizationRevision + 1 ||
+      shipment.shipmentId !== input.shipmentId || shipment.organizationId !== input.organizationId ||
+      shipment.status !== "booked" || event.shipmentId !== input.shipmentId ||
+      event.status !== "assigned" || event.source !== "system" ||
+      event.sourceEventId !== "fleet-assignment:" + assignment.id ||
+      !/^[a-f0-9]{64}$/.test(event.payloadDigest) ||
+      !Number.isFinite(Date.parse(assignment.deliveryDueAt)) ||
+      Date.parse(driver.licenceExpiresAt) <= Date.parse(assignment.deliveryDueAt) ||
+      Date.parse(vehicle.registrationExpiresAt) <= Date.parse(assignment.deliveryDueAt) ||
+      Date.parse(vehicle.insuranceExpiresAt) <= Date.parse(assignment.deliveryDueAt) ||
+      vehicle.maxPayloadKg < assignment.cargoWeightKg ||
+      assignment.requiredCapabilities.some((capability) => !vehicle.capabilities.includes(capability))) {
+    throw new Error("FLEET_ASSIGNMENT_ACCEPTANCE_INVALID");
+  }
+  const drivers = new Set<string>();
+  const vehicles = new Set<string>();
+  for (const candidate of Object.values(next.fleet?.assignments ?? {})) {
+    if (candidate.status !== "offered" && candidate.status !== "active") continue;
+    if (drivers.has(candidate.driverSubjectId) || vehicles.has(candidate.vehicleId)) {
+      throw new Error("FLEET_RESOURCE_ALREADY_RESERVED");
+    }
+    drivers.add(candidate.driverSubjectId);
+    vehicles.add(candidate.vehicleId);
+  }
+  if (input.assignmentIndex.id !== createHash("sha256")
+      .update([tenantId, actorId, input.shipmentId].join("\u0000"), "utf8").digest("hex") ||
+      input.assignmentIndex.tenantId !== tenantId ||
+      input.assignmentIndex.ownerId !== "__toman_fleet_registry__" ||
+      input.assignmentIndex.organizationId !== input.organizationId ||
+      input.assignmentIndex.shipmentId !== input.shipmentId ||
+      input.assignmentIndex.shipmentOwnerId !== input.shipmentOwnerId ||
+      input.assignmentIndex.driverSubjectId !== actorId ||
+      input.assignmentIndex.assignmentId !== assignment.id) {
+    throw new Error("FLEET_ASSIGNMENT_INDEX_INVALID");
+  }
+  if (!input.audits.length || input.audits.some((audit) =>
+    audit.tenantId !== tenantId || !audit.actorId || !audit.agentId || !audit.id ||
+    !audit.eventType || (audit.eventType === "shipment.assigned" ? audit.targetId !== input.shipmentId
+      : audit.targetId !== input.organizationId))) {
+    throw new Error("FLEET_ASSIGNMENT_AUDIT_INVALID");
   }
 }
 
@@ -688,6 +785,30 @@ export class MemoryAgentStore implements AgentStore {
     this.records.set(key, structuredClone(input.nextKey));
     this.audit.push(structuredClone(input.audit));
     return "rotated";
+  }
+
+  async commitFleetAssignmentAcceptance(input: FleetAssignmentAcceptanceCommitInput): Promise<boolean> {
+    const organizationKey = recordKey(input.tenantId, "__toman_org_registry__", "organization", input.organizationId);
+    const shipmentKey = recordKey(input.tenantId, input.shipmentOwnerId, "shipment-tracking", input.shipmentId);
+    const currentOrganization = this.records.get(organizationKey) as StoredOrganizationAccess | undefined;
+    const currentShipment = this.records.get(shipmentKey) as ShipmentTrackingSnapshot | undefined;
+    if (!currentOrganization || !currentShipment) return false;
+    validateFleetAssignmentAcceptance(
+      currentOrganization, input.nextOrganization as StoredOrganizationAccess,
+      input.tenantId, input.actorId, currentShipment, input.event, input
+    );
+    const result = applyShipmentTrackingEvent(currentShipment, input.event);
+    if (result.outcome !== "appended") throw new Error("FLEET_ASSIGNMENT_TRACKING_EVENT_DUPLICATE");
+    const auditIds = new Set(this.audit.map((event) => event.id));
+    if (input.audits.some((audit) => auditIds.has(audit.id))) throw new Error("AUDIT_EVENT_ID_CONFLICT");
+    const indexKey = recordKey(input.tenantId, input.assignmentIndex.ownerId,
+      "fleet-driver-assignment", input.assignmentIndex.id);
+    // No await occurs between validation and all writes in the memory adapter.
+    this.records.set(organizationKey, structuredClone(input.nextOrganization));
+    this.records.set(shipmentKey, structuredClone(result.snapshot));
+    this.records.set(indexKey, structuredClone(input.assignmentIndex));
+    this.audit.push(...structuredClone(input.audits));
+    return true;
   }
 
   async appendAudit(event: AgentAuditEvent): Promise<void> {
