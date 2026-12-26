@@ -92,6 +92,7 @@ export interface FleetAssignmentRecord {
   status: "offered" | "active" | "declined" | "completed" | "returned" | "cancelled";
   pickupAt: string;
   deliveryDueAt: string;
+  offerExpiresAt: string;
   cargoWeightKg: number;
   requiredCapabilities: FleetCapability[];
   freightAmountMinor: number;
@@ -391,7 +392,7 @@ export class FleetService {
     assertText(input.vehicleId, "vehicleId", 128);
     const pickupAtMs = validInstant(input.pickupAt, "pickupAt");
     const deliveryDueAtMs = validInstant(input.deliveryDueAt, "deliveryDueAt");
-    if (deliveryDueAtMs <= pickupAtMs || deliveryDueAtMs <= Date.now()) {
+    if (pickupAtMs <= Date.now() || deliveryDueAtMs <= pickupAtMs) {
       throw new Error("INVALID_FLEET_SCHEDULE");
     }
     if (!Number.isSafeInteger(input.cargoWeightKg) || input.cargoWeightKg < 0 ||
@@ -470,6 +471,7 @@ export class FleetService {
       status: "offered",
       pickupAt: trip.pickupAt,
       deliveryDueAt: trip.deliveryDueAt,
+      offerExpiresAt: new Date(Math.min(pickupAtMs, Date.now() + 24 * 60 * 60 * 1000)).toISOString(),
       cargoWeightKg: input.cargoWeightKg,
       requiredCapabilities,
       freightAmountMinor: input.freightAmountMinor,
@@ -509,6 +511,21 @@ export class FleetService {
     }
     const driver = fleet.drivers[actor.subject];
     const vehicle = fleet.vehicles[existing.vehicleId];
+    if (Date.parse(existing.offerExpiresAt) <= Date.now()) {
+      const now = new Date().toISOString();
+      const expired: FleetAssignmentRecord = {
+        ...existing, status: "cancelled", revision: existing.revision + 1, updatedAt: now,
+        trip: { ...existing.trip, status: "cancelled", updatedAt: now }
+      };
+      const next: OrganizationRecord = {
+        ...current, revision: current.revision + 1, updatedAt: now,
+        fleet: { ...fleet, assignments: { ...fleet.assignments, [shipmentId]: expired } }
+      };
+      await this.commit(actor, current, next, "fleet.assignment.offer_expired", {
+        shipmentId, assignmentId: existing.id, offerExpiresAt: existing.offerExpiresAt
+      }, now);
+      return expired;
+    }
     if (!driver || driver.status !== "verified" || !vehicle || vehicle.status !== "verified") {
       throw new Error("FLEET_CREDENTIALS_NOT_VALID");
     }
@@ -563,10 +580,45 @@ export class FleetService {
       shipmentOwnerId: existing.shipmentOwnerId,
       shipmentId,
       event,
-      audits
+      audits,
+      assignmentIndex: {
+        id: createHash("sha256").update([actor.tenantId, actor.subject, shipmentId].join("\u0000"), "utf8").digest("hex"),
+        tenantId: actor.tenantId,
+        ownerId: "__toman_fleet_registry__",
+        organizationId: current.id,
+        shipmentId,
+        shipmentOwnerId: existing.shipmentOwnerId,
+        driverSubjectId: actor.subject,
+        assignmentId: existing.id
+      }
     });
     if (!committed) throw new Error("FLEET_ASSIGNMENT_REVISION_CONFLICT");
     return updated;
+  }
+
+  async cancelAssignment(
+    actor: Principal,
+    organizationId: string,
+    shipmentId: string
+  ): Promise<FleetAssignmentRecord> {
+    const current = await this.load(actor, organizationId);
+    requireRole(activeMember(current, actor.subject), ["org_admin", "logistics_operator"]);
+    const fleet = fleetState(current);
+    const existing = fleet.assignments[shipmentId];
+    if (!existing || existing.status !== "offered") throw new Error("FLEET_ASSIGNMENT_NOT_OFFERED");
+    const now = new Date().toISOString();
+    const cancelled: FleetAssignmentRecord = {
+      ...existing, status: "cancelled", revision: existing.revision + 1, updatedAt: now,
+      trip: { ...existing.trip, status: "cancelled", updatedAt: now }
+    };
+    const next: OrganizationRecord = {
+      ...current, revision: current.revision + 1, updatedAt: now,
+      fleet: { ...fleet, assignments: { ...fleet.assignments, [shipmentId]: cancelled } }
+    };
+    await this.commit(actor, current, next, "fleet.assignment.cancelled", {
+      shipmentId, assignmentId: existing.id
+    }, now);
+    return cancelled;
   }
 
   async recordCarrierWaybillReference(
