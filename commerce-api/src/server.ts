@@ -6,7 +6,7 @@ import {
   verifyTypedData, type Address, type Hex
 } from "viem";
 import { factoryAbi, escrowAbi, stateNames, milestoneStateNames } from "./abi.ts";
-import { verifyDeliveryProof } from "./attestations.ts";
+import { verifyDeliveryProof, verifyDeliveryReviews, type DeliveryReviewerSignature } from "./attestations.ts";
 import { EncryptedEvidenceStore } from "./evidence-store.ts";
 import { FileNonceReservations } from "./nonce-store.ts";
 import { ArbitrationCaseStore } from "./case-store.ts";
@@ -184,7 +184,7 @@ async function main(): Promise<void> {
       const tradeId = tradeNumber(match[1]!);
       const address = await escrowForTrade(tradeId);
       const fields = await Promise.all([
-        "buyer", "seller", "arbitrator", "deliveryAttestor", "tomanToken", "totalAmount",
+        "buyer", "seller", "arbitrator", "deliveryAttestor", "deliveryReviewQuorum", "deliveryReviewerCount", "tomanToken", "totalAmount",
         "totalFunded", "remainingBalance", "totalAllocated", "totalClaimable",
         "fundingDeadline", "refundAfter", "agreementHash", "state", "milestoneCount",
         "refundPending", "refundExecuteAt", "disputeEvidenceHash", "resolutionPending",
@@ -195,14 +195,18 @@ async function main(): Promise<void> {
         } as never);
         return value;
       }));
-      const [buyer, seller, arbitrator, deliveryAttestor, token, amount, funded, remaining,
-        allocated, claimable, fundingDeadline, refundAfter, agreementHash, state, count,
+      const [buyer, seller, arbitrator, deliveryAttestor, deliveryReviewQuorum, reviewerCount,
+        token, amount, funded, remaining, allocated, claimable, fundingDeadline, refundAfter,
+        agreementHash, state, count,
         refundPending, refundExecuteAt, disputeEvidenceHash, resolutionPending,
         resolutionExecuteAt, resolutionDecisionHash, accounting] = fields as unknown as [
-          Address, Address, Address, Address, Address, bigint, bigint, bigint, bigint, bigint,
-          bigint, bigint, Hex, number, bigint, boolean, bigint, Hex, boolean, bigint, Hex,
+          Address, Address, Address, Address, bigint, bigint, Address, bigint, bigint, bigint,
+          bigint, bigint, bigint, bigint, Hex, number, bigint, boolean, bigint, Hex, boolean, bigint, Hex,
           readonly [bigint, bigint, boolean]
         ];
+      const deliveryReviewers = await Promise.all(Array.from({ length: Number(reviewerCount) }, async (_, index) =>
+        client.readContract({ address, abi: escrowAbi, functionName: "deliveryReviewer", args: [BigInt(index)] })
+      ));
       const milestones = await Promise.all(Array.from({ length: Number(count) }, async (_, index) => {
         const item = await client.readContract({
           address, abi: escrowAbi, functionName: "milestone", args: [BigInt(index + 1)]
@@ -218,7 +222,8 @@ async function main(): Promise<void> {
         };
       }));
       send(res, 200, {
-        tradeId: tradeId.toString(), escrow: address, buyer, seller, arbitrator, deliveryAttestor, token,
+        tradeId: tradeId.toString(), escrow: address, buyer, seller, arbitrator, deliveryAttestor,
+        deliveryReviewers, deliveryReviewQuorum: Number(deliveryReviewQuorum), token,
         totalAmount: amount.toString(), totalFunded: funded.toString(), remainingBalance: remaining.toString(),
         totalAllocated: allocated.toString(), totalClaimable: claimable.toString(),
         fundingDeadline: fundingDeadline.toString(), refundAfter: refundAfter.toString(),
@@ -400,12 +405,27 @@ async function main(): Promise<void> {
       const milestoneId = fieldBigInt(body, "milestoneId");
       if (milestoneId < 1n || milestoneId > 32n) throw new Error("INVALID_MILESTONE_ID");
       const address = await escrowForTrade(tradeId);
-      const expectedAttestor = await client.readContract({ address, abi: escrowAbi, functionName: "deliveryAttestor" });
+      const evidenceId = fieldString(body, "evidenceId");
       const proof = {
         tradeId, milestoneId, evidenceHash: bytes32(fieldString(body, "evidenceHash"), "evidence_hash"),
         deliveredAt: fieldBigInt(body, "deliveredAt"), validUntil: fieldBigInt(body, "validUntil"),
         signature: signature(fieldString(body, "signature"))
       };
+      const metadata = await evidenceStore.getMetadata(evidenceId);
+      if (metadata.tradeId !== tradeId.toString() ||
+          metadata.escrow.toLowerCase() !== address.toLowerCase() ||
+          metadata.milestoneId !== milestoneId.toString() ||
+          metadata.evidenceHash.toLowerCase() !== proof.evidenceHash.toLowerCase()) {
+        throw new Error("DELIVERY_EVIDENCE_BINDING_MISMATCH");
+      }
+      const [expectedAttestor, quorum, reviewerCount] = await Promise.all([
+        client.readContract({ address, abi: escrowAbi, functionName: "deliveryAttestor" }),
+        client.readContract({ address, abi: escrowAbi, functionName: "deliveryReviewQuorum" }),
+        client.readContract({ address, abi: escrowAbi, functionName: "deliveryReviewerCount" })
+      ]);
+      const allowedReviewers = await Promise.all(Array.from({length:Number(reviewerCount)},(_,index)=>
+        client.readContract({address,abi:escrowAbi,functionName:"deliveryReviewer",args:[BigInt(index)]})
+      ));
       const checked = await verifyDeliveryProof({
         chainId: cfg.chainId, escrow: address, expectedAttestor: getAddress(expectedAttestor), proof
       });
@@ -413,9 +433,33 @@ async function main(): Promise<void> {
         address, abi: escrowAbi, functionName: "deliveryAttestationDigest",
         args: [milestoneId, proof.evidenceHash, proof.deliveredAt, proof.validUntil]
       });
+      const rawReviews = body.reviewerSignatures;
+      if (!Array.isArray(rawReviews) || rawReviews.length > Number(reviewerCount)) {
+        throw new Error("DELIVERY_REVIEW_QUORUM_NOT_MET");
+      }
+      const reviewerSignatures: DeliveryReviewerSignature[] = rawReviews.map((item) => {
+        if (!item || typeof item !== "object" || Array.isArray(item)) {
+          throw new Error("INVALID_DELIVERY_REVIEW_SIGNATURE");
+        }
+        const row = item as Record<string, unknown>;
+        const reviewerText = typeof row.reviewer === "string" ? row.reviewer : "";
+        if (!isAddress(reviewerText)) throw new Error("INVALID_DELIVERY_REVIEWER");
+        return {
+          reviewer: getAddress(reviewerText),
+          signature: signature(typeof row.signature === "string" ? row.signature : "")
+        };
+      });
+      const reviewResult = await verifyDeliveryReviews({
+        chainId: cfg.chainId, escrow: address, proof, attestationDigest: digest,
+        allowedReviewers: allowedReviewers.map((reviewer) => getAddress(reviewer)),
+        quorum: Number(quorum), reviews: reviewerSignatures
+      });
       send(res, 200, {
         verified: true, signer: checked.signer, escrow: address, digest,
-        evidenceHash: proof.evidenceHash, tradeId: tradeId.toString(), milestoneId: milestoneId.toString()
+        evidenceId, evidenceHash: proof.evidenceHash,
+        tradeId: tradeId.toString(), milestoneId: milestoneId.toString(),
+        reviewers: reviewResult.reviewers, reviewQuorum: Number(quorum),
+        reviewerSignatures
       });
       return;
     }
