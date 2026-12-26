@@ -700,6 +700,17 @@ export class FleetService {
     return updated;
   }
 
+  async getFleet(actor: Principal, organizationId: string): Promise<OrganizationFleetState> {
+    const current = await this.load(actor, organizationId);
+    const member = activeMember(current, actor.subject);
+    if (!member.roles.some((role) =>
+      role === "org_admin" || role === "logistics_operator" || role === "inspector"
+    )) {
+      throw new Error("FLEET_READ_FORBIDDEN");
+    }
+    return structuredClone(fleetState(current));
+  }
+
   async getAssignment(
     actor: Principal,
     organizationId: string,
