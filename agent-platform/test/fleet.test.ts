@@ -114,6 +114,8 @@ test("fleet dispatch verifies credentials, prevents double-booking and scopes dr
     currencyCode: "IRR"
   });
   assert.equal(assignment.status, "offered");
+  assert.deepEqual((await fleet.getMyAssignments(driver, organization.id)).map((item) => item.id), [assignment.id]);
+  await assert.rejects(() => fleet.getMyAssignments(observer, organization.id), /FLEET_DRIVER_ROLE_REQUIRED/);
   assert.equal(assignment.trip.documentType, "toman_operational_trip_record");
   assert.equal(assignment.trip.legalNotice, "NOT_AN_OFFICIAL_TRANSPORT_WAYBILL");
   assert.equal(assignment.trip.status, "dispatch_offered");
@@ -276,4 +278,10 @@ test("expired dispatch offers release driver and vehicle reservations without an
   });
   assert.equal(next.status, "offered");
   assert.notEqual(next.id, first.id);
+  const updatedOrganization = await store.get<any>(
+    admin.tenantId, "__toman_org_registry__", "organization", organization.id
+  );
+  assert.equal(updatedOrganization.fleet.assignments[firstShipment].status, "cancelled",
+    "expired offers are cancelled and release their resources during the next dispatch operation");
+  assert.equal(updatedOrganization.fleet.assignments[secondShipment].status, "offered");
 });
