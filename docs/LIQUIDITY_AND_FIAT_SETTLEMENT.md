@@ -126,13 +126,13 @@ Only minimal hashes/commitments go on-chain. Do not place bank account numbers, 
 
 The development branch replaces the prior single-operator/hash path with:
 - request-bound asset ID, exact oracle-derived payout quantity, quote price/timestamp, beneficiary commitment, minimum payout and expiry;
-- reserve quantity locking at request creation, with overbooking prevention and protection against reserve-attestor reductions below locked quantities;
+- reserve quantity locking at request creation, with overbooking prevention and protection against unrelated custody reductions below locked quantities; an attested shortfall outside reserved units is recorded and makes new issuance fail closed;
 - five unique settlement signers with a 3-of-5 threshold in the MetaMask and Foundry deployment paths;
 - EIP-712 processing approval before the payment service sends funds, and a second EIP-712 payout attestation after actual payment;
 - per-request nonces, signer uniqueness/order, globally unique payout-reference hashes and bounded attestation expiry;
 - a signed `payoutCompletedAt` timestamp. A proof may be submitted after request expiry only if the quorum attests that the external payment actually completed before the deadline;
 - Pending, Processing, Disputed, Completed, Rejected, Cancelled and Expired states;
-- atomic TOMAN burn plus consumption of the exact selected asset quantity, with solvency checks in the same transaction;
+- atomic TOMAN burn plus consumption of the exact previously reserved asset quantity; any under-backed residual is reported honestly and blocks new issuance rather than reverting a completed payout attestation;
 - safe cancellation before processing and quorum rejection or timeout/refund paths that release locked reserve units. Only Pending requests may be automatically expired and refunded; Processing/Disputed requests remain locked until threshold completion or rejection.
 
 The EVM still cannot independently observe a bank transfer. A signed payout attestation is an accountable claim by the settlement signer quorum about an external event; it is not cryptographic proof of a bank balance or transfer. The bank/payment rail, beneficiary validation, reconciliation, HSM-backed signer service, signer rotation operations, complaint procedures and legal authorization must be integrated and tested before production.
