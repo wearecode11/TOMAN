@@ -219,6 +219,28 @@ function validateAuditedRecordInsert(
     }
     return;
   }
+  if (kind === "carrier-webhook-quarantine") {
+    const webhook = candidate as typeof candidate & {
+      providerId?: unknown; eventId?: unknown; organizationId?: unknown;
+      payloadDigest?: unknown; payloadBase64?: unknown; quarantineReason?: unknown;
+      signatureTimestamp?: unknown; receivedAt?: unknown;
+    };
+    if (ownerId !== "__toman_carrier_webhook__" || webhook.status !== "pending_review" ||
+        typeof webhook.providerId !== "string" || !/^[a-z0-9][a-z0-9._-]{1,63}$/.test(webhook.providerId) ||
+        typeof webhook.eventId !== "string" || webhook.eventId.length < 1 || webhook.eventId.length > 160 ||
+        typeof webhook.organizationId !== "string" || webhook.organizationId.length < 1 ||
+        typeof webhook.payloadDigest !== "string" || !/^[a-f0-9]{64}$/.test(webhook.payloadDigest) ||
+        typeof webhook.payloadBase64 !== "string" || webhook.payloadBase64.length > 350_000 ||
+        (webhook.quarantineReason !== "INVALID_JSON" &&
+          webhook.quarantineReason !== "AWAITING_PROVIDER_MAPPING_AND_HUMAN_REVIEW") ||
+        typeof webhook.signatureTimestamp !== "string" || !/^\d{1,12}$/.test(webhook.signatureTimestamp) ||
+        typeof webhook.receivedAt !== "string" || !Number.isFinite(Date.parse(webhook.receivedAt)) ||
+        event.actorId !== "carrier:" + webhook.providerId ||
+        event.eventType !== "carrier.webhook.quarantined") {
+      throw new Error("INVALID_CARRIER_WEBHOOK_QUARANTINE_RECORD");
+    }
+    return;
+  }
   throw new Error("AUDITED_INSERT_KIND_NOT_ALLOWED");
 }
 
@@ -226,11 +248,13 @@ function validateRevisionedRecord(
   tenantId: string, ownerId: string, kind: string, id: string,
   expectedRevision: number, value: unknown, event: AgentAuditEvent
 ): void {
-  const validKind = ["workflow", "tenant-a2a-registration", "organization", "shipment-access"].includes(kind);
+  const validKind = ["workflow", "tenant-a2a-registration", "organization", "shipment-access",
+    "carrier-webhook-quarantine"].includes(kind);
   const validOwner =
     kind === "tenant-a2a-registration" ? ownerId === "__tenant_a2a_registry__" :
     kind === "organization" ? ownerId === "__toman_org_registry__" :
     kind === "shipment-access" ? ownerId === "__toman_shipment_acl__" :
+    kind === "carrier-webhook-quarantine" ? ownerId === "__toman_carrier_webhook__" :
     kind === "workflow";
   const candidate = value as { id?: unknown; tenantId?: unknown; ownerId?: unknown; revision?: unknown } | null;
   if (!validKind || !validOwner || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1) {
@@ -247,7 +271,7 @@ function assertGenericWriteAllowed(kind: string): void {
   if (kind === "tenant-a2a-registration") {
     throw new Error("A2A_REGISTRATION_REQUIRES_ATOMIC_AUDIT_INSERT");
   }
-  if (kind === "organization" || kind === "shipment-access") {
+  if (kind === "organization" || kind === "shipment-access" || kind === "carrier-webhook-quarantine") {
     throw new Error("RECORD_REQUIRES_ATOMIC_AUDIT_INSERT");
   }
 }
@@ -995,7 +1019,7 @@ export class PostgresAgentStore implements AgentStore {
     } | undefined;
     if (!row) return undefined;
     const value = this.open<T>(row);
-    if (["workflow", "tenant-a2a-registration", "organization", "shipment-access"].includes(kind) && row.record_revision === null) {
+    if (["workflow", "tenant-a2a-registration", "organization", "shipment-access", "carrier-webhook-quarantine"].includes(kind) && row.record_revision === null) {
       const candidate = value as {
         revision?: unknown; tenantId?: unknown; ownerId?: unknown; id?: unknown;
       };
@@ -1023,9 +1047,9 @@ export class PostgresAgentStore implements AgentStore {
   async put<T>(tenantId: string, ownerId: string, kind: string, id: string, value: T): Promise<void> {
     assertGenericWriteAllowed(kind);
     const sealed = this.seal(value);
-    const revision = ["workflow", "tenant-a2a-registration", "organization", "shipment-access"].includes(kind)
+    const revision = ["workflow", "tenant-a2a-registration", "organization", "shipment-access", "carrier-webhook-quarantine"].includes(kind)
       ? (value as { revision?: unknown }).revision : null;
-    if (["workflow", "tenant-a2a-registration", "organization", "shipment-access"].includes(kind) &&
+    if (["workflow", "tenant-a2a-registration", "organization", "shipment-access", "carrier-webhook-quarantine"].includes(kind) &&
         (!Number.isSafeInteger(revision) || (revision as number) < 1)) {
       throw new Error("REVISION_METADATA_INVALID");
     }
