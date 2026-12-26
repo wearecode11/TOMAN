@@ -229,6 +229,14 @@ function validateRevisionedRecord(
 function requiresAuditedWrite(kind: string): boolean {
   return ["tenant-a2a-registration", "organization", "shipment-access"].includes(kind);
 }
+function assertGenericWriteAllowed(kind: string): void {
+  if (kind === "tenant-a2a-registration") {
+    throw new Error("A2A_REGISTRATION_REQUIRES_ATOMIC_AUDIT_INSERT");
+  }
+  if (kind === "organization" || kind === "shipment-access") {
+    throw new Error("RECORD_REQUIRES_ATOMIC_AUDIT_INSERT");
+  }
+}
 
 
 interface StoredOrganizationAccess {
@@ -302,12 +310,12 @@ export class MemoryAgentStore implements AgentStore {
   }
 
   async put<T>(tenantId: string, ownerId: string, kind: string, id: string, value: T): Promise<void> {
-    if (requiresAuditedWrite(kind)) throw new Error("RECORD_REQUIRES_ATOMIC_AUDIT_INSERT");
+    assertGenericWriteAllowed(kind);
     this.records.set(recordKey(tenantId, ownerId, kind, id), structuredClone(value));
   }
 
   async putIfAbsent<T>(tenantId: string, ownerId: string, kind: string, id: string, value: T): Promise<boolean> {
-    if (requiresAuditedWrite(kind)) throw new Error("RECORD_REQUIRES_ATOMIC_AUDIT_INSERT");
+    assertGenericWriteAllowed(kind);
     const key = recordKey(tenantId, ownerId, kind, id);
     if (this.records.has(key)) return false;
     this.records.set(key, structuredClone(value));
@@ -640,7 +648,7 @@ export class MemoryAgentStore implements AgentStore {
     event: ShipmentTrackingEvent, audit: AgentAuditEvent
   ): Promise<AppendTrackingResult> {
     if (!tenantId || !ownerId || audit.tenantId !== tenantId || !audit.actorId ||
-        event.sourceId !== audit.actorId || audit.targetId !== shipmentId || !audit.id) {
+        audit.targetId !== shipmentId || !audit.id) {
       throw new Error("INVALID_SHIPMENT_TRACKING_COMMIT");
     }
     const kind = "shipment-tracking";
@@ -769,7 +777,7 @@ export class PostgresAgentStore implements AgentStore {
   }
 
   async put<T>(tenantId: string, ownerId: string, kind: string, id: string, value: T): Promise<void> {
-    if (requiresAuditedWrite(kind)) throw new Error("RECORD_REQUIRES_ATOMIC_AUDIT_INSERT");
+    assertGenericWriteAllowed(kind);
     const sealed = this.seal(value);
     const revision = ["workflow", "tenant-a2a-registration", "organization", "shipment-access"].includes(kind)
       ? (value as { revision?: unknown }).revision : null;
@@ -789,7 +797,7 @@ export class PostgresAgentStore implements AgentStore {
   }
 
   async putIfAbsent<T>(tenantId: string, ownerId: string, kind: string, id: string, value: T): Promise<boolean> {
-    if (requiresAuditedWrite(kind)) throw new Error("RECORD_REQUIRES_ATOMIC_AUDIT_INSERT");
+    assertGenericWriteAllowed(kind);
     const sealed = this.seal(value);
     const result = await this.pool.query(
       `INSERT INTO toman_agent_records
@@ -1490,7 +1498,7 @@ export class PostgresAgentStore implements AgentStore {
     event: ShipmentTrackingEvent, audit: AgentAuditEvent
   ): Promise<AppendTrackingResult> {
     if (!tenantId || !ownerId || audit.tenantId !== tenantId || !audit.actorId ||
-        event.sourceId !== audit.actorId || audit.targetId !== shipmentId || !audit.id) {
+        audit.targetId !== shipmentId || !audit.id) {
       throw new Error("INVALID_SHIPMENT_TRACKING_COMMIT");
     }
     const client = await this.pool.connect();
