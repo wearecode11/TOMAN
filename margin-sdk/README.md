@@ -62,3 +62,5 @@ The SDK includes `getTraderPositionIds()`, which queries historical `PositionOpe
 - The SDK does not configure markets, oracle sources, insurance policy, governance roles, or emergency controls.
 - No live keeper/monitor is included. Production operators must monitor oracle freshness, market breakers, margin health, funding, open interest, insurance solvency and liquidation liveness.
 - This package has not been type-checked or tested in this development pass; that validation is intentionally deferred until the final testing stage.
+
+Funding preview methods are additive view selectors. Existing deployed engine instances do not gain them automatically; deploy the updated contract and point the SDK at the new engine address before calling these methods.

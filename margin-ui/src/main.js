@@ -238,10 +238,16 @@ async function inspectPosition() {
     log("Position #"+id+" is closed. Owner="+owner+", original notional="+format(p.notionalWad)+" TOMAN.");
     return;
   }
-  const [health,funding]=await Promise.all([
-    e.getPositionHealth(id),
-    e.getPositionFunding(id)
-  ]);
+  const health=await e.getPositionHealth(id);
+  let funding;
+  try {
+    funding=await e.getPositionFunding(id);
+  } catch(error) {
+    throw new Error(
+      "Funding preview is unavailable from this deployed engine. Deploy the updated TomanMarginEngine contract before using this panel. "+
+      String(error)
+    );
+  }
   $("fundingGross").textContent=format(funding.grossFundingDueWad);
   $("fundingPayable").textContent=format(funding.fundingPayableWad);
   $("collateralAfterFunding").textContent=format(funding.remainingCollateralWad);

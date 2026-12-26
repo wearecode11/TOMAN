@@ -274,12 +274,20 @@ export class TomanMarginSdk {
   async readPositionFunding(positionId: bigint): Promise<MarginPositionFunding> {
     await this.assertChain();
     if (positionId <= 0n) throw new Error("Position ID must be positive");
-    const result = await this.config.publicClient.readContract({
-      address: this.engine,
-      abi: marginAbi,
-      functionName: "getPositionFunding",
-      args: [positionId]
-    });
+    let result;
+    try {
+      result = await this.config.publicClient.readContract({
+        address: this.engine,
+        abi: marginAbi,
+        functionName: "getPositionFunding",
+        args: [positionId]
+      });
+    } catch (error) {
+      throw new Error(
+        "Funding preview is unavailable from this deployed engine. Deploy a TomanMarginEngine build that includes getPositionFunding. " +
+        String(error)
+      );
+    }
     return {
       currentFundingIndexWad: result[0],
       grossFundingDueWad: result[1],
