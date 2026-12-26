@@ -228,6 +228,88 @@ export class TomanBridgeSdk {
     });
   }
 
+  async relayerHealth(baseUrl: string): Promise<unknown> {
+    return this.relayerRequest(baseUrl, "", "GET", "/health");
+  }
+
+  async listRelayerPending(baseUrl: string, apiToken: string): Promise<unknown> {
+    return this.relayerRequest(baseUrl, apiToken, "GET", "/v1/pending");
+  }
+
+  async submitApprovalToRelayer(
+    baseUrl: string,
+    apiToken: string,
+    messageId: Hex,
+    approval: SignedBridgeMessage
+  ): Promise<unknown> {
+    await this.assertChain();
+    bytes32(messageId);
+    const validator = address(approval.validator, "Validator");
+    const messageExistsOnSource = approval.digest;
+    if (!/^0x[0-9a-fA-F]{64}$/.test(messageExistsOnSource)) throw new Error("Approval digest must be bytes32");
+    const recovered = address(
+      await recoverAddress({ hash: approval.digest, signature: approval.signature }),
+      "Recovered validator"
+    );
+    if (recovered.toLowerCase() !== validator.toLowerCase()) {
+      throw new Error("Approval signature does not match the declared validator");
+    }
+    const enabled = await this.config.publicClient.readContract({
+      address: this.bridge, abi: bridgeAbi, functionName: "validators", args: [validator]
+    });
+    if (!enabled) throw new Error("Signer is not an enabled validator on this endpoint");
+    return this.relayerRequest(baseUrl, apiToken, "POST", "/v1/approvals", {
+      messageId, validator, signature: approval.signature
+    });
+  }
+
+  async requestRelayerTransaction(
+    baseUrl: string,
+    apiToken: string,
+    messageId: Hex
+  ): Promise<unknown> {
+    bytes32(messageId);
+    return this.relayerRequest(baseUrl, apiToken, "POST", "/v1/relay", { messageId });
+  }
+
+  private async relayerRequest(
+    baseUrl: string,
+    apiToken: string,
+    method: "GET" | "POST",
+    path: string,
+    body?: Record<string, string>
+  ): Promise<unknown> {
+    let base: URL;
+    try { base = new URL(baseUrl); } catch { throw new Error("Relayer URL is invalid"); }
+    const localHttp = base.protocol === "http:" &&
+      (base.hostname === "localhost" || base.hostname === "127.0.0.1" || base.hostname === "::1");
+    if (base.protocol !== "https:" && !localHttp) {
+      throw new Error("Relayer URL must use HTTPS outside localhost");
+    }
+    if (path !== "/health" && apiToken.length < 32) {
+      throw new Error("Relayer API token must contain at least 32 characters");
+    }
+    const headers: Record<string, string> = { accept: "application/json" };
+    if (path !== "/health") headers.authorization = "Bearer " + apiToken;
+    if (body) headers["content-type"] = "application/json";
+    const response = await fetch(new URL(path, base), {
+      method,
+      headers,
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      signal: AbortSignal.timeout(10_000)
+    });
+    const text = await response.text();
+    let result: unknown;
+    try { result = text ? JSON.parse(text) : {}; } catch { result = { raw: text }; }
+    if (!response.ok) {
+      const detail = result && typeof result === "object" && "error" in result
+        ? String((result as { error: unknown }).error)
+        : response.statusText;
+      throw new Error("Bridge relayer HTTP " + response.status + ": " + detail);
+    }
+    return result;
+  }
+
   async waitForTransaction(hash: Hex) {
     await this.assertChain();
     return this.config.publicClient.waitForTransactionReceipt({hash});
