@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { Pool } from "pg";
 import type { AgentAuditEvent, PendingApproval } from "./types.ts";
 import { pendingApprovalDigest } from "./approvals.ts";
@@ -228,6 +228,63 @@ function validateRevisionedRecord(
 
 function requiresAuditedWrite(kind: string): boolean {
   return ["tenant-a2a-registration", "organization", "shipment-access"].includes(kind);
+}
+
+
+interface StoredOrganizationAccess {
+  id: string;
+  tenantId: string;
+  ownerId: string;
+  status: string;
+  members: Record<string, { roles: string[]; status: string }>;
+}
+interface StoredShipmentAccessGrant {
+  id: string;
+  tenantId: string;
+  ownerId: string;
+  organizationId: string;
+  shipmentId: string;
+  shipmentOwnerId: string;
+  subjectId: string;
+  permission: string;
+  status: string;
+}
+function shipmentAccessRecordId(shipmentId: string, subjectId: string): string {
+  return createHash("sha256").update([shipmentId, subjectId].join("\u0000"), "utf8").digest("hex");
+}
+function assertShipmentWriteAuthorization(
+  tenantId: string,
+  ownerId: string,
+  actorId: string,
+  shipment: ShipmentTrackingSnapshot,
+  organization?: StoredOrganizationAccess,
+  grant?: StoredShipmentAccessGrant
+): void {
+  if (!shipment.organizationId) {
+    if (ownerId !== actorId) throw new Error("SHIPMENT_ACCESS_DENIED");
+    return;
+  }
+  if (!organization || organization.tenantId !== tenantId ||
+      organization.ownerId !== "__toman_org_registry__" ||
+      organization.id !== shipment.organizationId || organization.status !== "active") {
+    throw new Error("SHIPMENT_ACCESS_DENIED");
+  }
+  const member = Object.hasOwn(organization.members ?? {}, actorId)
+    ? organization.members[actorId]
+    : undefined;
+  if (!member || member.status !== "active" ||
+      !Array.isArray(member.roles) ||
+      (!member.roles.includes("org_admin") && !member.roles.includes("logistics_operator"))) {
+    throw new Error("SHIPMENT_ACCESS_DENIED");
+  }
+  if (ownerId !== actorId) {
+    if (!grant || grant.tenantId !== tenantId || grant.ownerId !== "__toman_shipment_acl__" ||
+        grant.organizationId !== organization.id || grant.shipmentId !== shipment.shipmentId ||
+        grant.shipmentOwnerId !== ownerId || grant.subjectId !== actorId ||
+        grant.permission !== "write" || grant.status !== "active") {
+      throw new Error("SHIPMENT_ACCESS_DENIED");
+    }
+  }
 }
 
 function recordKey(tenantId: string, ownerId: string, kind: string, id: string): string {
@@ -590,6 +647,15 @@ export class MemoryAgentStore implements AgentStore {
     const key = recordKey(tenantId, ownerId, kind, shipmentId);
     const current = this.records.get(key) as ShipmentTrackingSnapshot | undefined;
     if (!current) throw new Error("SHIPMENT_TRACKING_NOT_FOUND");
+    const organization = current.organizationId
+      ? this.records.get(recordKey(tenantId, "__toman_org_registry__", "organization", current.organizationId)) as StoredOrganizationAccess | undefined
+      : undefined;
+    const grant = current.organizationId && ownerId !== audit.actorId
+      ? this.records.get(recordKey(
+          tenantId, "__toman_shipment_acl__", "shipment-access", shipmentAccessRecordId(shipmentId, audit.actorId)
+        )) as StoredShipmentAccessGrant | undefined
+      : undefined;
+    assertShipmentWriteAuthorization(tenantId, ownerId, audit.actorId, current, organization, grant);
     const result = applyShipmentTrackingEvent(current, event);
     if (result.outcome === "duplicate") return result;
     if (this.audit.some((item) => item.id === audit.id)) throw new Error("AUDIT_EVENT_ID_CONFLICT");
@@ -1441,6 +1507,37 @@ export class PostgresAgentStore implements AgentStore {
       if (!row) throw new Error("SHIPMENT_TRACKING_NOT_FOUND");
       const current = this.open<ShipmentTrackingSnapshot>(row);
       if (current.shipmentId !== shipmentId) throw new Error("SHIPMENT_TRACKING_OWNER_MISMATCH");
+      const organization = current.organizationId
+        ? await client.query(
+            `SELECT payload_ciphertext,payload_iv,payload_tag
+             FROM toman_agent_records
+             WHERE tenant_id=$1 AND owner_id='__toman_org_registry__'
+               AND record_kind='organization' AND record_id=$2
+             FOR UPDATE`,
+            [tenantId, current.organizationId]
+          )
+        : undefined;
+      const organizationRow = organization?.rows[0] as {
+        payload_ciphertext: Buffer; payload_iv: Buffer; payload_tag: Buffer;
+      } | undefined;
+      const organizationRecord = organizationRow
+        ? this.open<StoredOrganizationAccess>(organizationRow)
+        : undefined;
+      const grantResult = current.organizationId && ownerId !== audit.actorId
+        ? await client.query(
+            `SELECT payload_ciphertext,payload_iv,payload_tag
+             FROM toman_agent_records
+             WHERE tenant_id=$1 AND owner_id='__toman_shipment_acl__'
+               AND record_kind='shipment-access' AND record_id=$2
+             FOR UPDATE`,
+            [tenantId, shipmentAccessRecordId(shipmentId, audit.actorId)]
+          )
+        : undefined;
+      const grantRow = grantResult?.rows[0] as {
+        payload_ciphertext: Buffer; payload_iv: Buffer; payload_tag: Buffer;
+      } | undefined;
+      const grant = grantRow ? this.open<StoredShipmentAccessGrant>(grantRow) : undefined;
+      assertShipmentWriteAuthorization(tenantId, ownerId, audit.actorId, current, organizationRecord, grant);
       const result = applyShipmentTrackingEvent(current, event);
       if (result.outcome === "duplicate") {
         await client.query("ROLLBACK");
