@@ -96,7 +96,7 @@ The initial five reserve attestation signer addresses and 3-of-5 threshold are c
 
 ## Contracts not included in this core deployment
 
-This deployer does deploy the shared OracleRegistry and TomanPriceOracle used for market-price aggregation, but it does not deploy ConsentRegistry, AttestationVerifier, Smart Commerce/escrow, any bridge, a fiat custody system, bank/provider adapters, or a reserve proof service. The OracleRegistry and TomanPriceOracle are deployed with all market pairs disabled; no live provider polling, signer service or price submission is connected. These components must not be represented as operational feeds or verified reserves. A bridge must remain disabled until a separately reviewed canonical-supply and cross-chain security design is implemented.
+This deployer does deploy the shared OracleRegistry and TomanPriceOracle used for market-price aggregation, but it does not deploy ConsentRegistry, AttestationVerifier, Smart Commerce/escrow, any bridge, a fiat custody system, bank/provider adapters, or an independent custody-proof service. The ReserveAttestationController and Reserve SDK only verify quorum signatures over off-chain reserve snapshots; they do not prove custodian balances. The OracleRegistry and TomanPriceOracle are deployed with all market pairs disabled; no live provider polling, signer service or price submission is connected. These components must not be represented as operational feeds or verified reserves. A bridge must remain disabled until a separately reviewed canonical-supply and cross-chain security design is implemented.
 
 ## Deployment-state storage
 
