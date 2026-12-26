@@ -145,9 +145,9 @@ test("rejects a signer revoked after signature collection",async()=>{
 
 test("rejects expired and future-dated snapshots",async()=>{
  const {reserve}=setup();
- await assert.rejects(()=>reserve.digest(payload({validUntil:BigInt(NOW-1)}),
+ await assert.rejects(()=>reserve.digest(payload({validUntil:BigInt(NOW-1)})),
   (e:unknown)=>e instanceof ReserveAttestationError&&e.code==="INVALID_EXPIRY");
- await assert.rejects(()=>reserve.digest(payload({observedAt:BigInt(NOW+1)}),
+ await assert.rejects(()=>reserve.digest(payload({observedAt:BigInt(NOW+1)})),
   (e:unknown)=>e instanceof ReserveAttestationError&&e.code==="INVALID_OBSERVATION_TIME");
 });
 
