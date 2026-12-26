@@ -2,6 +2,7 @@ import {
   createPublicClient,
   createWalletClient,
   defineChain,
+  decodeEventLog,
   fallback,
   formatUnits,
   http,
@@ -21,6 +22,7 @@ const ABI = parseAbi([
   "function liquidatePosition(uint256 positionId) returns (uint256 ownerPayoutWad)",
   "function refreshMarketPrice(bytes32 marketId) returns (bool accepted)",
   "event PositionLiquidated(uint256 indexed positionId,address indexed trader,address indexed liquidator,uint256 markPriceWad,uint256 liquidatorRewardWad,uint256 ownerPayoutWad)",
+  "event MarketPriceRefreshed(bytes32 indexed marketId,uint256 priceWad,uint64 observedAt)",
   "event MarketCircuitBreakerTriggered(bytes32 indexed marketId,uint256 previousPriceWad,uint256 proposedPriceWad,uint256 deviationBps)"
 ]);
 
@@ -50,6 +52,31 @@ function log(level,message,fields={}) {
 }
 function toman(value) {
   return formatUnits(value,18);
+}
+function marketRefreshOutcome(receipt,marketId) {
+  let refreshed=false;
+  let circuitBreaker;
+  for(const entry of receipt.logs) {
+    if(getAddress(entry.address)!==engine) continue;
+    try {
+      const decoded=decodeEventLog({
+        abi:ABI,
+        data:entry.data,
+        topics:entry.topics,
+        strict:true
+      });
+      if(decoded.eventName==="MarketPriceRefreshed"&&
+        decoded.args.marketId.toLowerCase()===marketId.toLowerCase()) {
+        refreshed=true;
+      } else if(decoded.eventName==="MarketCircuitBreakerTriggered"&&
+        decoded.args.marketId.toLowerCase()===marketId.toLowerCase()) {
+        circuitBreaker=decoded.args;
+      }
+    } catch {
+      // Ignore unrelated logs emitted by the other contracts in the transaction.
+    }
+  }
+  return {refreshed,circuitBreaker};
 }
 async function sendAlert(webhook,payload) {
   if (!webhook) return;
@@ -347,6 +374,22 @@ async function scanAndRefresh() {
             });
             continue;
           }
+          const outcome=marketRefreshOutcome(priorReceipt,marketId);
+          if(outcome.circuitBreaker) {
+            log("critical","Market refresh transaction triggered the circuit breaker; reference was not updated",{
+              marketId,transactionHash:pendingHash,
+              previousPriceWad:outcome.circuitBreaker.previousPriceWad.toString(),
+              proposedPriceWad:outcome.circuitBreaker.proposedPriceWad.toString(),
+              deviationBps:outcome.circuitBreaker.deviationBps.toString()
+            });
+            continue;
+          }
+          if(!outcome.refreshed) {
+            log("error","Market refresh receipt has no matching MarketPriceRefreshed event; success was not assumed",{
+              marketId,transactionHash:pendingHash
+            });
+            continue;
+          }
           refreshed++;
           log("info","Previously submitted market refresh confirmed",{
             marketId,transactionHash:pendingHash,blockNumber:priorReceipt.blockNumber.toString(),
@@ -380,6 +423,22 @@ async function scanAndRefresh() {
         pendingMarketRefreshes.delete(marketKey);
         await saveKeeperState();
         if(receipt.status!=="success") throw new Error("refreshMarketPrice transaction reverted");
+        const outcome=marketRefreshOutcome(receipt,marketId);
+        if(outcome.circuitBreaker) {
+          log("critical","Market refresh transaction triggered the circuit breaker; reference was not updated",{
+            marketId,transactionHash:hash,
+            previousPriceWad:outcome.circuitBreaker.previousPriceWad.toString(),
+            proposedPriceWad:outcome.circuitBreaker.proposedPriceWad.toString(),
+            deviationBps:outcome.circuitBreaker.deviationBps.toString()
+          });
+          continue;
+        }
+        if(!outcome.refreshed) {
+          log("error","Market refresh receipt has no matching MarketPriceRefreshed event; success was not assumed",{
+            marketId,transactionHash:hash
+          });
+          continue;
+        }
         refreshed++;
         log("info","Market reference refreshed",{
           marketId,transactionHash:hash,blockNumber:receipt.blockNumber.toString(),
