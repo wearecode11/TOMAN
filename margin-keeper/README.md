@@ -10,7 +10,7 @@ npm install
 cp .env.example .env
 ```
 
-Set `DOTONE_RPC_URL`, `DOTONE_CHAIN_ID` and the verified `TOMAN_MARGIN_ENGINE_ADDRESS`. The process does not need a private key for read-only monitoring.
+Set `DOTONE_RPC_URL`, `DOTONE_CHAIN_ID` and the verified `TOMAN_MARGIN_ENGINE_ADDRESS`. Optional comma-separated `DOTONE_FALLBACK_RPC_URLS` are independently checked for matching chain ID and matching engine runtime bytecode before being added to viem's RPC fallback transport. A failed secondary endpoint is excluded and logged; the primary endpoint must pass startup checks. RPC failover is availability protection, not an independent consensus quorum. The process does not need a private key for read-only monitoring.
 
 ## Monitoring-only (default)
 
@@ -38,6 +38,7 @@ Market reference refresh is a separate transaction capability. Set `REFRESH_MARK
 ## Important boundaries
 
 - The transaction journal protects against duplicate submissions from this single process/state volume; it is not distributed locking. Run only one active instance against a given journal file.
+- Multiple RPC endpoints with matching chain ID and engine bytecode can improve read availability, but they do not form a consensus quorum or replace independent monitoring.
 - This keeper is a simple polling process, not a high-availability service. Run redundant instances with separate RPC providers, alerting and monitoring before production.
 - No liquidation transaction is submitted unless `EXECUTE_LIQUIDATIONS=true` and `LIQUIDATION_PRIVATE_KEY` is provided. Market refresh transactions require the independent `REFRESH_MARKET_PRICES=true` and `MARKET_REFRESH_PRIVATE_KEY` settings.
 - It does not configure or change any market, oracle pair, leverage, margin, insurance, breaker, settlement price or governance role.

@@ -2,8 +2,10 @@ import {
   createPublicClient,
   createWalletClient,
   defineChain,
+  fallback,
   formatUnits,
   http,
+  keccak256,
   isAddress,
   parseAbi,
   getAddress
@@ -65,20 +67,57 @@ const chainId=positiveInt(process.env.DOTONE_CHAIN_ID,"DOTONE_CHAIN_ID",505);
 const engineAddressRaw=required("TOMAN_MARGIN_ENGINE_ADDRESS");
 if (!isAddress(engineAddressRaw)) throw new Error("TOMAN_MARGIN_ENGINE_ADDRESS is invalid");
 const engine=getAddress(engineAddressRaw);
+const fallbackRpcUrls=(process.env.DOTONE_FALLBACK_RPC_URLS||"")
+  .split(",").map(value=>value.trim()).filter(Boolean);
+const candidateRpcUrls=[...new Set([rpcUrl,...fallbackRpcUrls])];
+function validateRpcUrl(value) {
+  let parsed;
+  try { parsed=new URL(value); } catch { throw new Error("Invalid EVM RPC URL"); }
+  const localHosts=new Set(["localhost","127.0.0.1","::1"]);
+  if(parsed.protocol!=="https:" && !(parsed.protocol==="http:"&&localHosts.has(parsed.hostname))) {
+    throw new Error("EVM RPC URLs must use HTTPS except for localhost development");
+  }
+  if(parsed.username||parsed.password) throw new Error("EVM RPC URLs must not embed credentials");
+}
+for(const candidate of candidateRpcUrls) validateRpcUrl(candidate);
 const chain=defineChain({
   id:chainId,
   name:"TOMAN configured EVM chain",
   nativeCurrency:{name:"Native gas token",symbol:"GAS",decimals:18},
-  rpcUrls:{default:{http:[rpcUrl]}}
+  rpcUrls:{default:{http:candidateRpcUrls}}
 });
-const publicClient=createPublicClient({chain,transport:http(rpcUrl)});
+async function probeRpc(candidate) {
+  const client=createPublicClient({chain,transport:http(candidate,{timeout:10000,retryCount:0})});
+  const actualChainId=await client.getChainId();
+  if(actualChainId!==chainId) throw new Error("RPC chain ID "+actualChainId+" does not match "+chainId);
+  const code=await client.getBytecode({address:engine});
+  if(!code||code==="0x") throw new Error("Margin engine bytecode is unavailable from this RPC");
+  return {client,codeHash:keccak256(code)};
+}
+const primaryProbe=await probeRpc(rpcUrl).catch(error=>{
+  throw new Error("Primary DOTONE_RPC_URL preflight failed: "+String(error));
+});
+const healthyRpcUrls=[rpcUrl];
+for(const candidate of fallbackRpcUrls) {
+  if(candidate===rpcUrl) continue;
+  try {
+    const probe=await probeRpc(candidate);
+    if(probe.codeHash!==primaryProbe.codeHash) {
+      throw new Error("Margin engine runtime bytecode differs from the primary RPC");
+    }
+    healthyRpcUrls.push(candidate);
+    log("info","Margin keeper fallback RPC passed chain and engine checks",{rpcEndpoint:new URL(candidate).host});
+  } catch(error) {
+    log("warn","Margin keeper fallback RPC excluded from failover",{rpcEndpoint:new URL(candidate).host,error:String(error)});
+  }
+}
+const publicClient=createPublicClient({
+  chain,
+  transport:fallback(healthyRpcUrls.map(candidate=>http(candidate,{timeout:10000,retryCount:1})))
+});
 const connectedChainId=await publicClient.getChainId();
 if(connectedChainId!==chainId) {
-  throw new Error("DOTONE_RPC_URL returned chain ID "+connectedChainId+" but DOTONE_CHAIN_ID is "+chainId);
-}
-const engineCode=await publicClient.getBytecode({address:engine});
-if(!engineCode || engineCode==="0x") {
-  throw new Error("TOMAN_MARGIN_ENGINE_ADDRESS has no contract bytecode on the configured chain");
+  throw new Error("Fallback RPC transport returned an unexpected chain ID "+connectedChainId);
 }
 const marketIds=(process.env.TOMAN_MARGIN_MARKET_IDS||"")
   .split(",").map(x=>x.trim()).filter(Boolean);
