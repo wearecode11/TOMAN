@@ -410,8 +410,10 @@ function validateFleetAssignmentAcceptance(
   }
   const drivers = new Set<string>();
   const vehicles = new Set<string>();
+  const now = Date.now();
   for (const candidate of Object.values(next.fleet?.assignments ?? {})) {
-    if (candidate.status !== "offered" && candidate.status !== "active") continue;
+    if (candidate.status !== "active" &&
+        !(candidate.status === "offered" && Date.parse(candidate.offerExpiresAt ?? "") > now)) continue;
     if (drivers.has(candidate.driverSubjectId) || vehicles.has(candidate.vehicleId)) {
       throw new Error("FLEET_RESOURCE_ALREADY_RESERVED");
     }
