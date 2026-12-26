@@ -33,7 +33,7 @@ const TYPES={BridgeMessage:[
   {name:"amount",type:"uint256"},{name:"nonce",type:"uint256"},{name:"validUntil",type:"uint64"}
 ]};
 const ZERO="0x0000000000000000000000000000000000000000";
-const KNOWN=new Set(["signed","submitted","deferred","processed","expired","rejected"]);
+const KNOWN=new Set(["signed","submitted","deferred","verification_pending","processed","expired","rejected"]);
 
 function req(name){const v=process.env[name]?.trim();if(!v)throw new Error("Missing "+name);return v;}
 function int(v,name,def){
@@ -174,7 +174,8 @@ function validateState(raw){
       if(typeof item.signature!=="string"||!/^0x[0-9a-fA-F]{130}$/.test(item.signature))throw new Error("Invalid stored validator signature");
       b32(item.digest,"stored digest");
     }
-    if(item.status==="deferred"&&(!Number.isSafeInteger(item.retryAt)||item.retryAt<0))throw new Error("Invalid deferred retry timestamp");
+    if(["deferred","verification_pending"].includes(item.status)&&(!Number.isSafeInteger(item.retryAt)||item.retryAt<0))throw new Error("Invalid validator retry timestamp");
+    if(item.status==="verification_pending"&&(!Number.isSafeInteger(item.verificationAttempts)||item.verificationAttempts<1||typeof item.lastVerificationError!=="string"))throw new Error("Invalid pending verification record");
     messages[id]={...item,message:toJson(m)};
   }
   return {version:1,identity,lastScannedBlock:raw.lastScannedBlock,messages};
@@ -219,7 +220,7 @@ function auth(req){
   return a.length===b.length&&timingSafeEqual(a,b);
 }
 function summary(){
-  const counts={signed:0,submitted:0,deferred:0,processed:0,expired:0,rejected:0};
+  const counts={signed:0,submitted:0,deferred:0,verification_pending:0,processed:0,expired:0,rejected:0};
   for(const m of Object.values(state.messages))counts[m.status]++;
   return {validator,sourceChainId:sourceId,destinationChainId:destinationId,finalityMode,minConfirmations:finalityMode==="confirmations"?minConfirmations:null,
     cursor:state.lastScannedBlock,messageCount:Object.keys(state.messages).length,counts};
@@ -366,29 +367,62 @@ async function processEvent(entry){
     await save();
     log("info","Bridge message verified and signed",{messageId:id,blockNumber:ref.blockNumber});
   }catch(error){
-    if(!(error instanceof PolicyError))throw error;
-    const status=error.code==="daily"?"deferred":error.code==="processed"||error.code==="nonce"?"processed":error.code==="expired"?"expired":"rejected";
-    state.messages[id]={message:toJson(m),source:ref,status,policyCode:error.code,policyReason:error.message,retryAt:error.retryAt||0};
+    const policy=error instanceof PolicyError;
+    const status=policy
+      ? error.code==="daily"?"deferred":error.code==="processed"||error.code==="nonce"?"processed":error.code==="expired"?"expired":"rejected"
+      : "verification_pending";
+    const record={message:toJson(m),source:ref,status};
+    if(policy){
+      record.policyCode=error.code;
+      record.policyReason=error.message;
+      record.retryAt=error.retryAt||0;
+    }else{
+      record.verificationAttempts=1;
+      record.retryAt=Date.now()+pollMs;
+      record.lastVerificationError=String(error).slice(0,1000);
+    }
+    state.messages[id]=record;
     nonceOwners.set(nonce,id);
     await save();
-    log("info","Message was not signed under validator policy",{messageId:id,status,reason:error.message});
+    log(policy?"info":"warn",policy?"Message was not signed under validator policy":"Message saved for verification retry",{
+      messageId:id,status,reason:String(error.message||error)
+    });
   }
 }
-async function retryDeferred(){
+async function retryPendingMessages(){
   for(const [id,item] of Object.entries(state.messages)){
-    if(item.status!=="deferred"||Date.now()<item.retryAt)continue;
+    if(!["deferred","verification_pending"].includes(item.status)||Date.now()<item.retryAt)continue;
     try{
       const signed=await verifyAndSign(fromJson(item.message),id,item.source);
       Object.assign(item,{status:"signed",validator,signature:signed.signature,digest:signed.digest,confirmations:signed.confirmations,
         finalizedBlock:signed.finalizedBlock,signedAt:new Date().toISOString(),submitAttempts:0,nextSubmitAt:0});
-      delete item.retryAt;delete item.policyCode;delete item.policyReason;
+      delete item.retryAt;delete item.policyCode;delete item.policyReason;delete item.verificationAttempts;delete item.lastVerificationError;
       await save();
+      log("info","Previously pending message now verified and signed",{messageId:id});
     }catch(error){
       if(error instanceof PolicyError){
-        if(error.code==="daily"){item.retryAt=error.retryAt;item.policyReason=error.message;}
-        else{item.status=error.code==="expired"?"expired":error.code==="processed"||error.code==="nonce"?"processed":"rejected";item.policyCode=error.code;item.policyReason=error.message;}
-        await save();
-      }else log("warn","Deferred message remains pending verification",{messageId:id,error:String(error)});
+        if(error.code==="daily"){
+          item.status="deferred";
+          item.retryAt=error.retryAt||Date.now()+pollMs;
+          item.policyCode=error.code;
+          item.policyReason=error.message;
+        }else{
+          item.status=error.code==="expired"?"expired":error.code==="processed"||error.code==="nonce"?"processed":"rejected";
+          item.policyCode=error.code;
+          item.policyReason=error.message;
+          delete item.retryAt;
+          delete item.verificationAttempts;
+          delete item.lastVerificationError;
+        }
+      }else{
+        const attempts=Math.min((item.verificationAttempts||0)+1,10);
+        item.status="verification_pending";
+        item.verificationAttempts=attempts;
+        item.retryAt=Date.now()+Math.min(15000*(2**(attempts-1)),900000);
+        item.lastVerificationError=String(error).slice(0,1000);
+      }
+      await save();
+      log("warn","Pending bridge message remains unsigned",{messageId:id,status:item.status,retryAt:item.retryAt,error:String(error)});
     }
   }
 }
@@ -466,7 +500,7 @@ try{
   }
   log("info","Validator started without a local private key",{validator,sourceId,destinationId,threshold:Number(threshold),sourceRpcCount:sourceInfo.rpcCount,destinationRpcCount:destinationInfo.rpcCount});
   do{
-    try{await scan();await retryDeferred();await submitSigned();log("info","Validator scan cycle completed",{cursor:state.lastScannedBlock});}
+    try{await scan();await retryPendingMessages();await submitSigned();log("info","Validator scan cycle completed",{cursor:state.lastScannedBlock});}
     catch(error){log("error","Validator cycle failed; cursor remains at last committed block",{error:String(error)});}
     if(once||stopping)break;
     await new Promise(resolve=>setTimeout(resolve,pollMs));
