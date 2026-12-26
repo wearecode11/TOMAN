@@ -185,6 +185,11 @@ const minTransactionConfirmations=positiveInt(
   "MIN_TRANSACTION_CONFIRMATIONS",
   10
 );
+const marketRefreshRetryCooldownMs=positiveInt(
+  process.env.MARKET_REFRESH_RETRY_COOLDOWN_MS,
+  "MARKET_REFRESH_RETRY_COOLDOWN_MS",
+  300000
+);
 if(minTransactionConfirmations<1||minTransactionConfirmations>100000) {
   throw new Error("MIN_TRANSACTION_CONFIRMATIONS must be from 1 to 100000");
 }
@@ -216,6 +221,7 @@ let keeperState={
   engine,
   pendingLiquidations:{},
   pendingMarketRefreshes:{},
+  marketRefreshRetryAt:{},
   lastLiquidationAttemptAt:{},
   lastAlertAt:{},
   alertRetryAt:{},
@@ -232,6 +238,7 @@ try {
   }
   const pending=parsed.pendingLiquidations??{};
   const pendingRefreshes=parsed.pendingMarketRefreshes??{};
+  const refreshRetryAt=parsed.marketRefreshRetryAt??{};
   const attempts=parsed.lastLiquidationAttemptAt??{};
   const sent=parsed.lastAlertAt??{};
   const retry=parsed.alertRetryAt??{};
@@ -239,6 +246,7 @@ try {
   for(const [name,value] of [
     ["pendingLiquidations",pending],
     ["pendingMarketRefreshes",pendingRefreshes],
+    ["marketRefreshRetryAt",refreshRetryAt],
     ["lastLiquidationAttemptAt",attempts],
     ["lastAlertAt",sent],
     ["alertRetryAt",retry],
@@ -273,6 +281,11 @@ try {
       throw new Error("Keeper state contains an invalid pending market refresh entry");
     }
   }
+  for(const [marketId,timestamp] of Object.entries(refreshRetryAt)) {
+    if(!/^0x[0-9a-fA-F]{64}$/.test(marketId)||!Number.isSafeInteger(timestamp)||timestamp<0) {
+      throw new Error("Keeper state contains an invalid market refresh retry timestamp");
+    }
+  }
   for(const [positionId,timestamp] of Object.entries(attempts)) {
     if(!/^\d+$/.test(positionId)||!Number.isSafeInteger(timestamp)||timestamp<0) {
       throw new Error("Keeper state contains an invalid liquidation attempt timestamp");
@@ -291,6 +304,7 @@ try {
     engine,
     pendingLiquidations:pending,
     pendingMarketRefreshes:pendingRefreshes,
+    marketRefreshRetryAt:refreshRetryAt,
     lastLiquidationAttemptAt:attempts,
     lastAlertAt:sent,
     alertRetryAt:retry,
@@ -301,6 +315,7 @@ try {
 }
 const pendingLiquidations=new Map(Object.entries(keeperState.pendingLiquidations));
 const pendingMarketRefreshes=new Map(Object.entries(keeperState.pendingMarketRefreshes??{}));
+const marketRefreshRetryAt=new Map(Object.entries(keeperState.marketRefreshRetryAt??{}));
 const lastLiquidationAttemptAt=new Map(Object.entries(keeperState.lastLiquidationAttemptAt));
 const lastAlertAt=new Map(Object.entries(keeperState.lastAlertAt));
 const alertRetryAt=new Map(Object.entries(keeperState.alertRetryAt));
@@ -313,6 +328,7 @@ async function saveKeeperState() {
     engine,
     pendingLiquidations:Object.fromEntries(pendingLiquidations),
     pendingMarketRefreshes:Object.fromEntries(pendingMarketRefreshes),
+    marketRefreshRetryAt:Object.fromEntries(marketRefreshRetryAt),
     lastLiquidationAttemptAt:Object.fromEntries(lastLiquidationAttemptAt),
     lastAlertAt:Object.fromEntries(lastAlertAt),
     alertRetryAt:Object.fromEntries(alertRetryAt),
@@ -356,6 +372,13 @@ async function scanAndRefresh() {
   if(refreshMarkets) {
     for(const marketId of marketIds) {
       const marketKey=marketId.toLowerCase();
+      const retryAt=marketRefreshRetryAt.get(marketKey)??0;
+      if(Date.now()<retryAt) {
+        log("warn","Market refresh remains in retry cooldown",{
+          marketId,retryInMs:retryAt-Date.now()
+        });
+        continue;
+      }
       const pendingHash=pendingMarketRefreshes.get(marketKey);
       if(pendingHash) {
         try {
@@ -370,13 +393,18 @@ async function scanAndRefresh() {
           pendingMarketRefreshes.delete(marketKey);
           await saveKeeperState();
           if(priorReceipt.status!=="success") {
-            log("error","Previously submitted market refresh reverted",{
-              marketId,transactionHash:pendingHash,blockNumber:priorReceipt.blockNumber.toString()
+            marketRefreshRetryAt.set(marketKey,Date.now()+marketRefreshRetryCooldownMs);
+            await saveKeeperState();
+            log("error","Previously submitted market refresh reverted; retry cooldown started",{
+              marketId,transactionHash:pendingHash,blockNumber:priorReceipt.blockNumber.toString(),
+              retryCooldownMs:marketRefreshRetryCooldownMs
             });
             continue;
           }
           const outcome=marketRefreshOutcome(priorReceipt,marketId);
           if(outcome.circuitBreaker) {
+            marketRefreshRetryAt.set(marketKey,Date.now()+marketRefreshRetryCooldownMs);
+            await saveKeeperState();
             log("critical","Market refresh transaction triggered the circuit breaker; reference was not updated",{
               marketId,transactionHash:pendingHash,
               previousPriceWad:outcome.circuitBreaker.previousPriceWad.toString(),
@@ -386,11 +414,15 @@ async function scanAndRefresh() {
             continue;
           }
           if(!outcome.refreshed) {
+            marketRefreshRetryAt.set(marketKey,Date.now()+marketRefreshRetryCooldownMs);
+            await saveKeeperState();
             log("error","Market refresh receipt has no matching MarketPriceRefreshed event; success was not assumed",{
               marketId,transactionHash:pendingHash
             });
             continue;
           }
+          marketRefreshRetryAt.delete(marketKey);
+          await saveKeeperState();
           refreshed++;
           log("info","Previously submitted market refresh confirmed",{
             marketId,transactionHash:pendingHash,blockNumber:priorReceipt.blockNumber.toString(),
@@ -443,9 +475,15 @@ async function scanAndRefresh() {
         }
         pendingMarketRefreshes.delete(marketKey);
         await saveKeeperState();
-        if(receipt.status!=="success") throw new Error("refreshMarketPrice transaction reverted");
+        if(receipt.status!=="success") {
+          marketRefreshRetryAt.set(marketKey,Date.now()+marketRefreshRetryCooldownMs);
+          await saveKeeperState();
+          throw new Error("refreshMarketPrice transaction reverted; retry cooldown started");
+        }
         const outcome=marketRefreshOutcome(receipt,marketId);
         if(outcome.circuitBreaker) {
+          marketRefreshRetryAt.set(marketKey,Date.now()+marketRefreshRetryCooldownMs);
+          await saveKeeperState();
           log("critical","Market refresh transaction triggered the circuit breaker; reference was not updated",{
             marketId,transactionHash:hash,
             previousPriceWad:outcome.circuitBreaker.previousPriceWad.toString(),
@@ -455,11 +493,15 @@ async function scanAndRefresh() {
           continue;
         }
         if(!outcome.refreshed) {
+          marketRefreshRetryAt.set(marketKey,Date.now()+marketRefreshRetryCooldownMs);
+          await saveKeeperState();
           log("error","Market refresh receipt has no matching MarketPriceRefreshed event; success was not assumed",{
             marketId,transactionHash:hash
           });
           continue;
         }
+        marketRefreshRetryAt.delete(marketKey);
+        await saveKeeperState();
         refreshed++;
         log("info","Market reference refreshed",{
           marketId,transactionHash:hash,blockNumber:receipt.blockNumber.toString(),
