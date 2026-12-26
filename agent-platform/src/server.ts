@@ -112,7 +112,7 @@ export async function createAgentPlatform(
     if (origin && allowedOrigins.has(origin)) {
       res.setHeader("access-control-allow-origin", origin);
       res.setHeader("vary", "Origin");
-      res.setHeader("access-control-allow-headers", "authorization,content-type,a2a-version,mcp-protocol-version");
+      res.setHeader("access-control-allow-headers", "authorization,content-type,a2a-version,mcp-protocol-version,x-toman-event-id,x-toman-timestamp,x-toman-signature");
       res.setHeader("access-control-allow-methods", "GET,POST,OPTIONS");
     }
     if (req.method === "OPTIONS") {
@@ -121,7 +121,26 @@ export async function createAgentPlatform(
     }
     next();
   });
+  const carrierIngressRate = new Map<string, { startedAt: number; count: number }>();
+  const carrierWebhookRateLimit = (req: Request, res: Response, next: NextFunction): void => {
+    const key = (req.socket.remoteAddress ?? "unknown") + ":" + routeParam(req, "providerId");
+    const now = Date.now();
+    const current = carrierIngressRate.get(key);
+    if (!current || now - current.startedAt > 60_000) {
+      carrierIngressRate.set(key, { startedAt: now, count: 1 });
+      next();
+      return;
+    }
+    current.count += 1;
+    if (current.count > 60) {
+      res.status(429).json({ error: "CARRIER_WEBHOOK_RATE_LIMITED" });
+      return;
+    }
+    next();
+  };
+
   app.post("/v1/carriers/:providerId/webhooks",
+    carrierWebhookRateLimit,
     express.raw({ type: "application/json", limit: "256kb" }),
     asyncRoute(async (req, res) => {
       const header = (value: string | string[] | undefined): string =>
