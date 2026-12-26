@@ -135,10 +135,20 @@ export class TomanBridgeSdk {
 
   private async assertChain(): Promise<void> {
     if (this.config.walletClient?.chain && this.config.walletClient.chain.id !== this.config.chainId) {
-      throw new Error("WalletClient is connected to the wrong chain");
+      throw new Error("WalletClient is configured for the wrong chain");
     }
     if (this.config.publicClient.chain && this.config.publicClient.chain.id !== this.config.chainId) {
-      throw new Error("PublicClient is connected to the wrong chain");
+      throw new Error("PublicClient is configured for the wrong chain");
+    }
+    const actualPublicChainId=await this.config.publicClient.getChainId();
+    if(actualPublicChainId!==this.config.chainId) {
+      throw new Error("PublicClient RPC returned chain ID "+actualPublicChainId+" instead of "+this.config.chainId);
+    }
+    if(this.config.walletClient) {
+      const actualWalletChainId=await this.config.walletClient.getChainId();
+      if(actualWalletChainId!==this.config.chainId) {
+        throw new Error("WalletClient RPC returned chain ID "+actualWalletChainId+" instead of "+this.config.chainId);
+      }
     }
   }
 
