@@ -355,6 +355,34 @@ contract MultiAssetReserveRegistryTest is Test {
         assertEq(lastReportId, reportId);
     }
 
+    function testOutOfOrderCustodySnapshotCannotOverwriteNewerBalance() public {
+        _configureIrr(10_000, type(uint256).max);
+        bytes32 firstReport = keccak256("newer-custody-report");
+        reserves.recordAssetIncrease(
+            firstReport,
+            IRR_ID,
+            1_000,
+            keccak256("newer-evidence")
+        );
+
+        (, uint64 storedAt, bytes32 storedReportId) = reserves.assetBalances(IRR_ID);
+        uint64 olderObservation = storedAt - 1;
+
+        vm.expectRevert();
+        reserves.reconcileAssetBalanceAt(
+            keccak256("delayed-older-custody-report"),
+            IRR_ID,
+            10,
+            keccak256("older-evidence"),
+            olderObservation
+        );
+
+        (uint256 quantity, uint64 updatedAt, bytes32 lastReportId) = reserves.assetBalances(IRR_ID);
+        assertEq(quantity, 1_000, "older snapshot must not overwrite the current reserve quantity");
+        assertEq(updatedAt, storedAt, "older observation must not move custody time backwards");
+        assertEq(lastReportId, storedReportId, "rejected snapshot must not replace report identity");
+    }
+
     function testERC20AssetRejectsConfiguredDecimalsThatDifferFromTokenMetadata() public {
         ReserveRegistry.AssetConfig memory wrongDecimals = _config(
             ReserveRegistry.AssetKind.ERC20,
