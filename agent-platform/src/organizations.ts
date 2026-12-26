@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { AgentStore } from "./store.ts";
 import type { AgentAuditEvent, Principal } from "./types.ts";
 import type { ShipmentTrackingSnapshot } from "./logistics.ts";
+import type { OrganizationFleetState } from "./fleet.ts";
 
 export const ORGANIZATION_ROLES = [
   "org_admin",
@@ -36,6 +37,7 @@ export interface OrganizationRecord {
   createdAt: string;
   updatedAt: string;
   members: Record<string, OrganizationMember>;
+  fleet?: OrganizationFleetState;
 }
 
 export interface ShipmentAccessGrant {
@@ -217,7 +219,8 @@ export class OrganizationAccessService {
       createdBy: actor.subject,
       createdAt: now,
       updatedAt: now,
-      members: { [actor.subject]: owner }
+      members: { [actor.subject]: owner },
+      fleet: { drivers: {}, vehicles: {}, assignments: {} }
     };
     const inserted = await this.store.putIfAbsentWithAudit(
       actor.tenantId,
@@ -465,7 +468,12 @@ export class OrganizationAccessService {
         const organization = await this.load(actor.tenantId, own.organizationId).catch(() => undefined);
         const member = organization ? memberOf(organization, actor.subject) : undefined;
         if (!organization || !member) return undefined;
-        if (permission === "write" && !isWriter(member)) throw new Error("SHIPMENT_ACCESS_DENIED");
+        const assignment = organization.fleet?.assignments[shipmentId];
+        const assignedDriver = member.roles.includes("driver") &&
+          assignment?.status === "active" && assignment.driverSubjectId === actor.subject;
+        if (permission === "write" && !isWriter(member) && !assignedDriver) {
+          throw new Error("SHIPMENT_ACCESS_DENIED");
+        }
       }
       return { ownerId: actor.subject, snapshot: own };
     }
@@ -474,20 +482,30 @@ export class OrganizationAccessService {
     const grant = await this.store.get<ShipmentAccessGrant>(
       actor.tenantId, SHIPMENT_ACCESS_OWNER, "shipment-access", id
     );
-    if (!grant || grant.status !== "active" || grant.shipmentId !== shipmentId ||
-        grant.subjectId !== actor.subject || grant.tenantId !== actor.tenantId) return undefined;
-    const organization = await this.load(actor.tenantId, grant.organizationId).catch(() => undefined);
+    if (grant && (grant.status !== "active" || grant.shipmentId !== shipmentId ||
+        grant.subjectId !== actor.subject || grant.tenantId !== actor.tenantId)) return undefined;
+    const organizationId = grant?.organizationId;
+    if (!organizationId) return undefined;
+    const organization = await this.load(actor.tenantId, organizationId).catch(() => undefined);
     const member = organization ? memberOf(organization, actor.subject) : undefined;
     if (!organization || !member) return undefined;
-    if (permission === "write" && (grant.permission !== "write" || !isWriter(member))) {
+    const assignment = organization.fleet?.assignments[shipmentId];
+    const assignedDriver = member.roles.includes("driver") &&
+      assignment?.status === "active" && assignment.driverSubjectId === actor.subject;
+    if (permission === "write" && !assignedDriver &&
+        (!grant || grant.permission !== "write" || !isWriter(member))) {
+      if (!isWriter(member)) throw new Error("SHIPMENT_ACCESS_DENIED");
       throw new Error("SHIPMENT_ACCESS_DENIED");
     }
+    if (!grant && !assignedDriver) return undefined;
+    const shipmentOwnerId = assignment?.shipmentOwnerId ?? grant?.shipmentOwnerId;
+    if (!shipmentOwnerId) return undefined;
     const snapshot = await this.store.get<ShipmentTrackingSnapshot>(
-      actor.tenantId, grant.shipmentOwnerId, "shipment-tracking", shipmentId
+      actor.tenantId, shipmentOwnerId, "shipment-tracking", shipmentId
     );
-    if (!snapshot || snapshot.shipmentId !== shipmentId || snapshot.organizationId !== grant.organizationId) {
+    if (!snapshot || snapshot.shipmentId !== shipmentId || snapshot.organizationId !== organizationId) {
       return undefined;
     }
-    return { ownerId: grant.shipmentOwnerId, snapshot };
+    return { ownerId: shipmentOwnerId, snapshot };
   }
 }
