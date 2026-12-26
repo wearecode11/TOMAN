@@ -339,7 +339,11 @@ async function scanAndRefresh() {
 
       if(!health.liquidatable) {
         healthy++;
-        lastAlertAt.delete(id.toString());
+        const hadAlertState=lastAlertAt.has(positionKey)||alertRetryAt.has(positionKey)||alertFailureCount.has(positionKey);
+        lastAlertAt.delete(positionKey);
+        alertRetryAt.delete(positionKey);
+        alertFailureCount.delete(positionKey);
+        if(hadAlertState) await saveKeeperState();
         continue;
       }
 
