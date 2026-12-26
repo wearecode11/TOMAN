@@ -56,6 +56,7 @@ contract TomanCoreTest is Test {
                 haircutBps: 0,
                 maxConcentrationBps: 10_000,
                 maxPriceAgeSeconds: 0,
+                maxReportAgeSeconds: 1 days,
                 maxQuantity: type(uint128).max,
                 maxEligibleValueIrrWad: type(uint256).max,
                 pricePairId: bytes32(0),
