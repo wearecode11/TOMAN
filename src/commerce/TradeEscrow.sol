@@ -51,6 +51,24 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
         Released
     }
 
+    struct DeliveryReviewData {
+        uint256 milestoneId;
+        bytes32 evidenceHash;
+        bytes32 attestationDigest;
+        uint64 deliveredAt;
+        uint64 validUntil;
+    }
+
+    struct DeliveryReviewRequest {
+        uint256 milestoneId;
+        bytes32 evidenceHash;
+        uint64 deliveredAt;
+        uint64 validUntil;
+        bytes attestorSignature;
+        address[] reviewers;
+        bytes[] reviewerSignatures;
+    }
+
     struct InitializationParams {
         address token;
         uint256 tradeId;
@@ -170,7 +188,11 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
         uint64 deliveredAt,
         uint64 releaseAt,
         bytes32 evidenceHash,
-        bytes32 attestationDigest,
+        bytes32 attestationDigest
+    );
+    event MilestoneReviewerQuorumAccepted(
+        uint256 indexed tradeId,
+        uint256 indexed milestoneId,
         bytes32 reviewerSetHash,
         uint8 reviewerCount
     );
@@ -391,52 +413,56 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
         address[] calldata reviewers,
         bytes[] calldata reviewerSignatures
     ) external {
+        DeliveryReviewRequest memory request = DeliveryReviewRequest({
+            milestoneId: milestoneId,
+            evidenceHash: evidenceHash,
+            deliveredAt: deliveredAt,
+            validUntil: validUntil,
+            attestorSignature: attestorSignature,
+            reviewers: reviewers,
+            reviewerSignatures: reviewerSignatures
+        });
+        _requestMilestoneRelease(request);
+    }
+
+    function _requestMilestoneRelease(DeliveryReviewRequest memory request) private {
         if (msg.sender != seller) revert UnauthorizedParty();
         if (state != State.Funded && state != State.InProgress) revert InvalidState(state);
         if (refundPending) revert InvalidState(state);
-        if (evidenceHash == bytes32(0)) revert InvalidEvidenceHash();
-        if (deliveredAt > block.timestamp) revert DeliveryAttestationFromFuture(deliveredAt);
-        if (block.timestamp - deliveredAt > MAX_DELIVERY_ATTESTATION_AGE) {
-            revert DeliveryAttestationStale(deliveredAt);
+        if (request.evidenceHash == bytes32(0)) revert InvalidEvidenceHash();
+        if (request.deliveredAt > block.timestamp) revert DeliveryAttestationFromFuture(request.deliveredAt);
+        if (block.timestamp - request.deliveredAt > MAX_DELIVERY_ATTESTATION_AGE) {
+            revert DeliveryAttestationStale(request.deliveredAt);
         }
-        if (validUntil < block.timestamp || uint256(validUntil) > block.timestamp + MAX_DELIVERY_SIGNATURE_LIFETIME) {
-            revert DeliveryAttestationExpired(validUntil);
-        }
+        if (
+            request.validUntil < block.timestamp ||
+            uint256(request.validUntil) > block.timestamp + MAX_DELIVERY_SIGNATURE_LIFETIME
+        ) revert DeliveryAttestationExpired(request.validUntil);
 
-        Milestone storage item = _getMilestone(milestoneId);
-        if (item.status != MilestoneStatus.Pending) revert InvalidMilestone(milestoneId);
+        Milestone storage item = _getMilestone(request.milestoneId);
+        if (item.status != MilestoneStatus.Pending) revert InvalidMilestone(request.milestoneId);
 
         bytes32 attestationDigest = _deliveryAttestationDigest(
-            milestoneId,
-            evidenceHash,
-            deliveredAt,
-            validUntil
+            request.milestoneId, request.evidenceHash, request.deliveredAt, request.validUntil
         );
-        if (!SignatureChecker.isValidSignatureNow(deliveryAttestor, attestationDigest, attestorSignature)) {
-            revert InvalidDeliveryAttestation();
-        }
-        bytes32 reviewerSetHash = _validateAndStoreDeliveryReviews(
-            milestoneId, evidenceHash, attestationDigest, deliveredAt, validUntil, reviewers, reviewerSignatures
-        );
+        if (!SignatureChecker.isValidSignatureNow(
+            deliveryAttestor, attestationDigest, request.attestorSignature
+        )) revert InvalidDeliveryAttestation();
 
+        bytes32 reviewerSetHash = _validateAndStoreDeliveryReviews(request, attestationDigest);
         item.status = MilestoneStatus.ReleasePending;
         item.releaseAt = _toUint64(block.timestamp + RELEASE_DELAY);
-        item.deliveryEvidenceHash = evidenceHash;
+        item.deliveryEvidenceHash = request.evidenceHash;
         item.deliveryAttestationDigest = attestationDigest;
-        item.deliveredAt = deliveredAt;
+        item.deliveredAt = request.deliveredAt;
         state = State.InProgress;
 
         emit MilestoneReleaseRequested(
-            tradeId,
-            milestoneId,
-            seller,
-            item.amount,
-            deliveredAt,
-            item.releaseAt,
-            evidenceHash,
-            attestationDigest,
-            reviewerSetHash,
-            uint8(reviewers.length)
+            tradeId, request.milestoneId, seller, item.amount, request.deliveredAt,
+            item.releaseAt, request.evidenceHash, attestationDigest
+        );
+        emit MilestoneReviewerQuorumAccepted(
+            tradeId, request.milestoneId, reviewerSetHash, uint8(request.reviewers.length)
         );
     }
 
@@ -450,64 +476,66 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
         uint64 validUntil
     ) external view returns (bytes32) {
         _getMilestone(milestoneId);
-        return _deliveryReviewDigest(
-            milestoneId, evidenceHash, attestationDigest, reviewer, deliveredAt, validUntil
-        );
+        DeliveryReviewData memory data = DeliveryReviewData({
+            milestoneId: milestoneId,
+            evidenceHash: evidenceHash,
+            attestationDigest: attestationDigest,
+            deliveredAt: deliveredAt,
+            validUntil: validUntil
+        });
+        return _deliveryReviewDigest(data, reviewer);
     }
 
     function _validateAndStoreDeliveryReviews(
-        uint256 milestoneId,
-        bytes32 evidenceHash,
-        bytes32 attestationDigest,
-        uint64 deliveredAt,
-        uint64 validUntil,
-        address[] calldata reviewers,
-        bytes[] calldata reviewerSignatures
+        DeliveryReviewRequest memory request,
+        bytes32 attestationDigest
     ) private returns (bytes32 reviewerSetHash) {
+        uint256 reviewerCount = request.reviewers.length;
         if (
-            reviewers.length != reviewerSignatures.length ||
-            reviewers.length < deliveryReviewQuorum ||
-            reviewers.length > _deliveryReviewers.length
+            reviewerCount != request.reviewerSignatures.length ||
+            reviewerCount < deliveryReviewQuorum ||
+            reviewerCount > _deliveryReviewers.length
         ) revert InvalidDeliveryReview();
 
-        bytes32[] memory reviewerHashes = new bytes32[](reviewers.length);
-        for (uint256 i; i < reviewers.length; ++i) {
-            address reviewer = reviewers[i];
+        DeliveryReviewData memory data = DeliveryReviewData({
+            milestoneId: request.milestoneId,
+            evidenceHash: request.evidenceHash,
+            attestationDigest: attestationDigest,
+            deliveredAt: request.deliveredAt,
+            validUntil: request.validUntil
+        });
+        bytes32[] memory reviewerHashes = new bytes32[](reviewerCount);
+        for (uint256 i; i < reviewerCount; ++i) {
+            address reviewer = request.reviewers[i];
             if (!isDeliveryReviewer[reviewer]) revert InvalidDeliveryReview();
             for (uint256 j; j < i; ++j) {
-                if (reviewers[j] == reviewer) revert InvalidDeliveryReview();
+                if (request.reviewers[j] == reviewer) revert InvalidDeliveryReview();
             }
-            bytes32 digest = _deliveryReviewDigest(
-                milestoneId, evidenceHash, attestationDigest, reviewer, deliveredAt, validUntil
-            );
-            if (!SignatureChecker.isValidSignatureNow(reviewer, digest, reviewerSignatures[i])) {
+            bytes32 digest = _deliveryReviewDigest(data, reviewer);
+            if (!SignatureChecker.isValidSignatureNow(reviewer, digest, request.reviewerSignatures[i])) {
                 revert InvalidDeliveryReview();
             }
             reviewerHashes[i] = bytes32(uint256(uint160(reviewer)));
-            _milestoneReviewers[milestoneId].push(reviewer);
-            emit MilestoneReviewAccepted(tradeId, milestoneId, reviewer, digest);
+            _milestoneReviewers[request.milestoneId].push(reviewer);
+            emit MilestoneReviewAccepted(tradeId, request.milestoneId, reviewer, digest);
         }
         reviewerSetHash = keccak256(abi.encode(reviewerHashes));
     }
 
     function _deliveryReviewDigest(
-        uint256 milestoneId,
-        bytes32 evidenceHash,
-        bytes32 attestationDigest,
-        address reviewer,
-        uint64 deliveredAt,
-        uint64 validUntil
+        DeliveryReviewData memory data,
+        address reviewer
     ) private view returns (bytes32) {
         bytes32 structHash = keccak256(
             abi.encode(
                 DELIVERY_REVIEW_TYPEHASH,
                 tradeId,
-                milestoneId,
-                evidenceHash,
-                attestationDigest,
+                data.milestoneId,
+                data.evidenceHash,
+                data.attestationDigest,
                 reviewer,
-                deliveredAt,
-                validUntil
+                data.deliveredAt,
+                data.validUntil
             )
         );
         return _hashTypedDataV4(structHash);
