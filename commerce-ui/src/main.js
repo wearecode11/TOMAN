@@ -86,6 +86,7 @@ const EVIDENCE_TYPES = {
   ]
 };
 let provider, signer, account, loadedTrade, loadedEscrow, loadedDocket, loadedReviewers = [], loadedReviewQuorum = 0;
+let reviewedEvidenceId = "";
 const $ = (id) => document.getElementById(id);
 function log(message) { $("log").textContent += "\n" + message; $("log").scrollTop = $("log").scrollHeight; }
 function fail(error) { const message = error?.shortMessage || error?.reason || error?.message || String(error); log("ERROR: " + message); }
@@ -305,7 +306,8 @@ async function downloadEvidence() {
   const link = document.createElement("a");
   link.href = url; link.download = "toman-evidence-" + id; link.click();
   URL.revokeObjectURL(url);
-  log("Encrypted evidence decrypted for this signed participant session.");
+  reviewedEvidenceId = id;
+  log("Encrypted evidence decrypted for this signed participant session. Inspect the downloaded file before signing any reviewer approval.");
 }
 
 async function fundTrade() {
@@ -356,6 +358,9 @@ async function uploadEvidence() {
   if (!response.ok) throw new Error(result.error || "Evidence upload failed.");
   $("evidenceHash").value = result.evidenceHash;
   $("evidenceId").value = result.id;
+  reviewedEvidenceId = "";
+  $("reviewAcknowledgement").checked = false;
+  $("reviewerSignatures").value = "[]";
   log("Encrypted evidence stored. ID " + result.id + ", hash " + result.evidenceHash);
 }
 async function signDelivery() {
@@ -405,7 +410,9 @@ async function signDeliveryReview() {
     throw new Error("Confirm that you downloaded and independently inspected the encrypted evidence before signing.");
   }
   const evidenceId = $("evidenceId").value.trim();
-  if (!evidenceId) throw new Error("Encrypted evidence ID is required.");
+  if (!evidenceId || reviewedEvidenceId !== evidenceId) {
+    throw new Error("Download the current encrypted evidence in this reviewer session before signing.");
+  }
   const c = escrowContract();
   if (!loadedReviewers.some((reviewer) => reviewer.toLowerCase() === account.toLowerCase())) {
     throw new Error("Connected wallet is not one of the delivery reviewers fixed in the signed agreement.");
@@ -664,6 +671,7 @@ $("fund").addEventListener("click",guard(fundTrade));
 $("uploadEvidence").addEventListener("click",guard(uploadEvidence));
 $("downloadEvidence").addEventListener("click",guard(downloadEvidence));
 $("signDelivery").addEventListener("click",guard(signDelivery));
+$("signDeliveryReview").addEventListener("click",guard(signDeliveryReview));
 $("verifyDelivery").addEventListener("click",guard(verifyDelivery));
 $("requestRelease").addEventListener("click",guard(requestRelease));
 $("confirmDelivery").addEventListener("click",guard(confirmDelivery));
