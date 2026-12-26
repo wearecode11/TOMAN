@@ -26,6 +26,7 @@ import { pendingApprovalDigest } from "./approvals.ts";
 import { OrganizationAccessService, ORGANIZATION_ROLES, publicOrganization } from "./organizations.ts";
 import { FleetService, FLEET_ENUMS } from "./fleet.ts";
 import { CarrierWebhookService } from "./carrier-webhooks.ts";
+import { FixedWindowRateLimiter } from "./rate-limit.ts";
 
 type AuthenticatedRequest = Request & { principal?: Principal };
 
@@ -121,18 +122,13 @@ export async function createAgentPlatform(
     }
     next();
   });
-  const carrierIngressRate = new Map<string, { startedAt: number; count: number }>();
+  const carrierIngressRate = new FixedWindowRateLimiter({
+    windowMs: 60_000, maxRequests: 60, maxKeys: 10_000
+  });
   const carrierWebhookRateLimit = (req: Request, res: Response, next: NextFunction): void => {
-    const key = req.socket.remoteAddress ?? "unknown";
-    const now = Date.now();
-    const current = carrierIngressRate.get(key);
-    if (!current || now - current.startedAt > 60_000) {
-      carrierIngressRate.set(key, { startedAt: now, count: 1 });
-      next();
-      return;
-    }
-    current.count += 1;
-    if (current.count > 60) {
+    const result = carrierIngressRate.consume(req.socket.remoteAddress ?? "unknown");
+    if (!result.allowed) {
+      res.setHeader("retry-after", String(Math.max(1, Math.ceil((result.resetAt - Date.now()) / 1_000))));
       res.status(429).json({ error: "CARRIER_WEBHOOK_RATE_LIMITED" });
       return;
     }
@@ -161,20 +157,29 @@ export async function createAgentPlatform(
       });
     }));
 
-  app.use(express.json({ limit: "1mb", type: ["application/json", "application/a2a+json"] }));
-
-  const rate = new Map<string, { startedAt: number; count: number }>();
-  app.use((req, res, next) => {
-    const key = req.socket.remoteAddress ?? "unknown";
-    const now = Date.now();
-    const current = rate.get(key);
-    if (!current || now - current.startedAt > 60_000) {
-      rate.set(key, { startedAt: now, count: 1 });
-      next();
+  // A2A callbacks are limited before JSON parsing to bound unauthenticated ingress work.
+  const a2aCallbackIngressRate = new FixedWindowRateLimiter({
+    windowMs: 60_000, maxRequests: 120, maxKeys: 10_000
+  });
+  app.use("/v1/integrations/a2a/callbacks/:callbackId", (req, res, next) => {
+    const result = a2aCallbackIngressRate.consume(req.socket.remoteAddress ?? "unknown");
+    if (!result.allowed) {
+      res.setHeader("retry-after", String(Math.max(1, Math.ceil((result.resetAt - Date.now()) / 1_000))));
+      res.status(429).json({ error: "A2A_CALLBACK_RATE_LIMITED" });
       return;
     }
-    current.count += 1;
-    if (current.count > 180) {
+    next();
+  });
+
+  app.use(express.json({ limit: "1mb", type: ["application/json", "application/a2a+json"] }));
+
+  const rate = new FixedWindowRateLimiter({
+    windowMs: 60_000, maxRequests: 180, maxKeys: 20_000
+  });
+  app.use((req, res, next) => {
+    const result = rate.consume(req.socket.remoteAddress ?? "unknown");
+    if (!result.allowed) {
+      res.setHeader("retry-after", String(Math.max(1, Math.ceil((result.resetAt - Date.now()) / 1_000))));
       res.status(429).json({ error: "RATE_LIMITED" });
       return;
     }

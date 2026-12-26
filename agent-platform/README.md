@@ -317,3 +317,8 @@ OpenAI-managed mTLS is an optional additional client-authentication layer at the
 ## Tenant-admin dynamic A2A registry
 
 The authenticated tenant-admin API can register, inspect, update, and remove remote A2A connection metadata using the existing encrypted AgentStore. Grant either the `a2a:admin` scope or `tenant_admin` role. Credentials remain in server environment variables and only their variable names are stored; API responses never expose credential references or pinned keys. New entries are disabled and marked `registered_not_activated`. They are not yet used for outbound calls: connection-time DNS/IP pinning and SSRF-resistant transport must pass before activation. See [dynamic registry security boundary](../docs/A2A_DYNAMIC_REGISTRY.md).
+
+
+### In-process request limits
+
+The service applies bounded fixed-window limits to general API requests, carrier webhooks and A2A callback ingress. The in-memory limiter caps its key table and evicts least-recently-used entries, preventing unbounded per-IP map growth. These limits are per process and use the direct socket address; they are not a distributed abuse-control boundary. Production deployments must enforce trusted-proxy IP handling, shared/edge rate limits and WAF rules at the ingress layer.
