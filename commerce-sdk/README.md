@@ -50,7 +50,7 @@ The example shows the client boundary only. For a real user wallet, use the appl
 2. Buyer calls createTrade({ terms, sellerSignature, buyer }).
 3. Read on-chain state using readTrade(tradeId).
 4. Buyer approves exact TOMAN and funds using fundTrade(escrow).
-5. Delivery attestor signs signDeliveryAttestation(...); seller submits it with requestMilestoneRelease(...).
+5. Delivery attestor signs signDeliveryAttestation(...). The configured reviewer quorum independently signs the same evidence/milestone; seller submits all signatures with requestMilestoneRelease(...).
 6. A participant can upload evidence with uploadEvidence(...); the API only receives the signature and bytes, never wallet keys.
 7. For disputes, buyer/seller opens the on-chain dispute, then signs an evidence docket registration with raiseDispute(...).
 8. Buyer, seller, arbitrator or delivery attestor can retrieve the docket/decision with readArbitrationCase(...) after signing an access request.
@@ -65,3 +65,11 @@ Every write requires the connected wallet to have the matching on-chain role. SD
 - The SDK does not provide a carrier integration or independent arbitrator credential verification.
 - No custody, payment, fiat redemption, public API key-management, global webhook delivery, multi-chain transport, or public npm distribution is included.
 - The SDK is CI type-checked but still requires independent code review and end-to-end testing against a deployed test system before production use.
+
+## Independent delivery reviewer workflow (updated)
+
+- `TradeTerms` includes `deliveryReviewers` and `deliveryReviewQuorum`. Both values are bound into the seller's Factory-domain EIP-712 signature. Reviewer addresses are unique and must differ from buyer, seller, arbitrator and delivery attestor. The current contract cap is five reviewers.
+- After evidence upload and attestor signing, each configured reviewer connects their own wallet, downloads the encrypted evidence, independently inspects it and signs the escrow-domain `DeliveryReview` EIP-712 message. The digest includes the exact trade, milestone, evidence hash, delivery-attestation digest, reviewer wallet and delivery timestamps.
+- The seller's `requestMilestoneRelease` call now includes the reviewer addresses and matching signatures. The SDK calls the API to verify that the encrypted evidence metadata, attestor and reviewer quorum match before preparing the transaction; the contract repeats the quorum and signature checks on-chain.
+- The SDK never collects or stores private keys. It accepts wallet signatures through the supplied WalletClient. A configured reviewer must independently operate their own wallet.
+- Current API reviewer signature verification supports 65-byte EOA signatures. Although the contract's OpenZeppelin `SignatureChecker` also supports ERC-1271, API-side ERC-1271 support is not implemented in this revision.
