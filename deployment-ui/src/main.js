@@ -506,17 +506,17 @@ async function deployCore() {
   );
   const reserveRegistry = await contractAt("ReserveRegistry", reserves);
   const reserveAttestorRole = await reserveRegistry.ATTESTOR_ROLE();
-  await sendContractTx(
+  await ensureRole(
     reserveRegistry,
-    "grantRole",
-    [reserveAttestorRole, reserveAttestationController],
-    "Grant ReserveRegistry attestation role to 3-of-5 controller"
+    reserveAttestorRole,
+    reserveAttestationController,
+    "ReserveRegistry 3-of-5 attestation controller"
   );
-  await sendContractTx(
+  await renounceIfHeld(
     reserveRegistry,
-    "renounceRole",
-    [reserveAttestorRole, deployer],
-    "Remove temporary single-attestor bootstrap role"
+    reserveAttestorRole,
+    deployer,
+    "temporary single-attestor bootstrap role"
   );
   await deployOne("IssuanceController", [deployer, token, reserves, state.roles.issuerOperator]);
   const settlementSigners = [
@@ -583,7 +583,7 @@ async function configureSystem() {
   const required = [
     "TomanToken", "TomanEmergencyCouncil", "ReserveRegistry", "ReserveAttestationController", "IssuanceController", "RedemptionController",
     "TomanTimelock", "IdentityRegistry", "HolderAssembly", "CoalitionManager", "DualChamberGovernor",
-    "OracleRegistry", "TomanPriceOracle", "TomanMarketRegistry", "TomanGovernedLiquidityVault", "TradeFactory"
+    "OracleRegistry", "TomanPriceOracle", "TomanMarketRegistry", "TomanGovernedLiquidityVault", "TradeFactory", "TomanMarginEngine"
   ];
   for (const name of required) {
     if (!a[name]) throw new Error("Missing deployment address for " + name + ". Complete or resume the core deployment first.");
@@ -770,6 +770,7 @@ async function verifySystem() {
     ["TomanToken", token],
     ["TomanEmergencyCouncil", emergencyCouncil],
     ["ReserveRegistry", reserves],
+    ["ReserveAttestationController", reserveAttestationController],
     ["IssuanceController", issuance],
     ["RedemptionController", redemption],
     ["IdentityRegistry", identities],
@@ -875,7 +876,7 @@ async function verifySystem() {
   state.verifiedAt = new Date().toISOString();
   state.verifiedBlock = await provider.getBlockNumber();
   persist();
-  log("SUCCESS: sixteen TOMAN/oracle/market/commerce/margin contracts, verified DotOne V3 links, Timelock-owned LP vault and margin admin, Emergency Council 3-of-5 margin pause, independent 3-of-5 settlement/emergency quorums, governance roles and 72-hour minimum verified. Markets remain disabled until governance configures fresh feeds and funds insurance.");
+  log("SUCCESS: seventeen TOMAN/reserve/oracle/market/commerce/margin contracts, verified DotOne V3 links, Timelock-owned LP vault and margin admin, Emergency Council 3-of-5 margin pause, independent 3-of-5 settlement/emergency quorums, governance roles and 72-hour minimum verified. Markets remain disabled until governance configures fresh feeds and funds insurance.");
 }
 
 function renderAddresses() {
