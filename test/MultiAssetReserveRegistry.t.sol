@@ -80,6 +80,7 @@ contract MultiAssetReserveRegistryTest is Test {
             haircutBps: haircutBps,
             maxConcentrationBps: maxConcentrationBps,
             maxPriceAgeSeconds: maxPriceAgeSeconds,
+            maxReportAgeSeconds: 1 days,
             maxQuantity: maxQuantity,
             maxEligibleValueIrrWad: maxEligibleValueIrrWad,
             pricePairId: pricePairId,
@@ -308,6 +309,72 @@ contract MultiAssetReserveRegistryTest is Test {
             )
         );
         reserves.configureAsset(USDT_ID, missingMetadata);
+    }
+
+    function testStaleCustodyReportBlocksBackingUntilAttestorReconciles() public {
+        _configureIrr(10_000, type(uint256).max);
+        reserves.recordAssetIncrease(
+            keccak256("irr-initial-report"),
+            IRR_ID,
+            1_000,
+            keccak256("initial-custody-evidence")
+        );
+        (, uint64 lastReportedAt,) = reserves.assetBalances(IRR_ID);
+
+        vm.warp(block.timestamp + 1 days + 1);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                ReserveRegistry.StaleReserveReport.selector,
+                IRR_ID,
+                lastReportedAt,
+                uint32(1 days)
+            )
+        );
+        reserves.availableBacking();
+
+        reserves.reconcileAssetBalance(
+            keccak256("irr-periodic-reconciliation"),
+            IRR_ID,
+            1_000,
+            keccak256("fresh-full-balance-evidence")
+        );
+        (, uint64 reconciledAt,) = reserves.assetBalances(IRR_ID);
+        assertEq(reconciledAt, uint64(block.timestamp));
+        assertEq(reserves.availableBacking(), 1 ether);
+    }
+
+    function testRedemptionConsumptionDoesNotRefreshCustodyAttestationTimestamp() public {
+        _configureIrr(10_000, type(uint256).max);
+        reserves.recordAssetIncrease(
+            keccak256("irr-redemption-attestation"),
+            IRR_ID,
+            1_000,
+            keccak256("custody-evidence")
+        );
+        bytes32 redemptionId = keccak256("reserved-redemption");
+        reserves.reserveRedemptionBacking(redemptionId, IRR_ID, 100);
+        (, uint64 lastAttestedAt,) = reserves.assetBalances(IRR_ID);
+
+        vm.warp(block.timestamp + 1 days + 1);
+        reserves.consumeRedemptionBacking(
+            redemptionId,
+            IRR_ID,
+            100,
+            keccak256("threshold-attested-payout")
+        );
+
+        (uint256 remaining, uint64 stillLastAttestedAt,) = reserves.assetBalances(IRR_ID);
+        assertEq(remaining, 900);
+        assertEq(stillLastAttestedAt, lastAttestedAt);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                ReserveRegistry.StaleReserveReport.selector,
+                IRR_ID,
+                lastAttestedAt,
+                uint32(1 days)
+            )
+        );
+        reserves.eligibleBackingIrrWad();
     }
 
     function testRedemptionQuoteConvertsTomanToUSDTBaseUnitsAndLocksLiquidity() public {
