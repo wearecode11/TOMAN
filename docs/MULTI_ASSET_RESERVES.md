@@ -12,8 +12,8 @@
 - TOMAN has 18 decimals.
 - `totalSupply()` is in TOMAN base units.
 - Reserve valuations are 18-decimal IRR WAD.
-- TOMAN liability in IRR WAD is `totalSupply * 10`.
-- Backing converted to TOMAN base units is `eligibleBackingIrrWad / 1,000`, rounded down.
+- TOMAN liability in 18-decimal IRR WAD is `totalSupply * 1_000` (because 1 TOMAN = 1,000 IRR).
+- Backing converted to TOMAN base units is `eligibleBackingIrrWad / 1,000`, rounded down. For example, 1,000 whole IRR is `1,000e18` IRR WAD and supports at most `1e18` TOMAN base units (1 TOMAN), before any caps or other risk constraints.
 
 The contract exposes:
 
