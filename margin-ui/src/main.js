@@ -72,7 +72,7 @@ function amount(value,label) {
 function format(value) {
   const [whole,fraction=""] = formatUnits(value,18).split(".");
   const grouped = BigInt(whole || "0").toLocaleString();
-  const trimmed = fraction.replace(/0+$/,"").slice(0,6);
+  const trimmed = fraction.slice(0,6).replace(/0+$/,"");
   return trimmed ? grouped + "." + trimmed : grouped;
 }
 function engineAddress() { return address($("engineAddress").value.trim(),"Margin engine"); }
@@ -114,9 +114,11 @@ async function run(action) {
 async function loadMarket() {
   await requireWallet();
   const id=marketId(), e=engineRead();
-  const [m,insuranceBalance,reserved,totalPositionCollateral]=await Promise.all([
+  const [decodedMarket,insuranceBalance,reserved,totalPositionCollateral]=await Promise.all([
     e.getMarket(id),e.insuranceBalance(),e.reservedInsurance(),e.totalPositionCollateral()
   ]);
+  const m=decodedMarket?.config ? decodedMarket : (decodedMarket?.market ?? decodedMarket?.[0]);
+  if(!m?.config) throw new Error("Unexpected getMarket return shape from the deployed engine.");
   const config=m.config;
   const free=insuranceBalance>reserved?insuranceBalance-reserved:0n;
   $("marketStatus").value=!config.enabled?"Disabled":m.circuitBroken?"Circuit breaker tripped":m.lastMarkPriceWad===0n?"Waiting for reference price":"Enabled";

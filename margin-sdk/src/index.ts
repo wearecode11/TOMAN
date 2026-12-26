@@ -175,9 +175,18 @@ export class TomanMarginSdk {
   async readMarket(marketId: Hex): Promise<MarginMarketSnapshot> {
     await this.assertChain();
     validateBytes32(marketId, "Market ID");
-    const result = await this.config.publicClient.readContract({
+    const decoded = await this.config.publicClient.readContract({
       address: this.engine, abi: marginAbi, functionName: "getMarket", args: [marketId]
-    }) as unknown as {
+    }) as unknown;
+    const candidate = Array.isArray(decoded)
+      ? decoded[0]
+      : decoded && typeof decoded === "object" && "market" in decoded
+        ? (decoded as { market: unknown }).market
+        : decoded;
+    if (!candidate || typeof candidate !== "object" || !("config" in candidate)) {
+      throw new Error("Unexpected getMarket return shape from the deployed engine");
+    }
+    const result = candidate as {
       config: MarginMarketConfig;
       openInterestWad: bigint;
       fundingIndexWad: bigint;
