@@ -6,6 +6,8 @@ import {
   createPublicClient,
   createWalletClient,
   defineChain,
+  decodeEventLog,
+  encodeFunctionData,
   fallback,
   getAddress,
   http as viemHttp,
@@ -33,7 +35,8 @@ const DESTINATION_ABI=parseAbi([
   "function messageId("+MESSAGE_TUPLE+" message) pure returns (bytes32)",
   "function processedMessages(bytes32 messageId) view returns (bool)",
   "function completeLock("+MESSAGE_TUPLE+" message,bytes[] signatures)",
-  "function completeBurn("+MESSAGE_TUPLE+" message,bytes[] signatures)"
+  "function completeBurn("+MESSAGE_TUPLE+" message,bytes[] signatures)",
+  "event BridgeMessageExecuted(bytes32 indexed messageId,uint8 indexed action,uint256 indexed sourceChainId,address recipient,uint256 amount,uint8 approvals)"
 ]);
 
 function required(name){
@@ -122,6 +125,18 @@ const pollInterval=positiveInt(process.env.POLL_INTERVAL_MS,"POLL_INTERVAL_MS",1
 if(pollInterval<3000)throw new Error("POLL_INTERVAL_MS must be at least 3000ms");
 const startBlock=BigInt(positiveInt(process.env.START_BLOCK,"START_BLOCK",0));
 const statePath=resolve(process.env.RELAYER_STATE_PATH?.trim()||"./.state/relayer.json");
+await mkdir(dirname(statePath),{recursive:true});
+const relayerLockPath=statePath+".lock";
+let relayerLockHandle;
+try{
+  relayerLockHandle=await open(relayerLockPath,"wx",0o600);
+  await relayerLockHandle.writeFile(JSON.stringify({pid:process.pid,startedAt:new Date().toISOString()}));
+  await relayerLockHandle.sync();
+}catch(error){
+  await relayerLockHandle?.close().catch(()=>undefined);
+  if(error?.code==="EEXIST")throw new Error("Another bridge relayer owns this state file; verify the lock PID before removing a stale lock: "+relayerLockPath);
+  throw error;
+}
 const bindAddress=process.env.RELAYER_BIND?.trim()||"127.0.0.1";
 const port=positiveInt(process.env.RELAYER_PORT,"RELAYER_PORT",8790);
 if(port<1||port>65535)throw new Error("RELAYER_PORT is invalid");
@@ -191,6 +206,10 @@ const [sourceRead,destinationRead]=await Promise.all([
 ]);
 const sourceClient=sourceRead.client;
 const destinationClient=destinationRead.client;
+const destinationWriteClient=createPublicClient({
+  chain:destinationChain,
+  transport:viemHttp(destinationRpc,{timeout:10000,retryCount:0})
+});
 const [actualSourceChainId,actualDestinationChainId]=await Promise.all([
   sourceClient.getChainId(),
   destinationClient.getChainId()
@@ -352,13 +371,26 @@ try{
   const raw=await readFile(statePath,"utf8");
   state=validateState(JSON.parse(raw));
 }catch(error){
-  if(error?.code!=="ENOENT")throw new Error("Unable to load valid relayer state; refusing to scan or relay: "+String(error));
+  if(error?.code!=="ENOENT"){
+    await relayerLockHandle.close();
+    await unlink(relayerLockPath).catch(()=>undefined);
+    throw new Error("Unable to load valid relayer state; refusing to scan or relay: "+String(error));
+  }
 }
 const nonceOwners=new Map(
   Object.entries(state.messages).map(([id,item])=>[bridgeNonceKey(item.message),id])
 );
 let saving=Promise.resolve();
 const messageLocks=new Map();
+let walletTransactionQueue=Promise.resolve();
+async function withWalletTransactionLock(operation){
+  const previous=walletTransactionQueue;
+  let release;
+  walletTransactionQueue=new Promise(resolve=>{release=resolve;});
+  await previous;
+  try{return await operation();}
+  finally{release();}
+}
 async function withMessageLock(messageId,operation){
   const previous=messageLocks.get(messageId)??Promise.resolve();
   let release;
@@ -534,6 +566,63 @@ async function destinationReceiptStillFinal(receipt){
   };
 }
 
+function destinationExecutionEventMatches(receipt,messageId,message){
+  let matches=0;
+  let approvals=0;
+  for(const entry of receipt.logs){
+    if(entry.address.toLowerCase()!==destinationBridge.toLowerCase())continue;
+    try{
+      const decoded=decodeEventLog({abi:DESTINATION_ABI,data:entry.data,topics:entry.topics,strict:true});
+      if(decoded.eventName!=="BridgeMessageExecuted")continue;
+      if(decoded.args.messageId.toLowerCase()!==messageId)continue;
+      if(Number(decoded.args.action)!==message.action)continue;
+      if(BigInt(decoded.args.sourceChainId)!==message.sourceChainId)continue;
+      if(getAddress(decoded.args.recipient)!==message.recipient)continue;
+      if(BigInt(decoded.args.amount)!==message.amount)continue;
+      const count=Number(decoded.args.approvals);
+      if(!Number.isSafeInteger(count)||count<signatureThreshold||count>10)continue;
+      matches++;
+      approvals=count;
+    }catch{
+      // Ignore unrelated logs; only the exact bridge execution event is authoritative.
+    }
+  }
+  return {confirmed:matches===1,matches,approvals};
+}
+async function confirmedDestinationExecution(receipt,messageId,message){
+  const event=destinationExecutionEventMatches(receipt,messageId,message);
+  if(!event.confirmed)return {ok:false,reason:"successful receipt does not contain exactly one matching BridgeMessageExecuted event",eventMatches:event.matches};
+  const processed=await destinationProcessedStatus(messageId);
+  if(processed.status!=="confirmed")return {ok:false,reason:"Bridge execution event is not reflected in the configured safe destination state",processedStatus:processed.status,safeBlockNumber:processed.safeBlockNumber};
+  return {ok:true,event,processed};
+}
+async function submitJournaledRelayTransaction(action,message,signatures,item){
+  if(!walletClient)throw new Error("Relay transaction key is not configured");
+  return withWalletTransactionLock(async()=>{
+    const account=walletClient.account;
+    if(!account)throw new Error("Relay wallet has no configured account");
+    const data=encodeFunctionData({abi:DESTINATION_ABI,functionName:action,args:[message,signatures]});
+    const request=await walletClient.prepareTransactionRequest({
+      account,
+      chain:destinationChain,
+      to:destinationBridge,
+      data,
+      value:0n
+    });
+    const serializedTransaction=await walletClient.signTransaction({...request,account,chain:destinationChain});
+    const expectedHash=keccak256(serializedTransaction);
+    item.status="submitted";
+    item.destinationTransactionHash=expectedHash;
+    item.submittedAt=new Date().toISOString();
+    item.lastRelayError=null;
+    await saveState();
+    const broadcastHash=await destinationWriteClient.sendRawTransaction({serializedTransaction});
+    if(broadcastHash.toLowerCase()!==expectedHash.toLowerCase()){
+      throw new Error("Destination RPC returned a transaction hash different from the pre-journaled signed transaction");
+    }
+    return expectedHash;
+  });
+}
 async function destinationProcessedStatus(messageId){
   const [latestProcessed,finality]=await Promise.all([
     destinationClient.readContract({
@@ -783,9 +872,17 @@ async function relayMessageUnlocked(body){
         };
       }
       if(priorReceipt.status==="success"){
+        const execution=await confirmedDestinationExecution(priorReceipt,id,messageFromJson(item.message));
+        if(!execution.ok){
+          item.lastRelayError=execution.reason;
+          await saveState();
+          return {messageId:id,status:"submitted",transactionHash:item.destinationTransactionHash,detail:execution.reason};
+        }
         item.status="relayed";
         item.relayedAt=new Date().toISOString();
         item.destinationConfirmations=finality.confirmations;
+        item.destinationProcessedAtBlock=execution.processed.safeBlockNumber;
+        item.destinationProcessedAtBlockHash=execution.processed.safeBlockHash;
         await saveState();
         return {messageId:id,status:"relayed",transactionHash:item.destinationTransactionHash,blockNumber:priorReceipt.blockNumber.toString(),confirmations:finality.confirmations};
       }
@@ -860,12 +957,7 @@ async function relayMessageUnlocked(body){
     signatures.push(entry.signature);
   }
   const action=message.action===1?"completeLock":"completeBurn";
-  const hash=await walletClient.writeContract({
-    address:destinationBridge,abi:DESTINATION_ABI,functionName:action,args:[message,signatures]
-  });
-  item.status="submitted";
-  item.destinationTransactionHash=hash;
-  await saveState();
+  const hash=await submitJournaledRelayTransaction(action,message,signatures,item);
   const receipt=destinationFinalityMode==="confirmations"
     ? await destinationClient.waitForTransactionReceipt({hash,confirmations:minDestinationConfirmations})
     : await destinationClient.waitForTransactionReceipt({hash});
@@ -891,10 +983,21 @@ async function relayMessageUnlocked(body){
     await saveState();
     throw new Error("Destination relay transaction reverted and was quarantined: "+hash);
   }
+  const execution=await confirmedDestinationExecution(receipt,id,message);
+  if(!execution.ok){
+    item.status="submitted";
+    item.destinationTransactionHash=hash;
+    item.lastRelayError=execution.reason;
+    await saveState();
+    return {messageId:id,status:"submitted",transactionHash:hash,detail:execution.reason};
+  }
   item.status="relayed";
   item.destinationTransactionHash=hash;
   item.relayedAt=new Date().toISOString();
   item.destinationConfirmations=destinationFinality.confirmations;
+  item.destinationProcessedAtBlock=execution.processed.safeBlockNumber;
+  item.destinationProcessedAtBlockHash=execution.processed.safeBlockHash;
+  item.lastRelayError=null;
   await saveState();
   log("info","Bridge message relayed",{messageId:id,destinationTransactionHash:hash,blockNumber:receipt.blockNumber.toString(),destinationConfirmations:destinationFinality.confirmations});
   return {messageId:id,status:"relayed",transactionHash:hash,blockNumber:receipt.blockNumber.toString(),confirmations:destinationFinality.confirmations};
@@ -942,14 +1045,20 @@ server.keepAliveTimeout=5000;
 server.maxHeadersCount=32;
 server.listen(port,bindAddress,()=>log("info","Bridge relayer API listening",{bindAddress,port}));
 let stopping=false;
-process.on("SIGINT",()=>{stopping=true;log("info","SIGINT received");server.close();});
-process.on("SIGTERM",()=>{stopping=true;log("info","SIGTERM received");server.close();});
+process.on("SIGINT",()=>{stopping=true;log("info","SIGINT received");if(server.listening)server.close();});
+process.on("SIGTERM",()=>{stopping=true;log("info","SIGTERM received");if(server.listening)server.close();});
 const once=process.argv.includes("--once");
-do{
-  try{await processFinalizedEvents();}
-  catch(error){log("error","Source event scan failed",{error:String(error)});}
-  if(once||stopping)break;
-  await new Promise(resolve=>setTimeout(resolve,pollInterval));
-}while(!stopping);
-if(server.listening)server.close();
+try{
+  do{
+    try{await processFinalizedEvents();}
+    catch(error){log("error","Source event scan failed",{error:String(error)});}
+    if(once||stopping)break;
+    await new Promise(resolve=>setTimeout(resolve,pollInterval));
+  }while(!stopping);
+}finally{
+  if(server.listening)await new Promise(resolve=>server.close(resolve));
+  await saving.catch(()=>undefined);
+  await relayerLockHandle.close();
+  await unlink(relayerLockPath).catch(error=>log("error","Unable to remove bridge relayer lock",{lockPath:relayerLockPath,error:String(error)}));
+}
 log("info","Bridge relayer stopped");
