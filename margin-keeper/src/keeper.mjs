@@ -134,7 +134,10 @@ const liquidationRetryCooldownMs=positiveInt(
 );
 const webhook=process.env.ALERT_WEBHOOK_URL?.trim()||"";
 const alertCooldownMs=positiveInt(process.env.ALERT_COOLDOWN_MS,"ALERT_COOLDOWN_MS",900000);
-const lastAlertAt=new Map();
+const alertRetryBaseMs=positiveInt(process.env.ALERT_RETRY_BASE_MS,"ALERT_RETRY_BASE_MS",30000);
+const alertRetryMaxMs=positiveInt(process.env.ALERT_RETRY_MAX_MS,"ALERT_RETRY_MAX_MS",900000);
+if(alertRetryMaxMs<alertRetryBaseMs) throw new Error("ALERT_RETRY_MAX_MS must be greater than or equal to ALERT_RETRY_BASE_MS");
+
 if(webhook && !/^https:\/\//i.test(webhook)) throw new Error("ALERT_WEBHOOK_URL must use HTTPS");
 const pollInterval=positiveInt(process.env.POLL_INTERVAL_MS,"POLL_INTERVAL_MS",30000);
 if(pollInterval<5000) throw new Error("POLL_INTERVAL_MS must be at least 5000ms");
@@ -145,7 +148,13 @@ const maxScan=positiveInt(process.env.MAX_POSITION_SCAN,"MAX_POSITION_SCAN",5000
 if(maxScan>50000) throw new Error("MAX_POSITION_SCAN may not exceed 50000");
 const once=process.argv.includes("--once");
 
-let keeperState={pendingLiquidations:{},lastLiquidationAttemptAt:{}};
+let keeperState={
+  pendingLiquidations:{},
+  lastLiquidationAttemptAt:{},
+  lastAlertAt:{},
+  alertRetryAt:{},
+  alertFailureCount:{}
+};
 try {
   const raw=await readFile(keeperStatePath,"utf8");
   const parsed=JSON.parse(raw);
@@ -154,11 +163,19 @@ try {
   }
   const pending=parsed.pendingLiquidations??{};
   const attempts=parsed.lastLiquidationAttemptAt??{};
-  if(!pending||typeof pending!=="object"||Array.isArray(pending)) {
-    throw new Error("pendingLiquidations must be an object");
-  }
-  if(!attempts||typeof attempts!=="object"||Array.isArray(attempts)) {
-    throw new Error("lastLiquidationAttemptAt must be an object");
+  const sent=parsed.lastAlertAt??{};
+  const retry=parsed.alertRetryAt??{};
+  const failures=parsed.alertFailureCount??{};
+  for(const [name,value] of [
+    ["pendingLiquidations",pending],
+    ["lastLiquidationAttemptAt",attempts],
+    ["lastAlertAt",sent],
+    ["alertRetryAt",retry],
+    ["alertFailureCount",failures]
+  ]) {
+    if(!value||typeof value!=="object"||Array.isArray(value)) {
+      throw new Error(name+" must be an object");
+    }
   }
   for(const [positionId,hash] of Object.entries(pending)) {
     if(!/^\d+$/.test(positionId)||typeof hash!=="string"||!/^0x[0-9a-fA-F]{64}$/.test(hash)) {
@@ -170,18 +187,37 @@ try {
       throw new Error("Keeper state contains an invalid liquidation attempt timestamp");
     }
   }
-  keeperState={pendingLiquidations:pending,lastLiquidationAttemptAt:attempts};
+  for(const [name,values] of [["lastAlertAt",sent],["alertRetryAt",retry],["alertFailureCount",failures]]) {
+    for(const [positionId,value] of Object.entries(values)) {
+      if(!/^\d+$/.test(positionId)||!Number.isSafeInteger(value)||value<0) {
+        throw new Error("Keeper state contains an invalid "+name+" entry");
+      }
+    }
+  }
+  keeperState={
+    pendingLiquidations:pending,
+    lastLiquidationAttemptAt:attempts,
+    lastAlertAt:sent,
+    alertRetryAt:retry,
+    alertFailureCount:failures
+  };
 } catch(error) {
   if(error?.code!=="ENOENT") throw new Error("Unable to load margin keeper state: "+String(error));
 }
 const pendingLiquidations=new Map(Object.entries(keeperState.pendingLiquidations));
 const lastLiquidationAttemptAt=new Map(Object.entries(keeperState.lastLiquidationAttemptAt));
+const lastAlertAt=new Map(Object.entries(keeperState.lastAlertAt));
+const alertRetryAt=new Map(Object.entries(keeperState.alertRetryAt));
+const alertFailureCount=new Map(Object.entries(keeperState.alertFailureCount));
 let stateSaving=Promise.resolve();
 async function saveKeeperState() {
   const snapshot=JSON.stringify({
     version:1,
     pendingLiquidations:Object.fromEntries(pendingLiquidations),
-    lastLiquidationAttemptAt:Object.fromEntries(lastLiquidationAttemptAt)
+    lastLiquidationAttemptAt:Object.fromEntries(lastLiquidationAttemptAt),
+    lastAlertAt:Object.fromEntries(lastAlertAt),
+    alertRetryAt:Object.fromEntries(alertRetryAt),
+    alertFailureCount:Object.fromEntries(alertFailureCount)
   },null,2);
   stateSaving=stateSaving.catch(()=>undefined).then(async()=>{
     await mkdir(dirname(keeperStatePath),{recursive:true});
@@ -309,8 +345,9 @@ async function scanAndRefresh() {
 
       liquidatable++;
       const nowMs=Date.now();
-      const lastSent=lastAlertAt.get(id.toString())??0;
-      const shouldAlert=nowMs-lastSent>=alertCooldownMs;
+      const lastSent=lastAlertAt.get(positionKey)??0;
+      const retryAt=alertRetryAt.get(positionKey)??0;
+      const shouldAlert=nowMs-lastSent>=alertCooldownMs&&nowMs>=retryAt;
       const alert={
         type:"toman.margin.position_liquidatable",
         chainId,
@@ -334,9 +371,19 @@ async function scanAndRefresh() {
       if(shouldAlert) {
         try {
           await sendAlert(webhook,alert);
-          lastAlertAt.set(id.toString(),nowMs);
+          lastAlertAt.set(positionKey,nowMs);
+          alertRetryAt.delete(positionKey);
+          alertFailureCount.delete(positionKey);
+          await saveKeeperState();
         } catch(error) {
-          log("error","Alert webhook failed",{positionId:id.toString(),error:String(error)});
+          const failures=Math.min((alertFailureCount.get(positionKey)??0)+1,10);
+          const delay=Math.min(alertRetryBaseMs*(2**(failures-1)),alertRetryMaxMs);
+          alertFailureCount.set(positionKey,failures);
+          alertRetryAt.set(positionKey,nowMs+delay);
+          await saveKeeperState();
+          log("error","Alert webhook failed; exponential retry backoff scheduled",{
+            positionId:positionKey,failures,retryInMs:delay,error:String(error)
+          });
         }
       }
 
