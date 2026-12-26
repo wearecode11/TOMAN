@@ -231,16 +231,16 @@ export class ReserveAttestationClient {
     signers: readonly ReserveExternalSigner[],
   ): Promise<SignedReserveBalanceSnapshot> {
     const digest = await this.digest(payload);
-    const threshold = await this.client.readContract({
+    const threshold = BigInt(await this.client.readContract({
       address: this.controller,
       abi: RESERVE_ABI,
       functionName: "signatureThreshold",
-    });
-    const signerCount = await this.client.readContract({
+    }));
+    const signerCount = BigInt(await this.client.readContract({
       address: this.controller,
       abi: RESERVE_ABI,
       functionName: "signerCount",
-    });
+    }));
     if (threshold < 3n || threshold > signerCount || signerCount > 16n) {
       throw new ReserveAttestationError("INVALID_ONCHAIN_QUORUM", "Controller signer threshold/count is outside the supported range");
     }
@@ -310,12 +310,23 @@ export class ReserveAttestationClient {
     if (last + 1n !== prepared.payload.nonce) {
       throw new ReserveAttestationError("NONCE_RACE", "Another reserve snapshot has consumed this asset nonce; rebuild and re-sign the report");
     }
-    const threshold = await this.client.readContract({
+    const threshold = BigInt(await this.client.readContract({
       address: this.controller,
       abi: RESERVE_ABI,
       functionName: "signatureThreshold",
-    });
-    if (prepared.signatures.length < Number(threshold)) {
+    }));
+    const signerCount = BigInt(await this.client.readContract({
+      address: this.controller,
+      abi: RESERVE_ABI,
+      functionName: "signerCount",
+    }));
+    if (
+      threshold < 3n ||
+      threshold > signerCount ||
+      signerCount > 16n ||
+      prepared.signatures.length < Number(threshold) ||
+      prepared.signatures.length > Number(signerCount)
+    ) {
       throw new ReserveAttestationError("INSUFFICIENT_SIGNATURES", "Prepared snapshot no longer meets the on-chain signature threshold");
     }
 
