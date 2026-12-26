@@ -29,16 +29,16 @@ npm start
 
 To submit liquidations, set both:
 - `EXECUTE_LIQUIDATIONS=true`
-- `PRIVATE_KEY` to a dedicated funded keeper EOA loaded through the process environment or secret manager.
+- `LIQUIDATION_PRIVATE_KEY` to a dedicated funded liquidation EOA loaded through the process environment or secret manager.
 
 The process checks on-chain health before every liquidation; the contract repeats the maintenance-margin check atomically. Use a dedicated key with only the gas funds required for keeper operations. Do not store the private key in Git or a committed `.env`. Keep the flag false for monitoring-only.
 
-Optionally set `REFRESH_MARKET_PRICES=true` and `TOMAN_MARGIN_MARKET_IDS` to submit `refreshMarketPrice` for explicitly named markets before each scan. This can trip a market circuit breaker when the observed price deviates too far from the prior reference. Do not enable this casually or run it on a production system until oracle and emergency settlement operations have been reviewed.
+Market reference refresh is a separate transaction capability. Set `REFRESH_MARKET_PRICES=true`, `MARKET_REFRESH_PRIVATE_KEY` and `TOMAN_MARGIN_MARKET_IDS` to submit `refreshMarketPrice` for explicitly named markets before each scan. This key is independent from `LIQUIDATION_PRIVATE_KEY`; enabling market refresh does not enable liquidation, and enabling liquidation does not enable market refresh. This can trip a market circuit breaker when the observed price deviates too far from the prior reference. Do not enable this casually or run it on a production system until oracle and emergency settlement operations have been reviewed.
 
 ## Important boundaries
 
 - This keeper is a simple polling process, not a high-availability service. Run redundant instances with separate RPC providers, alerting and monitoring before production.
-- No transaction is submitted unless `EXECUTE_LIQUIDATIONS=true` and a private key is provided.
+- No liquidation transaction is submitted unless `EXECUTE_LIQUIDATIONS=true` and `LIQUIDATION_PRIVATE_KEY` is provided. Market refresh transactions require the independent `REFRESH_MARKET_PRICES=true` and `MARKET_REFRESH_PRIVATE_KEY` settings.
 - It does not configure or change any market, oracle pair, leverage, margin, insurance, breaker, settlement price or governance role.
 - A liquidation attempt may revert if the position becomes healthy before mining, the market price is unavailable, the market is paused in a future implementation, the account lacks gas, or RPC/chain conditions change.
 - Market refresh is opt-in. A circuit breaker stops new risk and requires a short-lived Timelock-set emergency settlement price for controlled close/liquidation until governance reviews and resets the market.

@@ -90,18 +90,20 @@ const maxScan=positiveInt(process.env.MAX_POSITION_SCAN,"MAX_POSITION_SCAN",5000
 if(maxScan>50000) throw new Error("MAX_POSITION_SCAN may not exceed 50000");
 const once=process.argv.includes("--once");
 
-let walletClient;
+let liquidationWalletClient;
+let marketRefreshWalletClient;
 if(executeLiquidations) {
-  const privateKey=required("PRIVATE_KEY");
-  const account=privateKeyToAccount(privateKey);
-  walletClient=createWalletClient({account,chain,transport:http(rpcUrl)});
+  const account=privateKeyToAccount(required("LIQUIDATION_PRIVATE_KEY"));
+  liquidationWalletClient=createWalletClient({account,chain,transport:http(rpcUrl)});
   log("warn","LIQUIDATION EXECUTION ENABLED",{account:account.address,engine,chainId});
 } else {
-  log("info","Starting in monitoring-only mode. No transactions will be submitted.",{engine,chainId});
+  log("info","Liquidation execution is disabled; keeper will not submit liquidation transactions.",{engine,chainId});
 }
 if(refreshMarkets && marketIds.length===0) throw new Error("REFRESH_MARKET_PRICES=true requires at least one TOMAN_MARGIN_MARKET_IDS entry");
-if(refreshMarkets && !walletClient) {
-  throw new Error("REFRESH_MARKET_PRICES requires EXECUTE_LIQUIDATIONS=true and a configured PRIVATE_KEY; leave it false for read-only mode");
+if(refreshMarkets) {
+  const account=privateKeyToAccount(required("MARKET_REFRESH_PRIVATE_KEY"));
+  marketRefreshWalletClient=createWalletClient({account,chain,transport:http(rpcUrl)});
+  log("warn","MARKET REFERENCE REFRESH ENABLED",{account:account.address,engine,chainId,marketIds});
 }
 
 async function scanAndRefresh() {
@@ -117,7 +119,7 @@ async function scanAndRefresh() {
   if(refreshMarkets) {
     for(const marketId of marketIds) {
       try {
-        const hash=await walletClient.writeContract({
+        const hash=await marketRefreshWalletClient.writeContract({
           address:engine,abi:ABI,functionName:"refreshMarketPrice",args:[marketId]
         });
         const receipt=await publicClient.waitForTransactionReceipt({hash});
@@ -212,7 +214,7 @@ async function scanAndRefresh() {
 
       if(executeLiquidations) {
         try {
-          const hash=await walletClient.writeContract({
+          const hash=await liquidationWalletClient.writeContract({
             address:engine,abi:ABI,functionName:"liquidatePosition",args:[id]
           });
           const receipt=await publicClient.waitForTransactionReceipt({hash});
