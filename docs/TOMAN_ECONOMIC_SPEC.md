@@ -57,9 +57,11 @@ The aggregate eligible backing is the sum of eligible values across approved res
 
 `TOMAN liability in IRR = totalSupply(TOMAN) × 1,000 IRR`
 
-Both sides must use consistent fixed-point units. The solvency invariant is:
+Both sides must use consistent fixed-point units. The issuance authorization rule is:
 
-`aggregateEligibleBackingIRR >= totalSupply(TOMAN) × 1,000 IRR`
+`newMint <= max(aggregateEligibleBackingIRR / 1,000 - totalSupply(TOMAN), 0)`
+
+Full backing is the target operating policy, not a condition that may prevent the Registry from recording a truthful loss or governance risk reduction. If an attested custody decrease, oracle correction, haircut increase, asset disablement or aggregate-cap reduction makes existing TOMAN under-backed, the Registry records the updated facts/policy, `availableBacking()` becomes zero, and `IssuanceController` blocks all new minting until eligible backing is restored. Existing liabilities remain visible through `isFullyBacked() == false`; they are not hidden by reverting a truthful reserve update. Quantities already locked for pending redemptions cannot be reduced by a separate custody decrease.
 
 The contract now exposes the haircut, cap, concentration, price-age and asset-eligibility controls; their actual values must be approved and configured through the governance process before an asset is enabled. No default haircut or cap is silently hard-coded. DOTO is volatile and must have conservative haircut/caps and stress controls. USDT and DAI have depeg, issuer, bridge, custody, and chain risks. No asset is automatically eligible merely because it is accepted by a wallet or DEX.
 
