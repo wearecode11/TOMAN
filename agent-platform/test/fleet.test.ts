@@ -102,8 +102,10 @@ test("fleet dispatch verifies credentials, prevents double-booking and scopes dr
   assert.equal(await organizations.resolveShipment(driver, shipmentId, "read"), undefined,
     "a dispatch offer must not grant the driver shipment access");
 
+  const reservedShipmentId = "shipment-fleet-reserve-002";
+  await createBookedShipment(store, admin, organization.id, reservedShipmentId);
   await assert.rejects(() => fleet.createAssignment(admin, organization.id, {
-    shipmentId: "shipment-fleet-reserve-002",
+    shipmentId: reservedShipmentId,
     driverSubjectId: driver.subject,
     vehicleId: vehicleProfile.vehicleId,
     pickupAt: future(3),
@@ -112,7 +114,7 @@ test("fleet dispatch verifies credentials, prevents double-booking and scopes dr
     requiredCapabilities: [],
     freightAmountMinor: 100,
     currencyCode: "IRR"
-  }), /SHIPMENT_NOT_FOUND/);
+  }), /FLEET_RESOURCE_ALREADY_RESERVED/);
 
   const accepted = await fleet.respondToAssignment(driver, organization.id, shipmentId, true);
   assert.equal(accepted.status, "active");
@@ -186,6 +188,19 @@ test("fleet dispatch verifies credentials, prevents double-booking and scopes dr
   assert.equal(closed.trip.status, "completed");
   assert.equal(await organizations.resolveShipment(driver, shipmentId, "read"), undefined,
     "closing a trip removes the driver's access even though the encrypted index remains");
+
+  const released = await fleet.createAssignment(admin, organization.id, {
+    shipmentId: reservedShipmentId,
+    driverSubjectId: driver.subject,
+    vehicleId: vehicleProfile.vehicleId,
+    pickupAt: future(3),
+    deliveryDueAt: future(7),
+    cargoWeightKg: 1200,
+    requiredCapabilities: [],
+    freightAmountMinor: 100,
+    currencyCode: "IRR"
+  });
+  assert.equal(released.status, "offered", "completed assignments release driver and vehicle reservations");
 
   const auditEvents = store.auditEvents().map((entry) => entry.eventType);
   assert.ok(auditEvents.includes("fleet.driver.profile.created"));
