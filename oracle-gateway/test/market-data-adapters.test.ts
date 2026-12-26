@@ -118,3 +118,12 @@ test("market-data adapters reject malformed or failed provider responses", async
     (error: unknown) => error instanceof MarketDataAdapterError && error.code === "PROVIDER_REJECTED",
   );
 });
+
+test("DotOne adapter requires an independently verified wrapped-token address", async () => {
+  assert.throws(
+    () => new DotOneSwapDotoUsdtAdapter(SOURCE, USDT_PER_DOTO, {
+      expectedPoolAddress: POOL,
+    } as never),
+    (error: unknown) => error instanceof MarketDataAdapterError && error.code === "INVALID_CONFIG",
+  );
+});
