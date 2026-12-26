@@ -51,6 +51,23 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
         Released
     }
 
+    struct InitializationParams {
+        address token;
+        uint256 tradeId;
+        address buyer;
+        address seller;
+        address arbitrator;
+        address deliveryAttestor;
+        uint128 totalAmount;
+        uint64 fundingDeadline;
+        uint64 refundAfter;
+        bytes32 agreementHash;
+        bytes32 agreementDigest;
+        uint128[] milestoneAmounts;
+        address[] deliveryReviewers;
+        uint8 deliveryReviewQuorum;
+    }
+
     struct Milestone {
         uint128 amount;
         uint64 releaseAt;
@@ -221,97 +238,92 @@ contract TradeEscrow is EIP712, ReentrancyGuard {
     }
 
     /// @notice Called atomically by the canonical TradeFactory immediately after cloning.
-    function initialize(
-        address token,
-        uint256 tradeId_,
-        address buyer_,
-        address seller_,
-        address arbitrator_,
-        address deliveryAttestor_,
-        uint128 totalAmount_,
-        uint64 fundingDeadline_,
-        uint64 refundAfter_,
-        bytes32 agreementHash_,
-        bytes32 agreementDigest_,
-        uint128[] calldata milestoneAmounts,
-        address[] calldata deliveryReviewers_,
-        uint8 deliveryReviewQuorum_
-    ) external onlyFactory {
+    function initialize(InitializationParams calldata params) external onlyFactory {
         if (initialized) revert AlreadyInitialized();
         if (
-            token == address(0) ||
-            token.code.length == 0 ||
-            tradeId_ == 0 ||
-            buyer_ == address(0) ||
-            seller_ == address(0) ||
-            arbitrator_ == address(0) ||
-            deliveryAttestor_ == address(0) ||
-            buyer_ == seller_ ||
-            buyer_ == arbitrator_ ||
-            seller_ == arbitrator_ ||
-            deliveryAttestor_ == buyer_ ||
-            deliveryAttestor_ == seller_ ||
-            deliveryAttestor_ == arbitrator_ ||
-            totalAmount_ == 0 ||
-            fundingDeadline_ < block.timestamp + RELEASE_DELAY ||
-            uint256(refundAfter_) < uint256(fundingDeadline_) + REFUND_DELAY ||
-            agreementHash_ == bytes32(0) ||
-            agreementDigest_ == bytes32(0) ||
-            milestoneAmounts.length == 0 ||
-            milestoneAmounts.length > MAX_MILESTONES ||
-            deliveryReviewers_.length == 0 ||
-            deliveryReviewers_.length > MAX_DELIVERY_REVIEWERS ||
-            deliveryReviewQuorum_ == 0 ||
-            deliveryReviewQuorum_ > deliveryReviewers_.length
+            params.token == address(0) ||
+            params.token.code.length == 0 ||
+            params.tradeId == 0 ||
+            params.buyer == address(0) ||
+            params.seller == address(0) ||
+            params.arbitrator == address(0) ||
+            params.deliveryAttestor == address(0) ||
+            params.buyer == params.seller ||
+            params.buyer == params.arbitrator ||
+            params.seller == params.arbitrator ||
+            params.deliveryAttestor == params.buyer ||
+            params.deliveryAttestor == params.seller ||
+            params.deliveryAttestor == params.arbitrator ||
+            params.totalAmount == 0 ||
+            params.fundingDeadline < block.timestamp + RELEASE_DELAY ||
+            uint256(params.refundAfter) < uint256(params.fundingDeadline) + REFUND_DELAY ||
+            params.agreementHash == bytes32(0) ||
+            params.agreementDigest == bytes32(0) ||
+            params.milestoneAmounts.length == 0 ||
+            params.milestoneAmounts.length > MAX_MILESTONES ||
+            params.deliveryReviewers.length == 0 ||
+            params.deliveryReviewers.length > MAX_DELIVERY_REVIEWERS ||
+            params.deliveryReviewQuorum == 0 ||
+            params.deliveryReviewQuorum > params.deliveryReviewers.length
         ) revert InvalidInitialization();
 
-        for (uint256 i; i < deliveryReviewers_.length; ++i) {
-            address reviewer = deliveryReviewers_[i];
+        _initializeDeliveryReviewers(params);
+        uint256 totalMilestones = _initializeMilestones(params.milestoneAmounts);
+        if (totalMilestones != params.totalAmount) revert InvalidInitialization();
+
+        initialized = true;
+        tomanToken = IERC20(params.token);
+        tradeId = params.tradeId;
+        factory = msg.sender;
+        buyer = params.buyer;
+        seller = params.seller;
+        arbitrator = params.arbitrator;
+        deliveryAttestor = params.deliveryAttestor;
+        deliveryReviewQuorum = params.deliveryReviewQuorum;
+        totalAmount = params.totalAmount;
+        fundingDeadline = params.fundingDeadline;
+        refundAfter = params.refundAfter;
+        agreementHash = params.agreementHash;
+        agreementDigest = params.agreementDigest;
+        state = State.Created;
+        emit TradeInitialized(
+            params.tradeId, params.buyer, params.seller, params.arbitrator,
+            params.deliveryAttestor, params.totalAmount, params.fundingDeadline,
+            params.refundAfter, params.agreementHash, params.agreementDigest
+        );
+    }
+
+    function _initializeDeliveryReviewers(InitializationParams calldata params) private {
+        for (uint256 i; i < params.deliveryReviewers.length; ++i) {
+            address reviewer = params.deliveryReviewers[i];
             if (
-                reviewer == address(0) || reviewer == buyer_ || reviewer == seller_ ||
-                reviewer == arbitrator_ || reviewer == deliveryAttestor_ || isDeliveryReviewer[reviewer]
+                reviewer == address(0) || reviewer == params.buyer || reviewer == params.seller ||
+                reviewer == params.arbitrator || reviewer == params.deliveryAttestor ||
+                isDeliveryReviewer[reviewer]
             ) revert InvalidDeliveryReviewers();
             isDeliveryReviewer[reviewer] = true;
             _deliveryReviewers.push(reviewer);
         }
+    }
 
-        uint256 totalMilestones = 0;
+    function _initializeMilestones(uint128[] calldata milestoneAmounts)
+        private returns (uint256 totalMilestones)
+    {
         for (uint256 i; i < milestoneAmounts.length; ++i) {
-            if (milestoneAmounts[i] == 0) revert InvalidInitialization();
-            totalMilestones += milestoneAmounts[i];
-            _milestones.push(
-                Milestone({
-                    amount: milestoneAmounts[i],
-                    releaseAt: 0,
-                    deliveryEvidenceHash: bytes32(0),
-                    deliveryAttestationDigest: bytes32(0),
-                    deliveredAt: 0,
-                    buyerConfirmationHash: bytes32(0),
-                    status: MilestoneStatus.Pending,
-                    buyerConfirmed: false
-                })
-            );
+            uint128 amount = milestoneAmounts[i];
+            if (amount == 0) revert InvalidInitialization();
+            totalMilestones += amount;
+            _milestones.push(Milestone({
+                amount: amount,
+                releaseAt: 0,
+                deliveryEvidenceHash: bytes32(0),
+                deliveryAttestationDigest: bytes32(0),
+                deliveredAt: 0,
+                buyerConfirmationHash: bytes32(0),
+                status: MilestoneStatus.Pending,
+                buyerConfirmed: false
+            }));
         }
-        if (totalMilestones != totalAmount_) revert InvalidInitialization();
-
-        initialized = true;
-        tomanToken = IERC20(token);
-        tradeId = tradeId_;
-        factory = msg.sender;
-        buyer = buyer_;
-        seller = seller_;
-        arbitrator = arbitrator_;
-        deliveryAttestor = deliveryAttestor_;
-        deliveryReviewQuorum = deliveryReviewQuorum_;
-        totalAmount = totalAmount_;
-        fundingDeadline = fundingDeadline_;
-        refundAfter = refundAfter_;
-        agreementHash = agreementHash_;
-        agreementDigest = agreementDigest_;
-        state = State.Created;
-        emit TradeInitialized(
-            tradeId_, buyer_, seller_, arbitrator_, deliveryAttestor_, totalAmount_, fundingDeadline_, refundAfter_, agreementHash_, agreementDigest_
-        );
     }
 
     function milestoneCount() external view returns (uint256) {
