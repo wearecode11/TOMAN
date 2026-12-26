@@ -12,6 +12,7 @@ deployment-ui/public/artifacts/
 
 # Local development packages
 margin-sdk/node_modules/
+reserve-sdk/node_modules/
 bridge-sdk/node_modules/
 margin-ui/node_modules/
 margin-ui/dist/
