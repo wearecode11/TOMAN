@@ -70,6 +70,14 @@ const chain=defineChain({
   rpcUrls:{default:{http:[rpcUrl]}}
 });
 const publicClient=createPublicClient({chain,transport:http(rpcUrl)});
+const connectedChainId=await publicClient.getChainId();
+if(connectedChainId!==chainId) {
+  throw new Error("DOTONE_RPC_URL returned chain ID "+connectedChainId+" but DOTONE_CHAIN_ID is "+chainId);
+}
+const engineCode=await publicClient.getBytecode({address:engine});
+if(!engineCode || engineCode==="0x") {
+  throw new Error("TOMAN_MARGIN_ENGINE_ADDRESS has no contract bytecode on the configured chain");
+}
 const marketIds=(process.env.TOMAN_MARGIN_MARKET_IDS||"")
   .split(",").map(x=>x.trim()).filter(Boolean);
 for(const id of marketIds) {
