@@ -25,6 +25,7 @@ import type { Principal, AgentArtifactRecord, ConversationRecord, PendingApprova
 import { pendingApprovalDigest } from "./approvals.ts";
 import { OrganizationAccessService, ORGANIZATION_ROLES, publicOrganization } from "./organizations.ts";
 import { FleetService, FLEET_ENUMS } from "./fleet.ts";
+import { CarrierWebhookService } from "./carrier-webhooks.ts";
 
 type AuthenticatedRequest = Request & { principal?: Principal };
 
@@ -69,6 +70,7 @@ export async function createAgentPlatform(
   const store = await createAgentStore(env);
   const organizationAccess = new OrganizationAccessService(store);
   const fleet = new FleetService(store);
+  const carrierWebhooks = new CarrierWebhookService(store, env);
   const authConfig = readAuthConfig(env);
   const authenticator = new TokenAuthenticator(authConfig);
   const legal = new LegalKnowledgeService(store);
@@ -119,6 +121,27 @@ export async function createAgentPlatform(
     }
     next();
   });
+  app.post("/v1/carriers/:providerId/webhooks",
+    express.raw({ type: "application/json", limit: "256kb" }),
+    asyncRoute(async (req, res) => {
+      const header = (value: string | string[] | undefined): string =>
+        typeof value === "string" ? value : "";
+      const result = await carrierWebhooks.verifyAndQuarantine(
+        routeParam(req, "providerId"),
+        Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0),
+        {
+          eventId: header(req.headers["x-toman-event-id"]),
+          timestamp: header(req.headers["x-toman-timestamp"]),
+          signature: header(req.headers["x-toman-signature"])
+        }
+      );
+      res.status(result.duplicate ? 200 : 202).json({
+        webhook: result.webhook,
+        duplicate: result.duplicate,
+        authoritativeTimeline: "not_appended"
+      });
+    }));
+
   app.use(express.json({ limit: "1mb", type: ["application/json", "application/a2a+json"] }));
 
   const rate = new Map<string, { startedAt: number; count: number }>();
@@ -546,6 +569,34 @@ export async function createAgentPlatform(
       ...result, trackingTrust: "authenticated_driver_self_report_not_independent_proof"
     });
   }));
+
+  const carrierWebhookReviewSchema = z.object({
+    decision: z.enum(["accepted_for_mapping", "rejected"]),
+    reviewEvidenceDigest: z.string().regex(/^[a-f0-9]{64}$/)
+  }).strict();
+
+  app.get("/v1/organizations/:id/carrier-webhooks/quarantine", authenticated, asyncRoute(async (req, res) => {
+    requireScopes(req, ["carrier:webhooks:review"]);
+    const webhooks = await carrierWebhooks.listQuarantine(req.principal!, routeParam(req, "id"));
+    res.json({
+      webhooks,
+      promotion: "human_review_only_no_automatic_shipment_or_escrow_update"
+    });
+  }));
+
+  app.post("/v1/organizations/:id/carrier-webhooks/quarantine/:webhookId/review",
+    authenticated, asyncRoute(async (req, res) => {
+      requireScopes(req, ["carrier:webhooks:review"]);
+      const body = carrierWebhookReviewSchema.parse(req.body);
+      const webhook = await carrierWebhooks.review(
+        req.principal!, routeParam(req, "id"), routeParam(req, "webhookId"),
+        body.decision, body.reviewEvidenceDigest
+      );
+      res.json({
+        webhook,
+        promotion: "accepted_for_mapping_is_not_an_authoritative_tracking_event"
+      });
+    }));
 
   const shipmentCreateSchema = z.object({
     id: z.string().uuid().optional(),
@@ -1156,11 +1207,15 @@ export async function createAgentPlatform(
   app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (res.headersSent) return;
     const message = error instanceof Error ? error.message : "INTERNAL_ERROR";
-    const status = error instanceof AuthenticationError || message === "REMOTE_A2A_CALLBACK_UNAUTHORIZED" ? 401 :
+    const status = error instanceof AuthenticationError ||
+      message === "REMOTE_A2A_CALLBACK_UNAUTHORIZED" ||
+      message === "CARRIER_WEBHOOK_SIGNATURE_INVALID" ||
+      message === "CARRIER_WEBHOOK_TIMESTAMP_OUT_OF_WINDOW" ? 401 :
       message.startsWith("INSUFFICIENT_SCOPE") || message === "A2A_TENANT_ADMIN_REQUIRED" ||
       message === "ORGANIZATION_MEMBERSHIP_REQUIRED" || message === "ORGANIZATION_ADMIN_REQUIRED" ||
       message === "ORGANIZATION_ROLE_FORBIDDEN" || message === "SHIPMENT_ACCESS_DENIED" ||
-      message === "FLEET_DRIVER_ROLE_REQUIRED" || message === "FLEET_READ_FORBIDDEN" ? 403 :
+      message === "FLEET_DRIVER_ROLE_REQUIRED" || message === "FLEET_READ_FORBIDDEN" ||
+      message === "CARRIER_WEBHOOK_REVIEW_FORBIDDEN" ? 403 :
       message === "A2A_REGISTRY_ENTRY_NOT_FOUND" || message === "REMOTE_A2A_SUBMISSION_ATTEMPT_NOT_FOUND" ||
       message === "REMOTE_A2A_CALLBACK_NOT_FOUND" || message === "REMOTE_A2A_CALLBACK_BINDING_NOT_FOUND" ||
       message === "REMOTE_A2A_MANDATE_BINDING_NOT_FOUND" || message === "A2A_OWNER_KEY_CHALLENGE_NOT_FOUND" ||
@@ -1171,6 +1226,8 @@ export async function createAgentPlatform(
       message === "FLEET_DRIVER_PROFILE_NOT_FOUND" || message === "FLEET_VEHICLE_PROFILE_NOT_FOUND" ||
       message === "FLEET_ASSIGNMENT_NOT_FOUND" || message === "FLEET_ASSIGNMENT_NOT_ACTIVE" ||
       message === "FLEET_ASSIGNMENT_NOT_OFFERED" ||
+      message === "CARRIER_WEBHOOK_PROVIDER_NOT_CONFIGURED" ||
+      message === "CARRIER_WEBHOOK_QUARANTINE_NOT_FOUND" ||
       message === "WORKFLOW_NOT_FOUND" || message === "APPROVAL_NOT_FOUND" ||
       message === "EXECUTION_JOB_NOT_FOUND" || message === "NOTIFICATION_NOT_FOUND" ? 404 :
       message === "REMOTE_A2A_CALLBACK_EXPIRED" || message === "REMOTE_A2A_MANDATE_REVOKED" ||
@@ -1187,6 +1244,8 @@ export async function createAgentPlatform(
       message === "FLEET_DRIVER_PROFILE_EXISTS" || message === "FLEET_RESOURCE_ALREADY_RESERVED" ||
       message === "FLEET_ASSIGNMENT_ALREADY_ACTIVE" || message === "FLEET_ASSIGNMENT_REVISION_CONFLICT" ||
       message === "FLEET_WAYBILL_REFERENCE_DUPLICATE" ||
+      message === "CARRIER_WEBHOOK_REPLAY_CONFLICT" || message === "CARRIER_WEBHOOK_ALREADY_REVIEWED" ||
+      message === "CARRIER_WEBHOOK_REVIEW_REVISION_CONFLICT" ||
       message === "TRACKING_EVENT_IDEMPOTENCY_CONFLICT" || message === "TRACKING_EVENT_ID_ALREADY_EXISTS" ||
       message === "AUDIT_EVENT_ID_CONFLICT" ? 409 :
       message === "A2A_REGISTRY_ENDPOINT_INVALID" || message === "A2A_REGISTRY_ENDPOINT_HOST_INVALID" ||
