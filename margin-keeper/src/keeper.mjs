@@ -62,6 +62,32 @@ async function sendAlert(webhook,payload) {
   if (!response.ok) throw new Error("Alert webhook returned HTTP "+response.status);
 }
 
+async function transactionReceiptStillCanonicalAndFinal(receipt) {
+  if(!receipt?.blockHash||receipt.blockNumber===null) {
+    return {ok:false,reason:"transaction receipt is missing block identity"};
+  }
+  const [block,head]=await Promise.all([
+    publicClient.getBlock({blockNumber:receipt.blockNumber}),
+    publicClient.getBlockNumber()
+  ]);
+  if(block.hash?.toLowerCase()!==receipt.blockHash.toLowerCase()) {
+    return {ok:false,reason:"transaction receipt block is no longer canonical"};
+  }
+  const confirmations=head>=receipt.blockNumber?head-receipt.blockNumber+1n:0n;
+  if(confirmations<BigInt(minTransactionConfirmations)) {
+    return {
+      ok:false,
+      reason:"transaction receipt has not reached MIN_TRANSACTION_CONFIRMATIONS",
+      confirmations:confirmations.toString()
+    };
+  }
+  const canonicalRecheck=await publicClient.getBlock({blockNumber:receipt.blockNumber});
+  if(canonicalRecheck.hash?.toLowerCase()!==receipt.blockHash.toLowerCase()) {
+    return {ok:false,reason:"transaction receipt block changed during confirmation verification"};
+  }
+  return {ok:true,confirmations:confirmations.toString(),blockNumber:receipt.blockNumber.toString()};
+}
+
 const rpcUrl=required("DOTONE_RPC_URL");
 const chainId=positiveInt(process.env.DOTONE_CHAIN_ID,"DOTONE_CHAIN_ID",505);
 const engineAddressRaw=required("TOMAN_MARGIN_ENGINE_ADDRESS");
@@ -126,6 +152,14 @@ for(const id of marketIds) {
 }
 const refreshMarkets=boolEnv("REFRESH_MARKET_PRICES",false);
 const executeLiquidations=boolEnv("EXECUTE_LIQUIDATIONS",false);
+const minTransactionConfirmations=positiveInt(
+  process.env.MIN_TRANSACTION_CONFIRMATIONS,
+  "MIN_TRANSACTION_CONFIRMATIONS",
+  10
+);
+if(minTransactionConfirmations<1||minTransactionConfirmations>100000) {
+  throw new Error("MIN_TRANSACTION_CONFIRMATIONS must be from 1 to 100000");
+}
 const keeperStatePath=resolve(process.env.KEEPER_STATE_PATH?.trim()||"./.state/keeper.json");
 const liquidationRetryCooldownMs=positiveInt(
   process.env.LIQUIDATION_RETRY_COOLDOWN_MS,
@@ -286,10 +320,17 @@ async function scanAndRefresh() {
         const hash=await marketRefreshWalletClient.writeContract({
           address:engine,abi:ABI,functionName:"refreshMarketPrice",args:[marketId]
         });
-        const receipt=await publicClient.waitForTransactionReceipt({hash});
+        const receipt=await publicClient.waitForTransactionReceipt({
+          hash,confirmations:minTransactionConfirmations
+        });
+        const finality=await transactionReceiptStillCanonicalAndFinal(receipt);
+        if(!finality.ok) throw new Error("refreshMarketPrice receipt is not final: "+finality.reason);
         if(receipt.status!=="success") throw new Error("refreshMarketPrice transaction reverted");
         refreshed++;
-        log("info","Market reference refreshed",{marketId,transactionHash:hash,blockNumber:receipt.blockNumber.toString()});
+        log("info","Market reference refreshed",{
+          marketId,transactionHash:hash,blockNumber:receipt.blockNumber.toString(),
+          confirmations:finality.confirmations
+        });
       } catch(error) {
         log("error","Market reference refresh failed",{marketId,error:String(error)});
       }
@@ -324,17 +365,26 @@ async function scanAndRefresh() {
       if(pendingHash) {
         try {
           const priorReceipt=await publicClient.getTransactionReceipt({hash:pendingHash});
+          const finality=await transactionReceiptStillCanonicalAndFinal(priorReceipt);
+          if(!finality.ok) {
+            log("info","Pending liquidation receipt has not reached its configured finality depth; duplicate submission suppressed",{
+              positionId:positionKey,transactionHash:pendingHash,confirmations:finality.confirmations,reason:finality.reason
+            });
+            continue;
+          }
           pendingLiquidations.delete(positionKey);
           if(priorReceipt.status==="success") {
             lastLiquidationAttemptAt.delete(positionKey);
             executed++;
             log("warn","Previously submitted liquidation confirmed",{
-              positionId:positionKey,transactionHash:pendingHash,blockNumber:priorReceipt.blockNumber.toString()
+              positionId:positionKey,transactionHash:pendingHash,blockNumber:priorReceipt.blockNumber.toString(),
+              confirmations:finality.confirmations
             });
           } else {
             lastLiquidationAttemptAt.set(positionKey,Date.now());
             log("error","Previously submitted liquidation reverted; retry cooldown started",{
-              positionId:positionKey,transactionHash:pendingHash,blockNumber:priorReceipt.blockNumber.toString()
+              positionId:positionKey,transactionHash:pendingHash,blockNumber:priorReceipt.blockNumber.toString(),
+              confirmations:finality.confirmations
             });
           }
           await saveKeeperState();
@@ -435,7 +485,16 @@ async function scanAndRefresh() {
           log("info","Liquidation transaction submitted; receipt journaled",{
             positionId:positionKey,transactionHash:hash
           });
-          const receipt=await publicClient.waitForTransactionReceipt({hash});
+          const receipt=await publicClient.waitForTransactionReceipt({
+            hash,confirmations:minTransactionConfirmations
+          });
+          const finality=await transactionReceiptStillCanonicalAndFinal(receipt);
+          if(!finality.ok) {
+            log("warn","Liquidation receipt is not final; journal entry retained to suppress duplicate submission",{
+              positionId:positionKey,transactionHash:hash,confirmations:finality.confirmations,reason:finality.reason
+            });
+            continue;
+          }
           pendingLiquidations.delete(positionKey);
           if(receipt.status!=="success") {
             lastLiquidationAttemptAt.set(positionKey,Date.now());
@@ -446,7 +505,8 @@ async function scanAndRefresh() {
           await saveKeeperState();
           executed++;
           log("warn","Position liquidation confirmed",{
-            positionId:positionKey,transactionHash:hash,blockNumber:receipt.blockNumber.toString()
+            positionId:positionKey,transactionHash:hash,blockNumber:receipt.blockNumber.toString(),
+            confirmations:finality.confirmations
           });
         } catch(error) {
           log("error","Liquidation execution failed",{positionId:positionKey,error:String(error)});
