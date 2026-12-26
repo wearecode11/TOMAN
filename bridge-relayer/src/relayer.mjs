@@ -133,7 +133,10 @@ try{
   await relayerLockHandle.writeFile(JSON.stringify({pid:process.pid,startedAt:new Date().toISOString()}));
   await relayerLockHandle.sync();
 }catch(error){
-  await relayerLockHandle?.close().catch(()=>undefined);
+  if(relayerLockHandle){
+    await relayerLockHandle.close().catch(()=>undefined);
+    await unlink(relayerLockPath).catch(()=>undefined);
+  }
   if(error?.code==="EEXIST")throw new Error("Another bridge relayer owns this state file; verify the lock PID before removing a stale lock: "+relayerLockPath);
   throw error;
 }
