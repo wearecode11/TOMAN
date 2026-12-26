@@ -250,19 +250,43 @@ contract MultiAssetReserveRegistryTest is Test {
         withoutOracle.recordAssetIncrease(keccak256("no-oracle"), USDT_ID, 1e6, keccak256("evidence"));
     }
 
-    function testReserveDecreaseCannotUndercollateralizeOutstandingSupply() public {
+    function testReserveDecreaseRecordsShortfallAndBlocksFurtherIssuance() public {
         _configureIrr(10_000, type(uint256).max);
         reserves.recordAssetIncrease(keccak256("irr-backing"), IRR_ID, 1_000, keccak256("evidence"));
         token.setSupply(0.9 ether);
 
+        reserves.recordAssetDecrease(
+            keccak256("irr-reduction"),
+            IRR_ID,
+            110,
+            keccak256("reduction-evidence")
+        );
+
+        (uint256 recordedQuantity,,) = reserves.assetBalances(IRR_ID);
+        assertEq(recordedQuantity, 890, "actual reserve decrease must be recorded");
+        assertEq(reserves.verifiedBacking(), 0.89 ether, "backing must reflect the lower attested amount");
+        assertEq(reserves.availableBacking(), 0, "under-backed supply must block further issuance");
+        assertFalse(reserves.isFullyBacked(), "the shortfall must remain visible");
+    }
+
+    function testTimestampBoundReserveSnapshotRejectsStaleObservation() public {
+        _configureIrr(10_000, type(uint256).max);
+        uint64 observedAt = uint64(block.timestamp - 1 days - 1);
         vm.expectRevert(
             abi.encodeWithSelector(
-                ReserveRegistry.InsufficientBackingAfterReduction.selector,
-                0.89 ether,
-                0.9 ether
+                ReserveRegistry.StaleReserveReport.selector,
+                IRR_ID,
+                observedAt,
+                uint32(1 days)
             )
         );
-        reserves.recordAssetDecrease(keccak256("irr-reduction"), IRR_ID, 110, keccak256("reduction-evidence"));
+        reserves.reconcileAssetBalanceAt(
+            keccak256("stale-reserve-snapshot"),
+            IRR_ID,
+            500,
+            keccak256("stale-custody-evidence"),
+            observedAt
+        );
     }
 
     function testERC20AssetRejectsConfiguredDecimalsThatDifferFromTokenMetadata() public {
