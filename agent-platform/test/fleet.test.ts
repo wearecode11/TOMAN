@@ -54,6 +54,24 @@ test("fleet dispatch verifies credentials, prevents double-booking and scopes dr
 
   const organization = await organizations.create(admin, "TOMAN Fleet");
   await organizations.addMember(admin, organization.id, driver.subject, ["driver"]);
+  const observer = principal("fleet-tenant", "fleet-observer");
+  await organizations.addMember(admin, organization.id, observer.subject, ["observer"]);
+  const inspector = principal("fleet-tenant", "fleet-inspector");
+  await organizations.addMember(admin, organization.id, inspector.subject, ["inspector"]);
+  assert.deepEqual(await fleet.getFleet(admin, organization.id), {
+    drivers: {}, vehicles: {}, assignments: {}
+  });
+  assert.deepEqual(await fleet.getFleet(inspector, organization.id), {
+    drivers: {}, vehicles: {}, assignments: {}
+  });
+  await assert.rejects(
+    () => fleet.getFleet(observer, organization.id),
+    /FLEET_READ_FORBIDDEN/
+  );
+  await assert.rejects(
+    () => fleet.getFleet(driver, organization.id),
+    /FLEET_READ_FORBIDDEN/
+  );
 
   const driverProfile = await fleet.registerDriver(driver, organization.id, {
     subjectId: driver.subject,
