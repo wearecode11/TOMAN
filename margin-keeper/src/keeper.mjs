@@ -3,6 +3,7 @@ import {
   createWalletClient,
   defineChain,
   decodeEventLog,
+  encodeFunctionData,
   fallback,
   formatUnits,
   http,
@@ -366,6 +367,27 @@ async function saveKeeperState() {
   return stateSaving;
 }
 
+async function submitJournaledTransaction(walletClient,functionName,args,pendingMap,pendingKey,label) {
+  const account=walletClient.account;
+  if(!account) throw new Error(label+" wallet client has no configured account");
+  const request=await walletClient.prepareTransactionRequest({
+    account,
+    chain,
+    to:engine,
+    data:encodeFunctionData({abi:ABI,functionName,args}),
+    value:0n
+  });
+  const serializedTransaction=await walletClient.signTransaction({...request,account,chain});
+  const expectedHash=keccak256(serializedTransaction);
+  pendingMap.set(pendingKey,expectedHash);
+  await saveKeeperState();
+  const submittedHash=await publicClient.sendRawTransaction({serializedTransaction});
+  if(submittedHash.toLowerCase()!==expectedHash.toLowerCase()) {
+    throw new Error(label+" RPC returned a transaction hash different from the pre-journaled signed transaction");
+  }
+  return expectedHash;
+}
+
 let liquidationWalletClient;
 let marketRefreshWalletClient;
 if(executeLiquidations) {
@@ -482,11 +504,10 @@ async function scanAndRefresh() {
           });
           continue;
         }
-        const hash=await marketRefreshWalletClient.writeContract({
-          address:engine,abi:ABI,functionName:"refreshMarketPrice",args:[marketId]
-        });
-        pendingMarketRefreshes.set(marketKey,hash);
-        await saveKeeperState();
+        const hash=await submitJournaledTransaction(
+          marketRefreshWalletClient,"refreshMarketPrice",[marketId],
+          pendingMarketRefreshes,marketKey,"Market refresh"
+        );
         log("info","Market refresh transaction submitted and journaled",{marketId,transactionHash:hash});
         const receipt=await publicClient.waitForTransactionReceipt({
           hash,confirmations:minTransactionConfirmations
@@ -688,11 +709,10 @@ async function scanAndRefresh() {
           continue;
         }
         try {
-          const hash=await liquidationWalletClient.writeContract({
-            address:engine,abi:ABI,functionName:"liquidatePosition",args:[id]
-          });
-          pendingLiquidations.set(positionKey,hash);
-          await saveKeeperState();
+          const hash=await submitJournaledTransaction(
+            liquidationWalletClient,"liquidatePosition",[id],
+            pendingLiquidations,positionKey,"Liquidation"
+          );
           log("info","Liquidation transaction submitted; receipt journaled",{
             positionId:positionKey,transactionHash:hash
           });
