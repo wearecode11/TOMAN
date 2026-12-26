@@ -1,0 +1,56 @@
+# Stage 9 — Cross-chain Bridge
+
+## Implementation status
+
+The repository now contains the first contract-level bridge implementation:
+
+- `src/bridge/TomanBridge.sol`: canonical lock / wrapped mint and wrapped burn / canonical release endpoint.
+- `src/bridge/TomanWrappedToken.sol`: destination-chain ERC-20 whose bridge mint authority is configured exactly once.
+- The bridge uses a destination-endpoint EIP-712 domain, a configurable minimum-3 validator quorum, sorted ECDSA signatures, route/peer allowlists, per-transfer and per-chain daily caps, seven-day message expiry, outbound nonces, and destination-side replay protection.
+- A bridge endpoint has a bounded emergency pause role and a governance-only unpause role. Peer, cap, validator and quorum changes are governance-admin operations and should be owned by the TOMAN dual-chamber Timelock.
+
+This is a contract foundation, **not a live bridge**. There is no cross-chain relayer, light client, proof verifier, finality watcher, validator operations service, bridge deployment workflow, or independent audit in this repository yet. Do not configure production peers or move real TOMAN until those gates are closed.
+
+## Message lifecycle
+
+### Canonical TOMAN → destination wrapped TOMAN
+
+1. Deploy the canonical `TomanBridge` on the TOMAN origin chain with `canonicalMode=true`, the canonical TOMAN token, the canonical chain ID, and the validator set.
+2. Deploy `TomanWrappedToken` on a supported destination chain; deploy that chain's `TomanBridge` with `canonicalMode=false`, the wrapped token and the same origin chain ID; configure the wrapped token's one-time bridge address.
+3. Through governance, configure each endpoint's exact peer address, maximum single transfer and daily transfer cap. Keep the route disabled until both sides have been verified.
+4. A holder approves the canonical bridge and calls `lockTo(destinationChainId, recipient, amount)`. The contract takes the exact TOMAN amount and emits the complete message payload. Canonical TOMAN is held in the vault and counted in `totalLocked`.
+5. Validators independently observe the finalized canonical event and sign `bridgeMessageDigest(message)` using the destination endpoint address and chain as the EIP-712 domain.
+6. Anyone submits the payload and signatures to `completeLock` on the destination endpoint. The contract checks the configured source peer, origin/destination chains, expiry, transfer limits, validator quorum and replay status before minting the exact wrapped amount.
+
+### Destination wrapped TOMAN → canonical TOMAN
+
+1. A wrapped-token holder calls `burnToOrigin(recipient, amount)`; the bridge takes and burns the exact wrapped amount and emits a `BURN_AND_RELEASE` message.
+2. Validators independently verify the finalized destination burn and sign the digest for the canonical endpoint.
+3. Anyone submits the message and signatures to `completeBurn` on the canonical endpoint. It checks the configured destination peer, the original chain and bridge, expiry, route caps, quorum, replay status and available locked balance before releasing canonical TOMAN.
+
+Message signatures are destination-specific. Validators must not sign until their own independent finality policy has elapsed. The contract's signature quorum is an authorization layer; it is **not** a substitute for source-chain finality proofs or an independent light client.
+
+## Security boundaries and remaining implementation
+
+- The canonical token remains the only canonical TOMAN asset. Wrapped TOMAN is a separate ERC-20 representation and must never be treated as reserve backing, canonical governance voting weight, or independently issued TOMAN.
+- The bridge never calls `IssuanceController` and cannot mint canonical TOMAN. Canonical supply is locked before a wrapped representation can be minted.
+- Wrapped mint authority is a one-time bridge binding. The bridge has no generic withdrawal, arbitrary-call or emergency asset-sweep function.
+- Messages bind action, origin/source/destination chain IDs, both bridge addresses, sender, recipient, amount, nonce and expiry. Destination endpoint replay protection is keyed by both the full message and the source/destination peer nonce.
+- Validator signatures are ECDSA EOA signatures and are required in strictly ascending signer-address order. ERC-1271 validator contracts are not supported in this version.
+- Daily limits are enforced independently on each endpoint. They are defense-in-depth limits, not a globally synchronized cross-chain quota.
+- A governance peer rotation can strand messages signed for a previous peer. Route changes must be planned with a drain window and outstanding-message reconciliation.
+- Emergency pause stops new locks, burns and message completions on that endpoint. Pausing one endpoint does not automatically pause its counterpart.
+- The current implementation does not prove source-chain finality, canonical event inclusion, source reorg safety, validator independence, validator key custody, or destination-chain security. Those require a separately reviewed light-client/proof-verifier or formal validator service with independent monitors, threshold key management, incident response and tested recovery procedures.
+- No bridge fee, relayer marketplace, automatic relayer reimbursement, message batching, optimistic challenge window, fraud-proof system, or multi-hop routing is implemented.
+- Deployment scripts and the MetaMask preflight UI have not yet been extended for bridge endpoints, wrapped-token initialization or cross-chain peer verification.
+- Foundry fuzz/invariant tests, fork tests, independent security audit and live-chain integration tests are intentionally deferred to the final validation stage, as requested for this development pass.
+
+## Deployment checklist (not a production approval)
+
+- Confirm canonical TOMAN chain ID and destination chain IDs from authoritative network configuration.
+- Independently verify canonical token, wrapped token and both bridge bytecodes on each chain.
+- Transfer each endpoint's `DEFAULT_ADMIN_ROLE` to the dual-chamber Timelock and its `PAUSER_ROLE` to the designated emergency authority.
+- Set validators and peer addresses only after an operational identity/key ceremony; keep all routes disabled until both endpoints match.
+- Set conservative caps and verify the cap units are TOMAN base units (18 decimals).
+- Configure the wrapped token bridge exactly once, then verify the stored bridge address.
+- Run the Stage 9 Foundry and fork/invariant suites and obtain independent contract/security review before moving real assets.
