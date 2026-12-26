@@ -31,6 +31,9 @@ All endpoints except `GET /health` require `Authorization: Bearer <RELAYER_API_T
 - `GET /v1/pending`: queued message IDs and signature counts.
 - `POST /v1/approvals`: JSON `{"messageId":"0x...","validator":"0x...","signature":"0x..."}`.
 - `POST /v1/relay`: JSON `{"messageId":"0x..."}`. Requires a configured dedicated relayer key and at least the destination threshold of valid signatures.
+- `POST /v1/requeue`: JSON `{"messageId":"0x..."}`. Operator-only recovery path for a message whose prior destination transaction definitively reverted. It rechecks source block hash/confirmations, message expiry and destination replay status, then returns the message to the finalized queue. It never requeues a transaction whose receipt is still unknown.
+
+A reverted destination transaction is quarantined as `reverted`; it is not automatically retried. Review the revert reason and destination state before explicitly calling `/v1/requeue`.
 
 The process stores a durable JSON cursor and approval queue under `RELAYER_STATE_PATH`. Back up this file securely; it contains public signatures and message data, not private keys. Run behind a TLS-terminating reverse proxy if exposed outside loopback. Keep the API token in a secret manager.
 

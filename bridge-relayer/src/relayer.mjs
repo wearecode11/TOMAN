@@ -176,10 +176,11 @@ try{
 }
 let saving=Promise.resolve();
 async function saveState(){
-  saving=saving.then(async()=>{
+  const snapshot=JSON.stringify(state,null,2);
+  saving=saving.catch(()=>undefined).then(async()=>{
     await mkdir(dirname(statePath),{recursive:true});
     const temporary=statePath+".tmp";
-    await writeFile(temporary,JSON.stringify(state,null,2),"utf8");
+    await writeFile(temporary,snapshot,"utf8");
     await rename(temporary,statePath);
   });
   return saving;
@@ -340,6 +341,33 @@ async function acceptApproval(body){
   return {messageId:id,approvals:approvals.length,threshold:signatureThreshold,idempotent:false};
 }
 
+async function requeueRevertedMessage(body){
+  const id=bytes32(body.messageId,"messageId");
+  const item=state.messages[id];
+  if(!item)throw new Error("Unknown bridge message");
+  if(item.status!=="reverted")throw new Error("Only a reverted relay can be requeued");
+  const sourceStatus=await sourceBlockStillCanonical(item);
+  if(!sourceStatus.ok)throw new Error("Source finality check failed: "+sourceStatus.reason);
+  const message=messageFromJson(item.message);
+  if(BigInt(Math.floor(Date.now()/1000))>message.validUntil)throw new Error("Bridge message has expired");
+  const processed=await destinationClient.readContract({
+    address:destinationBridge,abi:DESTINATION_ABI,functionName:"processedMessages",args:[id]
+  });
+  if(processed){
+    item.status="relayed";
+    item.relayedAt=new Date().toISOString();
+    await saveState();
+    return {messageId:id,status:"already-processed-on-chain"};
+  }
+  item.status="finalized";
+  item.destinationTransactionHash=null;
+  item.requeuedAt=new Date().toISOString();
+  item.lastRelayError=null;
+  await saveState();
+  log("warn","Operator requeued a previously reverted bridge message",{messageId:id});
+  return {messageId:id,status:"finalized",requiresRelay:true};
+}
+
 async function relayMessage(body){
   if(!walletClient)throw new Error("Relay transaction key is not configured; service is in collect-only mode");
   const id=bytes32(body.messageId,"messageId");
@@ -355,13 +383,20 @@ async function relayMessage(body){
         await saveState();
         return {messageId:id,status:"relayed",transactionHash:item.destinationTransactionHash,blockNumber:priorReceipt.blockNumber.toString()};
       }
-      item.status="finalized";
-      item.lastRelayError="Previously submitted transaction reverted";
+      item.status="reverted";
+      item.lastRelayError="Previously submitted destination transaction reverted; operator review required";
       await saveState();
+      return {
+        messageId:id,
+        status:"reverted",
+        transactionHash:item.destinationTransactionHash,
+        detail:"Inspect the destination revert before explicitly requeueing this message"
+      };
     }catch(error){
       return {messageId:id,status:"submitted",transactionHash:item.destinationTransactionHash,detail:"Transaction receipt is not available yet; do not resubmit until its status is known"};
     }
   }
+  if(item.status==="reverted")throw new Error("Destination transaction reverted; inspect it and use POST /v1/requeue before another relay attempt");
   if(item.status!=="finalized")throw new Error("Message is not ready for relay");
   const sourceStatus=await sourceBlockStillCanonical(item);
   if(!sourceStatus.ok)throw new Error("Source finality check failed: "+sourceStatus.reason);
@@ -413,10 +448,12 @@ async function relayMessage(body){
   await saveState();
   const receipt=await destinationClient.waitForTransactionReceipt({hash});
   if(receipt.status!=="success"){
-    item.status="finalized";
-    item.lastRelayError="Destination transaction reverted";
+    item.status="reverted";
+    item.destinationTransactionHash=hash;
+    item.lastRelayError="Destination transaction reverted; operator review required";
+    item.revertedAt=new Date().toISOString();
     await saveState();
-    throw new Error("Destination relay transaction reverted: "+hash);
+    throw new Error("Destination relay transaction reverted and was quarantined: "+hash);
   }
   item.status="relayed";
   item.destinationTransactionHash=hash;
@@ -446,6 +483,11 @@ const server=http.createServer(async(request,response)=>{
     if(request.method==="POST"&&url.pathname==="/v1/relay"){
       const body=await readJson(request);
       respond(response,200,await relayMessage(body));
+      return;
+    }
+    if(request.method==="POST"&&url.pathname==="/v1/requeue"){
+      const body=await readJson(request);
+      respond(response,200,await requeueRevertedMessage(body));
       return;
     }
     respond(response,404,{error:"Not found"});

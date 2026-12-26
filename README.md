@@ -44,8 +44,8 @@ No real delivery provider, independent arbitration institution, legal opinion or
 ### Stage 9 — Cross-chain bridge foundation
 
 - `TomanBridge` and `TomanWrappedToken` implement canonical lock/wrapped mint and wrapped burn/canonical release with destination-domain EIP-712 quorum signatures, route allowlists, amount/daily caps, expiry and replay protection.
-- Separate Foundry deployment scripts exist for the destination wrapped token and each bridge endpoint. `bridge-sdk/` supports typed message construction, validator signing, and quorum submission.
-- No relayer, light client, source finality proof, validator operations service or MetaMask multi-chain configuration is connected. No bridge endpoint is deployed or route-enabled. See [docs/CROSS_CHAIN_BRIDGE.md](docs/CROSS_CHAIN_BRIDGE.md).
+- Separate Foundry deployment scripts exist for the destination wrapped token and each bridge endpoint. `bridge-sdk/` supports typed message construction and validator signing; `bridge-relayer/` provides a confirmation-depth watcher and quorum relay API.
+- No cryptographic light client/source finality proof or production validator operations service is connected. No bridge endpoint is deployed or route-enabled. See [docs/CROSS_CHAIN_BRIDGE.md](docs/CROSS_CHAIN_BRIDGE.md).
 
 ### Stage 10 — TOMAN-only leveraged markets
 

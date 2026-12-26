@@ -9,7 +9,7 @@ The repository now contains the first contract-level bridge implementation:
 - The bridge uses a destination-endpoint EIP-712 domain, a configurable minimum-3 validator quorum, sorted ECDSA signatures, route/peer allowlists, per-transfer and per-chain daily caps, seven-day message expiry, outbound nonces, and destination-side replay protection.
 - A bridge endpoint has a bounded emergency pause role and a governance-only unpause role. Peer, cap, validator and quorum changes are governance-admin operations and should be owned by the TOMAN dual-chamber Timelock.
 
-This is a contract foundation, **not a live bridge**. There is no cross-chain relayer, light client, proof verifier, finality watcher, validator operations service, bridge deployment workflow, or independent audit in this repository yet. Do not configure production peers or move real TOMAN until those gates are closed.
+This is an implementation foundation, **not a live bridge**. A single-route confirmation-depth watcher/relayer now exists under `bridge-relayer/`, but there is no cryptographic light client, source-state proof verifier, production validator operations service, multi-chain deployment automation, or independent audit. Do not configure production peers or move real TOMAN until those gates are closed. Do not configure production peers or move real TOMAN until those gates are closed.
 
 ## Message lifecycle
 
@@ -42,7 +42,7 @@ Message signatures are destination-specific. Validators must not sign until thei
 - Emergency pause stops new locks, burns and message completions on that endpoint. Pausing one endpoint does not automatically pause its counterpart.
 - The current implementation does not prove source-chain finality, canonical event inclusion, source reorg safety, validator independence, validator key custody, or destination-chain security. Those require a separately reviewed light-client/proof-verifier or formal validator service with independent monitors, threshold key management, incident response and tested recovery procedures.
 - No bridge fee, relayer marketplace, automatic relayer reimbursement, message batching, optimistic challenge window, fraud-proof system, or multi-hop routing is implemented.
-- Standalone Foundry deployment scripts now deploy the wrapped token and one bridge endpoint per selected chain. The MetaMask preflight UI still does not automate multi-chain endpoint deployments, one-time wrapper binding, route/peer configuration or cross-chain verification.
+- Standalone Foundry deployment scripts deploy the wrapped token and one bridge endpoint per selected chain. `bridge-sdk/` provides EIP-712 validator signing and direct quorum submission; `bridge-relayer/` queues source events after an operator-configured confirmation depth, collects external approvals, and relays them after a quorum. The MetaMask preflight UI still does not automate multi-chain endpoint deployments, one-time wrapper binding, route/peer configuration or cross-chain verification.
 - Foundry fuzz/invariant tests, fork tests, independent security audit and live-chain integration tests are intentionally deferred to the final validation stage, as requested for this development pass.
 
 ## Deployment checklist (not a production approval)
@@ -53,6 +53,7 @@ Message signatures are destination-specific. Validators must not sign until thei
 - Set validators and peer addresses only after an operational identity/key ceremony; keep all routes disabled until both endpoints match.
 - Set conservative caps and verify the cap units are TOMAN base units (18 decimals).
 - Configure the wrapped token bridge exactly once, then verify the stored bridge address.
+- Configure chain-appropriate source confirmation depth and validator finality policies; the relayer depth alone is not consensus proof.
 - Run the Stage 9 Foundry and fork/invariant suites and obtain independent contract/security review before moving real assets.
 
 ## Deployment scripts
