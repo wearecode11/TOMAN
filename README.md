@@ -182,3 +182,8 @@ Leveraged markets must remain disabled until market feeds are configured, insura
 - Older repository references to 1 TOMAN = 10 IRR describe the colloquial toman and are incorrect for the TOMAN token unit.
 - The authoritative economic and accounting rules are in [docs/TOMAN_ECONOMIC_SPEC.md](docs/TOMAN_ECONOMIC_SPEC.md).
 - Token decimals are computational precision; they do not establish custody, a live FX rate, a legal redemption guarantee, or market price.
+
+
+## Operational packaging
+
+The Bridge Relayer and Margin Keeper each include a Dockerfile and Docker Compose deployment. The relayer Compose service publishes only on host loopback and persists its queue/cursor in a named volume. The keeper runs as a non-root user with a read-only container filesystem and remains monitor-only by default. See the service READMEs for configuration and operational constraints.

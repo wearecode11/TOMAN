@@ -66,3 +66,12 @@ The repository includes two separate Foundry scripts:
 Use `.env.example` as the variable-name template. The canonical deployment must use the canonical TOMAN token as `BRIDGE_ASSET`; the destination deployment must use the corresponding wrapped token. `EXPECTED_CHAIN_ID` must match the selected RPC. The validator set is five distinct EOA addresses with a configured threshold from three through five. Never put validator private keys in the repository or deployment frontend.
 
 After both endpoints are independently deployed and verified, governance must perform the one-time wrapped-token `configureBridge(destinationBridge)` call and configure the exact peer address, transfer cap and daily cap on **both** endpoints. Keep both routes disabled until that two-sided configuration has been checked against the deployment manifests. These scripts do not configure a route, set validator keys, submit attestations, or deploy a relayer. The source-chain finality process and validator operations remain independent production work.
+
+
+## Relayer service deployment
+
+`bridge-relayer/` is a single-route event watcher and optional relay API. It validates both RPC chain IDs, checks both configured bridge endpoints, waits for an operator-selected source confirmation depth, cross-checks the event message ID against the destination contract, and rechecks the source block hash before accepting validator approvals and relaying. It never creates validator signatures.
+
+Run it with Docker Compose using the supplied `.env.example`. Compose binds only to host loopback. External access must use a TLS reverse proxy with access controls and rate limits. A destination transaction that reverts is quarantined; an operator must inspect it and explicitly use `POST /v1/requeue` before retrying. This prevents blind retry loops.
+
+A confirmation-depth relayer does not prove consensus finality, inclusion, or canonical state. Source validators must independently apply the chain's finality policy and validate sender, recipient, amount, source bridge and destination route before signing. Production still requires independently operated validators, a reviewed finality mechanism, an HA queue/relayer, incident response and an external audit.

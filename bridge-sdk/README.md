@@ -46,3 +46,14 @@ The SDK sorts signatures by signer address and checks uniqueness, enabled valida
 - Amounts are raw TOMAN base units (18 decimals); use bigint only.
 - Validator keys must remain in separate secure signer infrastructure, preferably KMS/HSM or threshold signing. This SDK signs through the connected WalletClient only for development/integration.
 - This SDK is not type-checked or tested in this development pass; validation is deferred to the final testing stage.
+
+
+## Relayer API integration
+
+The SDK exposes server-side helpers for the companion relayer:
+- `relayerHealth(baseUrl)`
+- `listRelayerPending(baseUrl, apiToken)`
+- `submitApprovalToRelayer(baseUrl, apiToken, messageId, approval)`
+- `requestRelayerTransaction(baseUrl, apiToken, messageId)`
+
+The approval helper checks signature recovery and validator membership before posting. The relayer independently verifies them against its destination RPC. Keep the bearer token in trusted server-side code or a secret manager; never embed it in a public browser bundle. HTTPS is required outside localhost.

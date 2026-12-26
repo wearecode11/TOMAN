@@ -50,3 +50,18 @@ The process stores a durable JSON cursor and approval queue under `RELAYER_STATE
 - The process is single-route and single-instance state-file based. It is not HA, has no leader election, no distributed queue and no redundant RPC quorum.
 - Source RPC rollback after a transaction has been relayed remains a bridge-system risk. Production must rely on independently operated validators and a reviewed finality mechanism, not this event watcher alone.
 - No production load, reorg, failover or security tests are included in this development pass; final validation is deferred.
+
+
+## Docker deployment
+
+The service includes a Dockerfile and a hardened Compose example.
+
+```sh
+cd bridge-relayer
+cp .env.example .env
+# Configure RPCs, chain IDs, endpoints and a random RELAYER_API_TOKEN.
+docker compose up -d --build
+docker compose logs -f
+```
+
+Compose binds the API to host loopback only (`127.0.0.1:8790`) and mounts a persistent named volume at `/app/.state`. Put a TLS reverse proxy and authentication/rate limiting in front of it before remote access. The container runs as an unprivileged user with a read-only root filesystem and dropped Linux capabilities. Back up the named state volume; it contains the durable source cursor and signatures. Keep `.env` outside Git.

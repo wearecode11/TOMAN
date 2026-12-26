@@ -43,3 +43,18 @@ Optionally set `REFRESH_MARKET_PRICES=true` and `TOMAN_MARGIN_MARKET_IDS` to sub
 - A liquidation attempt may revert if the position becomes healthy before mining, the market price is unavailable, the market is paused in a future implementation, the account lacks gas, or RPC/chain conditions change.
 - Market refresh is opt-in. A circuit breaker stops new risk and requires a short-lived Timelock-set emergency settlement price for controlled close/liquidation until governance reviews and resets the market.
 - No keeper execution tests, load tests, failover tests or production incident exercises are included in this development pass; they are deferred to final validation.
+
+
+## Docker deployment
+
+The repository includes a non-root, read-only Docker image and Compose file:
+
+```sh
+cd margin-keeper
+cp .env.example .env
+# Configure the read-only RPC, chain ID and verified engine address.
+docker compose up -d --build
+docker compose logs -f
+```
+
+The default deployment is monitoring-only. Do not set `EXECUTE_LIQUIDATIONS=true` unless a dedicated keeper key has been provisioned through a secret manager and the operator intentionally accepts transaction risk. Keep market reference refresh disabled unless there is an approved oracle operations process. The included Compose file is single-instance, not HA.

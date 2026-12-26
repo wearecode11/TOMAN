@@ -46,3 +46,10 @@ This is a risk-limited synthetic leveraged market foundation, **not an order-boo
 4. Configure each market with an independently attested TOMAN-denominated pair, conservative leverage/margin/funding/profit caps and an open-interest cap.
 5. Seed the market's reference price and monitor deviation/freshness before enabling new positions.
 6. Keep the market disabled until the monitor is deployed with independent RPCs/alerts, the liquidation execution key is secured, and the complete operational runbook has been reviewed.
+
+
+## Keeper service deployment
+
+`margin-keeper/` provides a polling monitor with structured logs and optional HTTPS alert delivery. Docker Compose is included. The service defaults to read-only monitoring; transaction execution is disabled unless both `EXECUTE_LIQUIDATIONS=true` and an environment-supplied dedicated keeper key are configured. Keep market reference refresh disabled unless there is an approved oracle operations process.
+
+The current keeper scans an explicit position-ID range and refuses an oversized scan instead of silently truncating it. Large installations should run non-overlapping shards with independent RPC providers and monitor scan lag. The included deployment is single-instance; production requires redundant RPCs, failover, alert delivery guarantees and a rehearsed incident runbook.
