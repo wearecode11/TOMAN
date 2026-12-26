@@ -10,13 +10,14 @@ import {
   http as viemHttp,
   isAddress,
   parseAbi,
-  recoverAddress,
-  type,
+  recoverAddress
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 
 const MESSAGE_TUPLE="(uint8 action,uint256 originChainId,uint256 sourceChainId,uint256 destinationChainId,address sourceBridge,address destinationBridge,address sender,address recipient,uint256 amount,uint256 nonce,uint64 validUntil)";
 const SOURCE_ABI=parseAbi([
+  "function canonicalMode() view returns (bool)",
+  "function originChainId() view returns (uint256)",
   "event BridgeMessageSent(bytes32 indexed messageId,uint8 indexed action,uint256 indexed destinationChainId,address destinationBridge,address sender,address recipient,uint256 amount,uint256 nonce,uint64 validUntil)"
 ]);
 const DESTINATION_ABI=parseAbi([
@@ -121,6 +122,18 @@ const destinationChain=defineChain({
 });
 const sourceClient=createPublicClient({chain:sourceChain,transport:viemHttp(sourceRpc)});
 const destinationClient=createPublicClient({chain:destinationChain,transport:viemHttp(destinationRpc)});
+const [actualSourceChainId,actualDestinationChainId]=await Promise.all([
+  sourceClient.getChainId(),
+  destinationClient.getChainId()
+]);
+if(BigInt(actualSourceChainId)!==sourceChainId)throw new Error("SOURCE_RPC_URL chain ID does not match SOURCE_CHAIN_ID");
+if(BigInt(actualDestinationChainId)!==destinationChainId)throw new Error("DESTINATION_RPC_URL chain ID does not match DESTINATION_CHAIN_ID");
+const [sourceCanonicalMode,sourceOriginChainId]=await Promise.all([
+  sourceClient.readContract({address:sourceBridge,abi:SOURCE_ABI,functionName:"canonicalMode"}),
+  sourceClient.readContract({address:sourceBridge,abi:SOURCE_ABI,functionName:"originChainId"})
+]);
+if(sourceOriginChainId!==originChainId)throw new Error("Source bridge originChainId does not match ORIGIN_CHAIN_ID");
+if(sourceCanonicalMode!==(sourceChainId===originChainId))throw new Error("Source bridge canonicalMode does not match configured route direction");
 const walletAccount=configuredPrivateKey?privateKeyToAccount(configuredPrivateKey):undefined;
 const walletClient=walletAccount?createWalletClient({
   account:walletAccount,chain:destinationChain,transport:viemHttp(destinationRpc)
@@ -331,8 +344,25 @@ async function relayMessage(body){
   if(!walletClient)throw new Error("Relay transaction key is not configured; service is in collect-only mode");
   const id=bytes32(body.messageId,"messageId");
   const item=state.messages[id];
-  if(!item||item.status!=="finalized")throw new Error("Unknown or non-finalized message");
+  if(!item)throw new Error("Unknown bridge message");
   if(item.status==="relayed")return {messageId:id,status:"relayed",transactionHash:item.destinationTransactionHash};
+  if(item.status==="submitted"&&item.destinationTransactionHash){
+    try{
+      const priorReceipt=await destinationClient.getTransactionReceipt({hash:item.destinationTransactionHash});
+      if(priorReceipt.status==="success"){
+        item.status="relayed";
+        item.relayedAt=new Date().toISOString();
+        await saveState();
+        return {messageId:id,status:"relayed",transactionHash:item.destinationTransactionHash,blockNumber:priorReceipt.blockNumber.toString()};
+      }
+      item.status="finalized";
+      item.lastRelayError="Previously submitted transaction reverted";
+      await saveState();
+    }catch(error){
+      return {messageId:id,status:"submitted",transactionHash:item.destinationTransactionHash,detail:"Transaction receipt is not available yet; do not resubmit until its status is known"};
+    }
+  }
+  if(item.status!=="finalized")throw new Error("Message is not ready for relay");
   const sourceStatus=await sourceBlockStillCanonical(item);
   if(!sourceStatus.ok)throw new Error("Source finality check failed: "+sourceStatus.reason);
   const message=messageFromJson(item.message);
