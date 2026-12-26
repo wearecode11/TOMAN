@@ -245,6 +245,15 @@ function decimalString(value,name,{allowZero=true}={}){
   if(!allowZero&&parsed===0n)throw new Error(name+" must be greater than zero");
   return parsed;
 }
+function bridgeNonceKey(message){
+  return [
+    message.sourceChainId,
+    message.destinationChainId,
+    String(message.sourceBridge).toLowerCase(),
+    String(message.destinationBridge).toLowerCase(),
+    message.nonce
+  ].join(":");
+}
 function validateState(raw){
   if(!isRecord(raw))throw new Error("Relayer state must be a JSON object");
   if(raw.version!==undefined&&raw.version!==1)throw new Error("Unsupported relayer state version");
@@ -257,6 +266,7 @@ function validateState(raw){
   if(cursor< -1n)throw new Error("Relayer state cursor cannot be below -1");
   if(!isRecord(raw.messages))throw new Error("Relayer state messages must be an object");
   const messages={};
+  const nonceOwners=new Map();
   const knownStatuses=new Set(["finalized","submitted","reverted","relayed"]);
   for(const [rawId,item] of Object.entries(raw.messages)){
     const id=bytes32(rawId,"Stored message ID");
@@ -282,10 +292,15 @@ function validateState(raw){
     }
     validAddress(message.sender,"Stored sender");
     validAddress(message.recipient,"Stored recipient");
-    const blockNumber=decimalString(item.sourceBlockNumber,"sourceBlockNumber");
-    if(blockNumber>cursor)throw new Error("Stored message "+id+" is beyond the persisted scan cursor");
+    decimalString(item.sourceBlockNumber,"sourceBlockNumber");
     bytes32(item.sourceBlockHash,"Stored source block hash");
     bytes32(item.sourceTransactionHash,"Stored source transaction hash");
+    const nonceKey=bridgeNonceKey(message);
+    const previousMessage=nonceOwners.get(nonceKey);
+    if(previousMessage&&previousMessage!==id) {
+      throw new Error("Stored messages "+previousMessage+" and "+id+" reuse the same source/destination nonce");
+    }
+    nonceOwners.set(nonceKey,id);
     if(!Array.isArray(item.approvals)||item.approvals.length>10) {
       throw new Error("Stored message "+id+" has an invalid approvals array");
     }
@@ -476,6 +491,11 @@ async function processFinalizedEvents(){
         if(!sourceBlockHash||sourceBlockNumber===null)throw new Error("Source event is missing its block identity");
         const canonical=await sourceClient.getBlock({blockNumber:sourceBlockNumber});
         if(canonical.hash?.toLowerCase()!==sourceBlockHash.toLowerCase())throw new Error("Source event block is not canonical at observation time");
+        const nonceKey=bridgeNonceKey(messageToJson(message));
+        const nonceOwner=nonceOwners.get(nonceKey);
+        if(nonceOwner&&nonceOwner!==id) {
+          throw new Error("Source emitted two different Bridge messages with the same route nonce");
+        }
         if(!state.messages[id]){
           state.messages[id]={
             message:messageToJson(message),
@@ -486,6 +506,7 @@ async function processFinalizedEvents(){
             sourceTransactionHash:entry.transactionHash,
             observedAt:new Date().toISOString()
           };
+          nonceOwners.set(nonceKey,id);
           log("info","Finalized BridgeMessageSent event queued",{messageId:id,action,amount:message.amount.toString(),sourceBlockNumber:sourceBlockNumber.toString()});
         }
       }catch(error){
